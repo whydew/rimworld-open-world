@@ -1,0 +1,398 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using HarmonyLib;
+using RimWorld;
+using Verse;
+using Verse.AI;
+using Unity.Collections;
+
+namespace OpenWorld
+{
+    // Only unloaded chunks live here. Loaded things are owned and saved by the map, exactly once.
+    public sealed class ChunkStore : GameComponent
+    {
+        public List<ChunkSnapshot> Snapshots = new List<ChunkSnapshot>();
+        public ChunkStore(Game game) { }
+        public static ChunkStore Current => CurrentGame.GetComponent<ChunkStore>();
+        static Game CurrentGame => Verse.Current.Game;
+        int CanonicalX(int x) => GlobalGrid.Mod(x, GlobalGrid.Current.CircumferenceChunks);
+        public ChunkSnapshot Take(int x, int z)
+        {
+            var snapshot = Snapshots.FirstOrDefault(s => s.X == CanonicalX(x) && s.Z == z);
+            if (snapshot != null) Snapshots.Remove(snapshot);
+            return snapshot;
+        }
+        public void Put(int x, int z, ChunkSnapshot snapshot)
+        {
+            if (Snapshots.Any(s => s.X == CanonicalX(x) && s.Z == z)) throw new InvalidOperationException("Duplicate chunk snapshot");
+            snapshot.X = CanonicalX(x); snapshot.Z = z; Snapshots.Add(snapshot);
+        }
+        public override void ExposeData() => Scribe_Collections.Look(ref Snapshots, "openWorldChunks", LookMode.Deep);
+    }
+
+    public sealed class CellMembership : IExposable
+    {
+        public int Id;
+        public List<int> Cells = new List<int>();
+        public void ExposeData()
+        {
+            Scribe_Values.Look(ref Id, "id");
+            Scribe_Collections.Look(ref Cells, "cells", LookMode.Value);
+        }
+    }
+
+    public sealed class ChunkSnapshot : IExposable
+    {
+        public int X, Z, UnloadTick;
+        public List<IntVec3> Cells = new List<IntVec3>();
+        public List<Thing> Things = new List<Thing>();
+        public List<Designation> Designations = new List<Designation>();
+        public List<CellMembership> Zones = new List<CellMembership>(), Areas = new List<CellMembership>(), Plans = new List<CellMembership>(), TerrainTimers = new List<CellMembership>();
+        public List<string> Palette = new List<string>();
+        // Eight int channels: top, under, foundation, temp, color, roof, exact snow float bits, fog.
+        public byte[] Grids;
+        static readonly AccessTools.FieldRef<TerrainGrid, TerrainDef[]> under = AccessTools.FieldRefAccess<TerrainGrid, TerrainDef[]>("underGrid");
+        static readonly AccessTools.FieldRef<TerrainGrid, TerrainDef[]> temp = AccessTools.FieldRefAccess<TerrainGrid, TerrainDef[]>("tempGrid");
+        static readonly AccessTools.FieldRef<TerrainGrid, HashSet<IntVec3>> water = AccessTools.FieldRefAccess<TerrainGrid, HashSet<IntVec3>>("waterCells");
+        static readonly AccessTools.FieldRef<ZoneManager, Zone[]> zoneGrid = AccessTools.FieldRefAccess<ZoneManager, Zone[]>("zoneGrid");
+
+        static readonly AccessTools.FieldRef<FogGrid, NativeBitArray> fog = AccessTools.FieldRefAccess<FogGrid, NativeBitArray>("fogGrid");
+        static readonly Action<RegionDirtyer, IntVec3, bool> dirty = AccessTools.MethodDelegate<Action<RegionDirtyer, IntVec3, bool>>(AccessTools.Method(typeof(RegionDirtyer), "Notify_WalkabilityChanged"));
+
+        static readonly AccessTools.FieldRef<PlanManager, Plan[]> planGrid = AccessTools.FieldRefAccess<PlanManager, Plan[]>("planGrid");
+        static readonly AccessTools.FieldRef<Plan, int> planId = AccessTools.FieldRefAccess<Plan, int>("ID");
+        static readonly AccessTools.FieldRef<Plan, List<IntVec3>> planCells = AccessTools.FieldRefAccess<Plan, List<IntVec3>>("cells");
+
+        public void ExposeData()
+        {
+            Scribe_Values.Look(ref X, "x"); Scribe_Values.Look(ref Z, "z"); Scribe_Values.Look(ref UnloadTick, "unloadTick");
+            int cellCount = Cells.Count;
+            Scribe_Values.Look(ref cellCount, "cellCount");
+            byte[] indices = Scribe.mode == LoadSaveMode.Saving ? DataSerializeUtility.SerializeInt(cellCount, i => Cells[i].z * 750 + Cells[i].x) : null;
+            DataExposeUtility.LookByteArray(ref indices, "cellIndices");
+            if (Scribe.mode == LoadSaveMode.LoadingVars)
+            {
+                Cells = new List<IntVec3>(cellCount);
+                DataSerializeUtility.LoadInt(indices, cellCount, (i, index) => Cells.Add(new IntVec3(index % 750, 0, index / 750)));
+            }
+            Scribe_Collections.Look(ref Palette, "palette", LookMode.Value);
+            DataExposeUtility.LookByteArray(ref Grids, "grids");
+            Scribe_Collections.Look(ref Things, "things", LookMode.Deep);
+            Scribe_Collections.Look(ref Designations, "designations", LookMode.Deep);
+            Scribe_Collections.Look(ref Zones, "zones", LookMode.Deep);
+            Scribe_Collections.Look(ref Areas, "areas", LookMode.Deep);
+            Scribe_Collections.Look(ref Plans, "plans", LookMode.Deep);
+            Scribe_Collections.Look(ref TerrainTimers, "terrainTimers", LookMode.Deep);
+        }
+
+        public static ChunkSnapshot Capture(Map map, IEnumerable<IntVec3> cells, bool metadata = true, bool intersecting = false)
+        {
+            var s = new ChunkSnapshot { Cells = cells.ToList(), UnloadTick = Find.TickManager.TicksGame };
+            var set = new HashSet<IntVec3>(s.Cells);
+            var things = new HashSet<Thing>();
+            foreach (var c in s.Cells)
+                foreach (var t in c.GetThingList(map))
+                    if ((intersecting || set.Contains(t.Position)) && !Window.PlayerPawn(t)) things.Add(t);
+            s.Things = things.Where(t => !(t is Fire) && t.def.category != ThingCategory.Mote).ToList();
+            if (metadata && !intersecting)
+                foreach (var t in s.Things)
+                    if (t.OccupiedRect().Cells.Any(c => !set.Contains(c)))
+                        Log.Warning($"[OpenWorld] Known gap: multi-cell thing {t.ThingID} crosses a chunk boundary; ownership follows Position {t.Position}.");
+            var palette = new Dictionary<string, int>();
+            int DefIndex(Def d)
+            {
+                if (d == null) return 0;
+                if (!palette.TryGetValue(d.defName, out int index)) { index = s.Palette.Count + 1; palette.Add(d.defName, index); s.Palette.Add(d.defName); }
+                return index;
+            }
+            var values = new int[s.Cells.Count * 8];
+            for (int n = 0; n < s.Cells.Count; n++)
+            {
+                var c = s.Cells[n]; int i = map.cellIndices.CellToIndex(c), p = n * 8; var tg = map.terrainGrid;
+                values[p] = DefIndex(tg.topGrid[i]); values[p + 1] = DefIndex(under(tg)[i]);
+                values[p + 2] = DefIndex(tg.foundationGrid[i]); values[p + 3] = DefIndex(temp(tg)[i]);
+                values[p + 4] = DefIndex(tg.colorGrid[i]); values[p + 5] = DefIndex(map.roofGrid.RoofAt(c));
+                values[p + 6] = BitConverter.SingleToInt32Bits(map.snowGrid.GetDepth(c)); values[p + 7] = map.fogGrid.IsFogged(c) ? 1 : 0;
+            }
+            s.Grids = DataSerializeUtility.SerializeInt(values);
+            if (metadata)
+            {
+                s.Designations = map.designationManager.AllDesignations.Where(d => set.Contains(d.target.Cell)).ToList();
+                foreach (var zone in map.zoneManager.AllZones)
+                {
+                    var m = new CellMembership { Id = zone.ID };
+                    for (int i = 0; i < s.Cells.Count; i++) if (zone.ContainsCell(s.Cells[i])) m.Cells.Add(i);
+                    if (m.Cells.Count > 0) s.Zones.Add(m);
+                }
+                foreach (var area in map.areaManager.AllAreas)
+                {
+                    var m = new CellMembership { Id = area.ID };
+                    for (int i = 0; i < s.Cells.Count; i++) if (area[s.Cells[i]]) m.Cells.Add(i);
+                    if (m.Cells.Count > 0) s.Areas.Add(m);
+                }
+            }
+            foreach (var plan in map.planManager.AllPlans)
+            {
+                var m = new CellMembership { Id = planId(plan) };
+                for (int i = 0; i < s.Cells.Count; i++) if (planCells(plan).Contains(s.Cells[i])) m.Cells.Add(i);
+                if (m.Cells.Count > 0) s.Plans.Add(m);
+            }
+            // Timed temp terrain must not later remove terrain from a different chunk in this slot.
+            foreach (var entry in PendingTerrain(map))
+            {
+                int index = s.Cells.IndexOf(entry.cell);
+                if (index >= 0) s.TerrainTimers.Add(new CellMembership { Id = Math.Max(0, entry.tick - s.UnloadTick), Cells = new List<int> { index } });
+            }
+            return s;
+        }
+
+        public void Unload(Map map, bool metadata = true)
+        {
+            if (metadata)
+            {
+                foreach (var d in Designations) map.designationManager.RemoveDesignation(d);
+                // Keep even empty zones registered: vanilla saves their identity and settings exactly once.
+                foreach (var m in Zones)
+                {
+                    var zone = map.zoneManager.AllZones.First(z => z.ID == m.Id);
+                    foreach (int n in m.Cells)
+                    {
+                        var c = Cells[n]; zone.cells.Remove(c); zoneGrid(map.zoneManager)[map.cellIndices.CellToIndex(c)] = null;
+                        if (zone is Zone_Stockpile stockpile) stockpile.slotGroup.Notify_LostCell(c);
+                        map.mapDrawer.MapMeshDirty(c, MapMeshFlagDefOf.Zone);
+                    }
+                }
+                foreach (var m in Areas)
+                {
+                    var area = map.areaManager.AllAreas.First(a => a.ID == m.Id);
+                    foreach (int n in m.Cells) area[Cells[n]] = false;
+                }
+            }
+            foreach (var m in Plans)
+            {
+                var plan = map.planManager.AllPlans.First(p => planId(p) == m.Id);
+                foreach (int n in m.Cells)
+                {
+                    var c = Cells[n]; planCells(plan).Remove(c); planGrid(map.planManager)[map.cellIndices.CellToIndex(c)] = null;
+                    map.mapDrawer.MapMeshDirty(c, MapMeshFlagDefOf.Plan);
+                }
+            }
+            var set = new HashSet<Thing>(Things);
+            // Stop active jobs before releasing reservations; no pawn may keep a job on frozen things/cells.
+            var cells = new HashSet<IntVec3>(Cells);
+            foreach (var pawn in map.mapPawns.AllPawnsSpawned.ToList())
+            {
+                var job = pawn.CurJob;
+                if (job != null && (Target(job.targetA) || Target(job.targetB) || Target(job.targetC) ||
+                    (job.targetQueueA?.Any(Target) ?? false) || (job.targetQueueB?.Any(Target) ?? false))) pawn.jobs.StopAll();
+            }
+            bool Target(LocalTargetInfo target) => target.HasThing ? set.Contains(target.Thing) : target.IsValid && cells.Contains(target.Cell);
+            foreach (var r in map.reservationManager.ReservationsReadOnly.Where(r => Target(r.Target)).ToList())
+                map.reservationManager.Release(r.Target, r.Claimant, r.Job);
+            RemovePendingTerrain(map, cells);
+            map.roofCollapseBuffer.CellsMarkedToCollapse.RemoveAll(cells.Contains);
+            var all = new HashSet<Thing>(Things);
+            foreach (var c in Cells) foreach (var t in c.GetThingList(map))
+                if (cells.Contains(t.Position) && !Window.PlayerPawn(t)) all.Add(t);
+            using (new SnapshotScope())
+                BatchRemoval.Run(map, all, () =>
+                {
+                    foreach (var t in all.OrderBy(t => t is Building ? (t.def.building?.isAttachment == true ? 1 : 2) : 0))
+                    {
+                        if (!t.Spawned) continue;
+                        map.reservationManager.ReleaseAllForTarget(t);
+                        if (t is IAttackTarget attack) map.attackTargetReservationManager.ReleaseAllForTarget(attack);
+                        if (t is Pawn p && Find.WorldPawns.Contains(p)) throw new InvalidOperationException("Snapshot pawn is also a world pawn: " + p);
+                        t.DeSpawn(DestroyMode.Vanish);
+                    }
+                });
+            foreach (var c in Cells) ClearCell(map, c);
+        }
+
+        public static void ClearCell(Map map, IntVec3 c)
+        {
+            int i = map.cellIndices.CellToIndex(c); var tg = map.terrainGrid;
+            under(tg)[i] = null; temp(tg)[i] = null; tg.foundationGrid[i] = null; tg.colorGrid[i] = null;
+            tg.SetTerrain(c, TerrainDefOf.Soil);
+            map.roofGrid.SetRoof(c, null); map.snowGrid.SetDepth(c, 0f); map.gasGrid.SetDirect(c, 0u);
+        }
+
+        public void Rebase(CellRect rect)
+        {
+            int oldX = Cells.Min(c => c.x), oldZ = Cells.Min(c => c.z);
+            var delta = new IntVec3(rect.minX - oldX, 0, rect.minZ - oldZ);
+            if (delta == IntVec3.Zero) return;
+            foreach (var t in Things) t.Position += delta;
+            foreach (var d in Designations) if (!d.target.HasThing) d.target = new LocalTargetInfo(d.target.Cell + delta);
+            for (int n = 0; n < Cells.Count; n++) Cells[n] += delta;
+        }
+
+        public void Restore(Map map, bool metadata = true)
+        {
+            using var scope = new SnapshotScope();
+            RestoreGrids(map);
+            using (new SnapshotScope())
+                foreach (var t in Things.OrderBy(t => t is Building ? 0 : t.def.category == ThingCategory.Item ? 2 : 1))
+                {
+                    var rotation = t.Rotation; var position = t.Position;
+                    bool randomRotation = t.def.randomizeRotationOnSpawn;
+                    try
+                    {
+                        t.def.randomizeRotationOnSpawn = false;
+                        GenSpawn.Spawn(t, position, map, rotation, WipeMode.Vanish, respawningAfterLoad: true);
+                    }
+                    finally { t.def.randomizeRotationOnSpawn = randomRotation; }
+                }
+            // SpawnSetup clears snow beneath edifices; restore the exact saved grid afterwards.
+            RestoreGrids(map);
+            if (metadata)
+            {
+                foreach (var d in Designations) map.designationManager.AddDesignation(d);
+                foreach (var m in Zones)
+                {
+                    var zone = map.zoneManager.AllZones.FirstOrDefault(z => z.ID == m.Id);
+                    if (zone == null) { Log.Warning("[OpenWorld] Deleted zone cannot be restored: " + m.Id); continue; }
+                    foreach (int n in m.Cells)
+                    {
+                        var c = Cells[n]; if (!zone.cells.Contains(c)) zone.cells.Add(c);
+                        zoneGrid(map.zoneManager)[map.cellIndices.CellToIndex(c)] = zone;
+                        if (zone is Zone_Stockpile stockpile) stockpile.slotGroup.Notify_AddedCell(c);
+                        map.mapDrawer.MapMeshDirty(c, MapMeshFlagDefOf.Zone);
+                    }
+                }
+                foreach (var m in Areas)
+                {
+                    var area = map.areaManager.AllAreas.FirstOrDefault(a => a.ID == m.Id);
+                    if (area != null) foreach (int n in m.Cells) area[Cells[n]] = true;
+                }
+            }
+            foreach (var m in Plans)
+            {
+                var plan = map.planManager.AllPlans.FirstOrDefault(p => planId(p) == m.Id);
+                if (plan == null) continue;
+                foreach (int n in m.Cells)
+                {
+                    var c = Cells[n]; if (!planCells(plan).Contains(c)) planCells(plan).Add(c);
+                    planGrid(map.planManager)[map.cellIndices.CellToIndex(c)] = plan;
+                    map.mapDrawer.MapMeshDirty(c, MapMeshFlagDefOf.Plan);
+                }
+            }
+            foreach (var m in TerrainTimers) map.tempTerrain.QueueRemoveTerrain(Cells[m.Cells[0]], Find.TickManager.TicksGame + m.Id);
+        }
+
+        // TerrainRemoveTick is internal in 1.7, so box queue entries only while unloading a chunk.
+        static readonly System.Reflection.FieldInfo terrainQueue = AccessTools.Field(typeof(TempTerrainManager), "terrainToRemove");
+        static List<(IntVec3 cell, int tick)> PendingTerrain(Map map)
+        {
+            var result = new List<(IntVec3, int)>();
+            var queue = terrainQueue.GetValue(map.tempTerrain);
+            foreach (var pair in (System.Collections.IEnumerable)queue.GetType().GetProperty("UnorderedItems").GetValue(queue))
+            {
+                var entry = pair.GetType().GetField("Item1").GetValue(pair);
+                result.Add(((IntVec3)entry.GetType().GetField("cell").GetValue(entry), (int)entry.GetType().GetField("tick").GetValue(entry)));
+            }
+            return result;
+        }
+        static void RemovePendingTerrain(Map map, HashSet<IntVec3> cells)
+        {
+            var entries = PendingTerrain(map);
+            if (!entries.Any(e => cells.Contains(e.cell))) return;
+            var queue = terrainQueue.GetValue(map.tempTerrain);
+            queue.GetType().GetMethod("Clear").Invoke(queue, null);
+            foreach (var e in entries) if (!cells.Contains(e.cell)) map.tempTerrain.QueueRemoveTerrain(e.cell, e.tick);
+        }
+
+        void RestoreGrids(Map map)
+        {
+            var values = new int[Cells.Count * 8]; DataSerializeUtility.LoadInt(Grids, values.Length, (i, v) => values[i] = v);
+            T DefAt<T>(int index) where T : Def => index == 0 ? null : DefDatabase<T>.GetNamed(Palette[index - 1]);
+            for (int n = 0; n < Cells.Count; n++)
+            {
+                var c = Cells[n]; int i = map.cellIndices.CellToIndex(c), p = n * 8; var tg = map.terrainGrid;
+                if (tg.topGrid[i]?.glowRadius > 0f) map.glowGrid.DeregisterTerrain(c);
+                tg.topGrid[i] = DefAt<TerrainDef>(values[p]); under(tg)[i] = DefAt<TerrainDef>(values[p + 1]);
+                tg.foundationGrid[i] = DefAt<TerrainDef>(values[p + 2]); temp(tg)[i] = DefAt<TerrainDef>(values[p + 3]); tg.colorGrid[i] = DefAt<ColorDef>(values[p + 4]);
+                if (tg.topGrid[i]?.IsWater == true) water(tg).Add(c); else water(tg).Remove(c);
+                if (tg.topGrid[i]?.glowRadius > 0f) map.glowGrid.RegisterTerrain(c);
+                map.roofGrid.SetRoof(c, DefAt<RoofDef>(values[p + 5])); map.snowGrid.SetDepth(c, BitConverter.Int32BitsToSingle(values[p + 6]));
+                bool fogged = values[p + 7] != 0;
+                if (fog(map.fogGrid).IsSet(i) != fogged)
+                {
+                    fog(map.fogGrid).Set(i, fogged);
+                    map.events.Notify_CellFogChanged(c, fogged);
+                    map.mapDrawer.MapMeshDirty(c, (ulong)MapMeshFlagDefOf.FogOfWar | (ulong)MapMeshFlagDefOf.Things);
+                }
+                map.pathing.RecalculatePerceivedPathCostAt(c);
+                dirty(map.regionDirtyer, c, c.Walkable(map));
+                map.mapDrawer.MapMeshDirty(c, MapMeshFlagDefOf.Terrain);
+            }
+            map.terrainGrid.Drawer.SetDirty(); map.fertilityGrid.Drawer.SetDirty(); map.roofGrid.Drawer.SetDirty(); map.mapTemperature.Drawer.SetDirty();
+        }
+
+        public ulong ContentHash()
+        {
+            ulong h = 14695981039346656037;
+            void Add(string value) { foreach (char c in value) { h ^= c; h *= 1099511628211; } h ^= 255; h *= 1099511628211; }
+            foreach (var c in Cells) Add(c.ToString());
+            foreach (string p in Palette) Add(p);
+            foreach (byte b in Grids) { h ^= b; h *= 1099511628211; }
+            foreach (var t in Things.OrderBy(t => t.thingIDNumber))
+                Add($"{t.ThingID}:{t.def.defName}:{t.Position}:{t.Rotation.AsInt}:{t.stackCount}:{t.HitPoints}:{(t is Plant plant ? plant.Growth : 0)}");
+            foreach (var d in Designations.OrderBy(d => d.def.defName).ThenBy(d => d.target.Cell.z).ThenBy(d => d.target.Cell.x)) Add($"{d.def.defName}:{d.target.Cell}:{d.target.Thing?.ThingID}:{d.colorDef?.defName}");
+            foreach (var m in Zones.OrderBy(m => m.Id)) { Add("zone" + m.Id); foreach (int n in m.Cells) Add(n.ToString()); }
+            foreach (var m in Areas.OrderBy(m => m.Id)) { Add("area" + m.Id); foreach (int n in m.Cells) Add(n.ToString()); }
+            foreach (var m in Plans.OrderBy(m => m.Id)) { Add("plan" + m.Id); foreach (int n in m.Cells) Add(n.ToString()); }
+            foreach (var m in TerrainTimers.OrderBy(m => m.Cells[0])) { Add("timer" + m.Id); foreach (int n in m.Cells) Add(n.ToString()); }
+            return h;
+        }
+    }
+
+    // All suppression is scoped to synchronous unload/restore; ordinary vanilla behavior is unchanged.
+    public sealed class SnapshotScope : IDisposable
+    {
+        static int depth;
+        public static bool Active => depth > 0;
+        public SnapshotScope() { depth++; }
+        public void Dispose() { depth--; }
+    }
+    [HarmonyPatch(typeof(CompressibilityDeciderUtility), nameof(CompressibilityDeciderUtility.IsSaveCompressible))]
+    static class Patch_SnapshotMapCompression
+    {
+        static bool Prefix(Thing t, ref bool __result)
+        {
+            if (t.Map?.GetComponent<Window>()?.Initialized != true) return true;
+            __result = false; return false;
+        }
+    }
+    [HarmonyPatch(typeof(GenConstruct), nameof(GenConstruct.GetAttachedBuildings))]
+    static class Patch_SnapshotAttachments
+    {
+        static bool Prefix(ref List<Thing> __result)
+        {
+            if (!SnapshotScope.Active) return true;
+            __result = new List<Thing>(); return false;
+        }
+    }
+    [HarmonyPatch(typeof(CompWakeUpDormant), nameof(CompWakeUpDormant.Activate))]
+    static class Patch_SnapshotMechWake { static bool Prefix() => !SnapshotScope.Active; }
+    [HarmonyPatch(typeof(CompCanBeDormant), nameof(CompCanBeDormant.WakeUp))]
+    static class Patch_SnapshotDormancy { static bool Prefix() => !SnapshotScope.Active; }
+    [HarmonyPatch(typeof(FogGrid), nameof(FogGrid.Notify_FogBlockerRemoved))]
+    static class Patch_SnapshotFog { static bool Prefix() => !SnapshotScope.Active; }
+    [HarmonyPatch(typeof(RoofCollapseCellsFinder), nameof(RoofCollapseCellsFinder.Notify_RoofHolderDespawned))]
+    static class Patch_SnapshotRoof { static bool Prefix() => !SnapshotScope.Active; }
+    [HarmonyPatch(typeof(CompAssignableToPawn), nameof(CompAssignableToPawn.PostDeSpawn))]
+    static class Patch_SnapshotOwners { static bool Prefix() => !SnapshotScope.Active; }
+    [HarmonyPatch(typeof(Building_Bed), nameof(Building_Bed.DeSpawn))]
+    static class Patch_SnapshotBed
+    {
+        static bool Prefix(Building_Bed __instance, DestroyMode mode)
+        {
+            if (!SnapshotScope.Active) return true;
+            BaseDespawn(__instance, mode); return false;
+        }
+        [HarmonyReversePatch, HarmonyPatch(typeof(Building), nameof(Building.DeSpawn))]
+        static void BaseDespawn(Building instance, DestroyMode mode) => throw new NotImplementedException("Harmony reverse patch");
+    }
+}
