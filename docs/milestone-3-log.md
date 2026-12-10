@@ -1,0 +1,31 @@
+# Milestone 3: many windows — task log
+
+Branch `t3/milestone-3`, stacked on `t3/milestone-2` (PR #4). Design: [open-world-design.md](open-world-design.md). Previous: [milestone-2-results.md](milestone-2-results.md). Running unattended; open decisions go to [assumptions-to-review.md](assumptions-to-review.md).
+
+## Decisions (self-grilled 2026-12-10)
+
+| # | Decision |
+|---|---|
+| Slot layout | Every window is a 750² map with the same layout: local cell = global cell mod 750. A chunk sits in the same slot in every window, so a handover never rebases and a pawn keeps its local cell when it changes map. |
+| Ownership | Each window slot is **owned** or **foreign**. A foreign slot holds a chunk that another window owns; it is filled with impassable, fogged `OpenWorld_Void` terrain (fertility 0, so nothing grows or spawns there). Invariant: every chunk inside any window's 15×15 range is owned by exactly one of those windows, and no owned chunk is also in `ChunkStore`. |
+| Why foreign slots | Two groups in one window are at most 11 chunks apart, and two disjoint 15-chunk windows need 15. So windows overlap after a split, and the overlap is shared out chunk by chunk. |
+| Rebalance | Every 30 ticks, a chunk inside two windows' ranges belongs to the window whose nearest group pawn is closer (Chebyshev chunk distance, x wraps). It changes owner only when the other group is closer by 2+ chunks and the chunk holds none of the current owner's player pawns. The boundary therefore stays midway between approaching groups. |
+| Handover | One primitive moves chunks between windows: lift the wrap edge in either map only if it crosses a moved chunk, capture + batched unload in the source, void the source slots, remap zone/area IDs, restore into the target, rebuild regions, put the wrap edges back. |
+| Recycle | A leaving owned chunk that lies in another window's range is handed to that window (not stored). A leaving foreign slot has nothing to save. An arriving chunk owned by another window becomes a foreign slot. |
+| Split | Cluster a window's group by single linkage (pawns ≤ 5 chunks apart link). If there are 2+ clusters, the smallest (tie: farthest from the window centre) moves to a new window centred on it, once per update. Its chunks come from the old window by the rebalance rule. The old "too far apart" warning stays for spreads that can't split (a chain of pawns). |
+| Merge | When two groups are within 3 chunks and the newer window's group lies inside the older window's range at least 1 chunk from its edges, the newer window is absorbed: its pawns and owned chunks move to the older window (chunks outside the older range go to `ChunkStore`), and its map and world object are removed. The oldest map (the colony's start map) therefore always survives. |
+| New map | A new `MapParent` world object (`OpenWorld_Window`) on the tile under the new group, and `MapGenerator.GenerateMap` with an `OpenWorld_Window` generator whose gen step fills the window from the old window, the store or the generator. |
+| Zones and areas | Zone and area IDs are game-wide unique. On restore into a map that lacks the ID, the chunk joins a twin in that map (same type and label, settings copied), created on first use. On merge, store snapshots that name the absorbed map's zones/areas are rewritten to the survivor's twins. Plans are dropped across maps (logged). |
+| Torus state | `Cylinder` holds a set of torus maps, all the same size. |
+| Tests | New `windows` self-test mode: split by moving one colonist 6+ chunks away, walk it on so its window recycles, save/load with two windows, walk back to merge; ownership invariant after every step; a marked chunk and a stockpile zone survive both handovers; regions valid; perf (TPS, memory, split/merge/handover ms) with two windows. The `chunks` mode turns splitting off to keep its straggler check. |
+
+## Stages
+
+1. **Per-map state** (Codex Sol): `Cylinder` with several torus maps; foreign slots and `OpenWorld_Void`; recycle that respects other windows; the ownership invariant check; the handover primitive; zone/area twins. *Check:* the existing suite stays green (single window), plus a debug action that hands a chunk to a second window in a dev test.
+2. **Multi-map research** (Gemini): vanilla pitfalls when moving pawns between maps and creating/removing maps mid-game. Output `docs/research/many-windows.md`.
+3. **Split, rebalance, merge** (Codex Sol): the window manager, new maps, merge, debug actions and the `windows` self-test. *Check:* `windows` passes in game.
+4. **Acceptance.** Full suite on TemperateForest, review delegate, results doc, stacked PR, then launch the Milestone 4 thread.
+
+## Progress
+
+- 2026-12-10: Plan written.
