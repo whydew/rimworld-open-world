@@ -1,0 +1,19 @@
+# Milestone 6: vanilla baseline test — task log
+
+Branch `t3/milestone-6`, stacked on `t3/overnight-assumptions-questions` (PR #8). Design: [open-world-design.md](open-world-design.md) item 6. Running unattended; open decisions go to [assumptions-to-review.md](assumptions-to-review.md).
+
+## Decisions (self-grilled 2026-12-10)
+
+| # | Decision |
+|---|---|
+| Driver | A tiny measurement-only mod, `matt.openworld.baseline` (`Baseline/`), with **no Harmony, no patches and no defs**. It is the only non-official mod loaded. Vanilla's `-quicktest` hardcodes a 250² map and a random seed, and changing that needs a patch, so the baseline starts the game itself from the main menu the way the vanilla "new colony" pages do (set up `Current.Game`, then a `"Play"` long event). Its per-frame hook is a `GameComponent` (vanilla creates one for every subclass, no def). Dev-mode/log timing alone can't give TPS, frame time or save/load numbers, so this is the most faithful way. |
+| Same world | Shared `QuickStart.Setup(size, seed, biome)` replaces `Root_Play.SetupForQuickTestPlay` for the mod's self-tests (Harmony prefix) and starts the baseline: Crashlanded, Cassandra Rough, 30% coverage, fixed seed `openworld`, first settleable tile of the biome, 750². `Tools/selftest.ps1` defaults to `-Biome TemperateForest -Seed openworld`. Same official DLCs in both. |
+| Same measurement | Shared `PerfProbe` (source-linked into both assemblies) runs at the end of every mode: 10 s at 1× (fps, worst frame), 10 s at Ultrafast (TPS, ms/tick), memory after GC, save (MB, s), load (s). One line: `[OWTEST] perf summary mode=…`. It also tracks the worst frame of the whole run outside long events. No incidents in either (the mod skips `StorytellerTick`; the baseline clears the storyteller comps and queue). |
+| Comparison | The `baseline` run writes its summary line to `Tools/perf-baseline-<Biome>.txt` (committed). Every other run's script prints `[OWTEST] perf vs baseline` lines (value, baseline, ratio) and writes them to `-OutDir`. |
+
+## Progress
+- 2026-12-10: Decisions logged; assumptions rows added; implementation delegated to Codex gpt-6.1-sol medium (shared checkout). Orchestrator runs all in-game tests.
+
+- Implementation: read the decisions and runner; verified long-event, GameComponent, IncidentQueue and log APIs against 1.7.5005. Added shared QuickStart and PerfProbe (Source/Perf/); no game launched.
+- 2026-12-10: Chain extended to Milestone 12 (logo/banner by gpt-6.1-sol, README by Opus; M12 updates final-summary). Rebase onto 83c2df1 after the Codex delegate commits.
+- Implementation: baseline project, shared trailing summary and harness comparison are complete. Source/ and Baseline/ Release builds both passed with 0 warnings/0 errors; PowerShell parser plus fake-log checks passed (maintenance/2026-12-10/m6/powershell-verification.txt). Existing Assemblies/ ignore covers baseline outputs; in-game acceptance remains with the orchestrator.
