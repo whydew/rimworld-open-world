@@ -96,6 +96,7 @@ namespace OpenWorld
                     "seam" => SelfTestScripts.Seam(),
                     "gen" => SelfTestScripts.Gen(),
                     "player" => SelfTestPlayer.Run(),
+                    "windows" => SelfTestScripts.ManyWindows(),
                     "chunks" => SelfTestScripts.Chunks(),
                     "recycle" => SelfTestScripts.RecyclePerf(),
                     "catchup" => SelfTestScripts.Catchup(),
@@ -134,7 +135,7 @@ namespace OpenWorld
         }
     }
 
-    public static class SelfTestScripts
+    public static partial class SelfTestScripts
     {
         public static IEnumerable<Func<bool>> Gen()
         {
@@ -547,6 +548,7 @@ namespace OpenWorld
 
         public static IEnumerable<Func<bool>> Chunks()
         {
+            Windows.AutoSplit = false;
             CatchUp.Enabled = false;
             foreach (var wait in WaitForGame()) yield return wait;
             var map = Find.CurrentMap; var window = map.GetComponent<Window>();
@@ -634,6 +636,10 @@ namespace OpenWorld
             SelfTest.Check(wasUnloaded && wasReturned && recycles.Count >= 9, $"chunks: marked chunk unloaded/returned over {recycles.Count} recycles");
             // Straggler: leave a drafted colonist six chunks west, spread the rest six chunks east.
             window.AutoMove = false;
+            // Wildlife can down a walker (then another carries it) during the long dense-forest walk.
+            foreach (var p in group.Where(p => !p.Spawned)) SelfTest.Info($"chunks: {p.LabelShort} not spawned (dead={p.Dead} downed={p.Downed} held={p.ParentHolder})");
+            group = group.Where(p => p.Spawned).ToList();
+            if (!SelfTest.Check(group.Count >= 2, "chunks: two spawned colonists for the straggler check")) yield break;
             var straggler = group.Last();
             var anchor = window.GlobalCell(group[0].Position);
             anchor = new IntVec3(GlobalGrid.FloorDiv(anchor.x, 50) * 50 + 25, 0, GlobalGrid.FloorDiv(anchor.z, 50) * 50 + 25);
@@ -688,7 +694,7 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf chunks tps={(Find.TickManager.TicksGame - ticks) / timer.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} recycleMeanMs={average:F1}");
             SelfTest.Check(SelfTest.Errors == 0, $"chunks: zero red errors ({SelfTest.Errors})");
-            CatchUp.Enabled = true;
+            CatchUp.Enabled = true; Windows.AutoSplit = true;
         }
         public static IEnumerable<Func<bool>> Catchup()
         {

@@ -15,6 +15,7 @@ namespace OpenWorld
     {
         public int OriginX, OriginZ;
         public bool Initialized;
+        public List<bool> Owned = new List<bool>();
         public List<int> ChunkX = new List<int>(), ChunkZ = new List<int>();
         public ChunkGenerator Generator;
         public IntVec3 StartCell;
@@ -41,12 +42,21 @@ namespace OpenWorld
             return new IntVec3(ChunkX[index] * 50 + cell.x % 50, 0, ChunkZ[index] * 50 + cell.z % 50);
         }
         public IntVec3 LocalCell(IntVec3 global) => new IntVec3(GlobalGrid.Mod(global.x, 750), 0, GlobalGrid.Mod(global.z, 750));
-        public bool Owns(int x, int z) => x >= OriginX && x < OriginX + 15 && z >= OriginZ && z < OriginZ + 15;
+        public bool InRange(int x, int z) => x >= OriginX && x < OriginX + 15 && z >= OriginZ && z < OriginZ + 15;
+        public int SlotIndex(int x, int z) { var slot = GlobalGrid.SlotOf(x, z); return slot.z * 15 + slot.x; }
+        public bool Owns(int x, int z) => InRange(x, z) && (Owned.Count == 0 || Owned[SlotIndex(x, z)]);
+        public void SetOwned(int x, int z, bool value) { if (Owned.Count == 0) Owned = Enumerable.Repeat(true, 225).ToList(); Owned[SlotIndex(x, z)] = value; }
+        public void MakeForeign(int x, int z)
+        {
+            SetOwned(x, z, false);
+            var rect = GlobalGrid.SlotRect(x, z);
+            foreach (var c in rect) { ChunkSnapshot.ClearCell(map, c); map.terrainGrid.SetTerrain(c, DefDatabase<TerrainDef>.GetNamed("OpenWorld_Void")); }
+            map.fogGrid.Refog(rect);
+        }
         public override void MapComponentTick()
         {
             if (!Initialized) return;
             DriveWalk();
-            if (AutoMove && Find.TickManager.TicksGame % 30 == 0) UpdateWindow();
         }
         public void UpdateWindow()
         {
@@ -101,18 +111,21 @@ namespace OpenWorld
             double t0 = timer.Elapsed.TotalMilliseconds;
             var leavingSnapshots = new List<ChunkSnapshot>();
             var restored = new List<(ChunkSnapshot snapshot, int elapsed)>();
+            foreach (var other in Windows.All.Where(w => w != this))
+                Handover.Move(this, other, leaving.Where(c => Owns(c.x, c.z) && other.InRange(c.x, c.z)).ToList());
+            var captured = new List<IntVec3>();
             foreach (var address in leaving)
             {
                 var rect = GlobalGrid.SlotRect(address.x, address.z); info.Slots.Add(rect);
-                leavingSnapshots.Add(ChunkSnapshot.Capture(map, rect.Cells));
+                if (Owns(address.x, address.z)) { captured.Add(address); leavingSnapshots.Add(ChunkSnapshot.Capture(map, rect.Cells)); }
             }
             info.CaptureMs = timer.Elapsed.TotalMilliseconds - t0;
             ChunkSnapshot.UnloadMany(map, leavingSnapshots);
-            for (int i = 0; i < leaving.Count; i++)
+            for (int i = 0; i < captured.Count; i++)
             {
-                var rect = info.Slots[i];
+                var rect = GlobalGrid.SlotRect(captured[i].x, captured[i].z);
                 info.Leftovers += rect.Cells.SelectMany(c => c.GetThingList(map)).Distinct().Count(t => rect.Contains(t.Position));
-                ChunkStore.Current.Put(leaving[i].x, leaving[i].z, leavingSnapshots[i]);
+                ChunkStore.Current.Put(captured[i].x, captured[i].z, leavingSnapshots[i]);
                 info.Unloaded.AddRange(leavingSnapshots[i].Things); info.ThingsMoved += leavingSnapshots[i].Things.Count;
             }
             info.UnloadMs = timer.Elapsed.TotalMilliseconds - t0;
@@ -121,6 +134,9 @@ namespace OpenWorld
                 int x = leaving[i].x, z = leaving[i].z; var rect = info.Slots[i];
                 int nx = x + dx * 15, nz = z + dz * 15;
                 double t = timer.Elapsed.TotalMilliseconds;
+                bool foreign = Windows.All.Any(w => w != this && w.Owns(nx, nz));
+                SetOwned(nx, nz, !foreign);
+                if (foreign) { MakeForeign(nx, nz); var foreignSlot = SlotIndex(nx, nz); ChunkX[foreignSlot] = nx; ChunkZ[foreignSlot] = nz; continue; }
                 var arriving = ChunkStore.Current.Take(nx, nz);
                 if (arriving != null)
                 {
@@ -155,7 +171,7 @@ namespace OpenWorld
             AfterRecycle?.Invoke(this, info); return info;
         }
         public string DumpOwnership() => $"origin=({OriginX},{OriginZ}) snapshots={ChunkStore.Current.Snapshots.Count} recycles={Recycles} " +
-            string.Join(" ", Enumerable.Range(0, ChunkX.Count).Select(i => $"slot({i % 15},{i / 15})=({ChunkX[i]},{ChunkZ[i]})"));
+            string.Join(" ", Enumerable.Range(0, ChunkX.Count).Select(i => $"slot({i % 15},{i / 15})=({ChunkX[i]},{ChunkZ[i]}){(Owned.Count == 0 || Owned[i] ? "owned" : "foreign")}"));
         readonly Dictionary<Pawn, IntVec3> walkTargets = new Dictionary<Pawn, IntVec3>();
         public void WalkGroup(int dx, int dz, int chunks, IEnumerable<Pawn> walkers = null)
         {
@@ -205,6 +221,7 @@ namespace OpenWorld
         {
             var timer = Stopwatch.StartNew();
             var grid = GlobalGrid.Current;
+            if (Windows.SplitCenter.HasValue) { Windows.Generate(this, Windows.SplitCenter.Value); return; }
             var center = grid.CellOfTile(map.Tile);
             int cx = (int)center.x / GlobalGrid.ChunkSize, cz = (int)center.y / GlobalGrid.ChunkSize;
             OriginX = cx - 7; OriginZ = cz - 7;
@@ -293,6 +310,8 @@ namespace OpenWorld
             Scribe_Collections.Look(ref EdgeWalls, "edgeWalls", LookMode.Reference);
             Scribe_Values.Look(ref OriginX, "originX"); Scribe_Values.Look(ref OriginZ, "originZ");
             Scribe_Values.Look(ref StartCell, "startCell");
+            Scribe_Collections.Look(ref Owned, "owned", LookMode.Value);
+            Owned ??= new List<bool>();
             Scribe_Collections.Look(ref ChunkX, "chunkX", LookMode.Value);
             Scribe_Collections.Look(ref ChunkZ, "chunkZ", LookMode.Value);
         }
@@ -350,7 +369,7 @@ namespace OpenWorld
     {
         public static void Prefix(ref IEnumerable<GenStepWithParams> genStepDefs, Map map)
         {
-            if (map.generatorDef?.defName == "OpenWorld_Start")
+            if (map.generatorDef?.defName == "OpenWorld_Start" || map.generatorDef?.defName == "OpenWorld_Window")
                 genStepDefs = map.generatorDef.genSteps.Select(d => new GenStepWithParams(d, default(GenStepParams)));
         }
     }

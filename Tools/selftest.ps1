@@ -3,7 +3,8 @@
 #
 #   powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode chunks -OutDir maintenance\2026-12-09\m1-snapshots\run
 #
-# Modes: chunks (four-direction recycling, exact snapshots, straggler rule, save/load and perf),
+# Modes: windows (split, ownership handovers, two-window recycle/save/load, merge, twins and perf),
+#        chunks (four-direction recycling, exact snapshots, straggler rule, save/load and perf),
 #        seam (neighbour systems on x/z seams, pathing/rooms/walking on x/z/corner, corner drawing FPS),
 #        player (caravan/edge-exit controls absent; follow camera across x/z seams and toggle off),
 #        catchup (ten-day stored-chunk growth, rot, deterioration, fuel, batteries, age and temperature),

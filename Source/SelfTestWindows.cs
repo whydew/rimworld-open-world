@@ -1,0 +1,135 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using RimWorld;
+using Verse;
+using Verse.AI;
+
+namespace OpenWorld
+{
+    public static partial class SelfTestScripts
+    {
+        static void WindowsInvariant(string step)
+        {
+            string errors = Windows.CheckOwnership();
+            SelfTest.Check(errors.Length == 0, "windows: " + step + " invariant " + (errors.Length == 0 ? "OK" : errors));
+        }
+        // Fog, snow, wandering wildlife and filth change while two maps tick; compare the fixture chunk's ground and its other things.
+        static List<string> MarkedLines(Map map, IntVec3 steel)
+        {
+            var s = ChunkSnapshot.Capture(map, new CellRect(steel.x / 50 * 50, steel.z / 50 * 50, 50, 50).Cells, metadata: false);
+            var values = new int[s.Cells.Count * 8]; DataSerializeUtility.LoadInt(s.Grids, values.Length, (i, v) => values[i] = v);
+            for (int i = 0; i < s.Cells.Count; i++) { values[i * 8 + 6] = 0; values[i * 8 + 7] = 0; }
+            s.Grids = DataSerializeUtility.SerializeInt(values); s.Things.RemoveAll(t => t is Pawn || t is Filth);
+            return s.ContentLines();
+        }
+        static void DiffLines(List<string> before, List<string> after)
+        {
+            var cells = before.Except(after).Where(l => l.StartsWith("cell ")).Select(l => IntVec3.FromString(l.Substring(5, l.IndexOf(')') - 4))).ToList();
+            if (cells.Count > 0) SelfTest.Info($"  {cells.Count} cells differ, x {cells.Min(c => c.x)}..{cells.Max(c => c.x)} z {cells.Min(c => c.z)}..{cells.Max(c => c.z)}");
+            foreach (var line in before.Except(after).Take(10)) SelfTest.Info("  before only: " + line);
+            foreach (var line in after.Except(before).Take(10)) SelfTest.Info("  after only: " + line);
+        }
+        static bool SameMarked(List<string> before, Map map, IntVec3 steel)
+        {
+            var after = MarkedLines(map, steel); if (before.SequenceEqual(after)) return true;
+            DiffLines(before, after); return false;
+        }
+        static Func<bool> WindowTicks(int count)
+        {
+            int target = Find.TickManager.TicksGame + count;
+            return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return Find.TickManager.TicksGame >= target; });
+        }
+        static void WindowTeleport(Pawn pawn, IntVec3 chunk)
+        {
+            var w = pawn.Map.GetComponent<Window>(); var c = GlobalGrid.SlotRect(chunk.x, chunk.z).CenterCell;
+            ClearFixture(pawn.Map, CellRect.CenteredOn(c, 12));
+            pawn.Map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Teleport(pawn, c);
+            FloodFillerFog.FloodUnfog(c, pawn.Map); // as if it had walked there; save/load reveals around pawns
+        }
+        public static IEnumerable<Func<bool>> ManyWindows()
+        {
+            foreach (var wait in WaitForGame()) yield return wait;
+            CatchUp.Enabled = false; Windows.AutoSplit = Windows.AutoMerge = true;
+            var old = Find.CurrentMap.GetComponent<Window>(); var group = old.Group.Where(p => p.IsColonistPlayerControlled).ToList();
+            if (!SelfTest.Check(Windows.All.Count == 1 && group.Count >= 2, "windows: one window and at least two colonists")) yield break;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            // Keep the starting group inside one chunk, so exactly one colonist leaves.
+            var anchor = Windows.Chunk(old, group[0]);
+            foreach (var p in group) WindowTeleport(p, anchor);
+            WindowsInvariant("initial");
+            var b = group.Last(); int bId = b.thingIDNumber, oldId = old.map.uniqueID;
+            var marked = anchor + new IntVec3(4, 0, 0); var rect = GlobalGrid.SlotRect(marked.x, marked.z);
+            ClearFixture(old.map, rect);
+            foreach (var c in rect) old.map.terrainGrid.SetTerrain(c, TerrainDefOf.Concrete);
+            var steelCell = rect.CenterCell; var wallCell = steelCell + new IntVec3(2, 0, 0);
+            var steel = ThingMaker.MakeThing(ThingDefOf.Steel); steel.stackCount = 37; GenSpawn.Spawn(steel, steelCell, old.map);
+            GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), wallCell, old.map);
+            var zone = new Zone_Stockpile(StorageSettingsPreset.DefaultStockpile, old.map.zoneManager) { label = "OW windows marked" };
+            old.map.zoneManager.RegisterZone(zone); zone.AddCell(steelCell); int zoneId = zone.ID;
+            old.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); var hash = MarkedLines(old.map, steelCell);
+            SelfTest.Check(steel.Spawned && zone.ContainsCell(steelCell) && wallCell.GetEdifice(old.map) != null, "windows: marked steel, stockpile and wall placed");
+            foreach (var wait in Screenshot("windows_marked", steelCell, 35)) yield return wait;
+            WindowTeleport(b, anchor + new IntVec3(6, 0, 0));
+            yield return WindowTicks(90); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            if (!SelfTest.Check(Windows.All.Count == 2 && b.Map != old.map && group.Where(p => p != b).All(p => p.Map == old.map), "windows: manager split B into a second map")) yield break;
+            var newer = b.Map.GetComponent<Window>(); int newId = newer.map.uniqueID, parentId = newer.map.Parent.ID;
+            SelfTest.Check(Windows.All.All(w => Cylinder.On(w.map)) && Find.CurrentMap == old.map, "windows: both maps are toruses and current map unchanged");
+            WindowsInvariant("split");
+            SelfTest.Check(newer.Owns(marked.x, marked.z) && SameMarked(hash, newer.map, steelCell), "windows: nearer window owns marked chunk with identical content hash");
+            SelfTest.Check(newer.map.zoneManager.AllZones.Any(z => z.ID != zoneId && z.RenamableLabel == zone.RenamableLabel && z.ContainsCell(steelCell)), "windows: labelled stockpile twin holds the steel cell");
+            int ticks = Find.TickManager.TicksGame; var perf = Stopwatch.StartNew();
+            yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return perf.Elapsed.TotalSeconds >= 10; });
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            SelfTest.Info($"perf windows=2 tps={(Find.TickManager.TicksGame - ticks) / perf.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576}");
+            for (int i = 0; i < 2; i++)
+            {
+                int before = newer.Recycles; WindowTeleport(b, Windows.Chunk(newer, b) + new IntVec3(3, 0, 0));
+                yield return WindowTicks(120); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                SelfTest.Check(newer.Recycles > before, $"windows: east step {i + 1} recycled"); WindowsInvariant("east step " + (i + 1));
+            }
+            var pathTarget = Cylinder.Wrap(b.Position + new IntVec3(20, 0, 0));
+            ClearFixture(b.Map, CellRect.CenteredOn(b.Position, 23).ClipInsideMap(b.Map)); b.Map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); FloodFillerFog.FloodUnfog(b.Position, b.Map);
+            SelfTest.Check(b.CanReach(pathTarget, PathEndMode.OnCell, Danger.Deadly), "windows: B can path 20 cells after recycling");
+            Current.Game.CurrentMap = newer.map;
+            foreach (var wait in Screenshot("windows_two", b.Position, 70)) yield return wait;
+            Current.Game.CurrentMap = old.map;
+            var ownership = Windows.All.Select(w => w.DumpOwnership()).ToList();
+            var loaded = Windows.All.Select(w => LoadedHashes(w.map)).ToList(); var stored = StoreHashes();
+            var loadedLines = Windows.All.Select(w => Enumerable.Range(0, 225).Select(i => ChunkSnapshot.Capture(w.map, new CellRect(i % 15 * 50, i / 15 * 50, 50, 50).Cells).ContentLines()).ToList()).ToList();
+            foreach (var w in Windows.All) SelfTest.Info($"windows: before save map {w.map.uniqueID} pawns " + string.Join(" ", w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == Faction.OfPlayer).Select(p => $"{p.LabelShort}@{p.Position}")));
+            var game = Current.Game; GameDataSaveLoader.SaveGame("OpenWorld_windows_selftest"); GameDataSaveLoader.LoadGame("OpenWorld_windows_selftest");
+            yield return () => Current.Game != game && Current.ProgramState == ProgramState.Playing && Find.CurrentMap?.GetComponent<Window>().Initialized == true;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            if (!SelfTest.Check(Windows.All.Count == 2, "windows: loaded exactly two windows")) yield break;
+            old = Windows.All.First(w => w.map.uniqueID == oldId); newer = Windows.All.First(w => w.map.uniqueID == newId); b = newer.Group.First(p => p.thingIDNumber == bId);
+            SelfTest.Check(Windows.All.Count == 2 && ownership.SequenceEqual(Windows.All.Select(w => w.DumpOwnership())), "windows: two windows and ownership dumps survive save/load");
+            var reloaded = Windows.All.Select(w => LoadedHashes(w.map)).ToList(); var restoredStore = StoreHashes();
+            for (int m = 0; m < reloaded.Count; m++)
+                for (int i = 0; i < 225; i++)
+                {
+                    if (loaded[m][i] != reloaded[m][i]) SelfTest.Info($"windows: map {Windows.All[m].map.uniqueID} slot ({i % 15},{i / 15}) owned={Windows.All[m].Owned[i]} hash changed on save/load");
+                    if (loaded[m][i] != reloaded[m][i]) DiffLines(loadedLines[m][i], ChunkSnapshot.Capture(Windows.All[m].map, new CellRect(i % 15 * 50, i / 15 * 50, 50, 50).Cells).ContentLines());
+                }
+            foreach (var line in stored.Except(restoredStore)) SelfTest.Info("windows: stored before save only " + line);
+            foreach (var line in restoredStore.Except(stored)) SelfTest.Info("windows: stored after load only " + line);
+            SelfTest.Check(loaded.SelectMany(h => h).SequenceEqual(reloaded.SelectMany(h => h)) && stored.SequenceEqual(restoredStore), "windows: every loaded and stored snapshot hash survives save/load");
+            WindowsInvariant("loaded"); Current.Game.CurrentMap = newer.map;
+            int guard = 0;
+            while (Windows.All.Count > 1 && guard++ < 20)
+            {
+                var at = Windows.Chunk(newer, b); at.z = anchor.z + 1; int distance = at.x - anchor.x; int step = distance <= 4 ? 1 : 2;
+                WindowTeleport(b, at + new IntVec3(-step, 0, 0));
+                yield return WindowTicks(90); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; WindowsInvariant("return " + guard);
+            }
+            SelfTest.Check(Windows.All.Count == 1 && old.Group.Count == group.Count && Find.CurrentMap == old.map, "windows: manager merged all colonists into oldest map");
+            SelfTest.Check(old.Owns(marked.x, marked.z) && SameMarked(hash, old.map, steelCell), "windows: marked chunk returned with identical content hash");
+            SelfTest.Check(old.map.zoneManager.AllZones.Any(z => z.ID == zoneId && z.ContainsCell(steelCell)), "windows: steel rejoins ORIGINAL stockpile zone");
+            SelfTest.Check(Windows.Addresses(old).Where(c => old.Owns(c.x, c.z)).SelectMany(c => GlobalGrid.SlotRect(c.x, c.z).Cells).Where(c => c.Walkable(old.map)).All(c => c.GetRegion(old.map) != null), "windows: regions valid in every owned slot");
+            SelfTest.Check(!Find.WorldObjects.AllWorldObjects.Any(o => o.ID == parentId), "windows: absorbed world object removed");
+            WindowsInvariant("merged"); foreach (var wait in Screenshot("windows_merged", b.Position, 70)) yield return wait;
+            SelfTest.Check(SelfTest.Errors == 0, $"windows: zero red errors ({SelfTest.Errors})"); CatchUp.Enabled = true;
+        }
+    }
+}

@@ -5,6 +5,7 @@ using HarmonyLib;
 using RimWorld;
 using Verse;
 using Verse.AI;
+using Verse.AI.Group;
 using Unity.Collections;
 
 namespace OpenWorld
@@ -155,6 +156,7 @@ namespace OpenWorld
         /// <summary>Unloads several snapshots with one batched removal: each BatchRemoval pass scans whole-map lists.</summary>
         public static void UnloadMany(Map map, IList<ChunkSnapshot> snapshots, bool metadata = true)
         {
+            if (snapshots.Count == 0) return;
             var phase = System.Diagnostics.Stopwatch.StartNew();
             if (metadata) foreach (var s in snapshots) s.UnloadMetadata(map);
             foreach (var s in snapshots) s.UnloadPlans(map);
@@ -177,6 +179,10 @@ namespace OpenWorld
             var all = new HashSet<Thing>(set);
             foreach (var c in cells) foreach (var t in c.GetThingList(map))
                 if (cells.Contains(t.Position) && !Window.PlayerPawn(t)) all.Add(t);
+            // Stopping a job above can drop a carried thing into these cells; it belongs to that cell's snapshot.
+            var owner = new Dictionary<IntVec3, ChunkSnapshot>();
+            foreach (var s in snapshots) foreach (var c in s.Cells) owner[c] = s;
+            foreach (var t in all.Where(t => !set.Contains(t) && !(t is Fire) && t.def.category != ThingCategory.Mote).ToList()) owner[t.Position].Things.Add(t);
             using (new SnapshotScope())
                 BatchRemoval.Run(map, all, () =>
                 {
@@ -186,6 +192,8 @@ namespace OpenWorld
                         map.reservationManager.ReleaseAllForTarget(t);
                         if (t is IAttackTarget attack) map.attackTargetReservationManager.ReleaseAllForTarget(attack);
                         if (t is Pawn p && Find.WorldPawns.Contains(p)) throw new InvalidOperationException("Snapshot pawn is also a world pawn: " + p);
+                        // A lord is map state; a pawn leaving the window (to the store or another map) leaves it.
+                        if (t is Pawn lordPawn) lordPawn.GetLord()?.Notify_PawnLost(lordPawn, PawnLostCondition.ExitedMap);
                         t.DeSpawn(DestroyMode.Vanish);
                     }
                 });
@@ -250,6 +258,7 @@ namespace OpenWorld
         public void Restore(Map map, bool metadata = true)
         {
             using var scope = new SnapshotScope();
+            RemapMembership(map); RemapBills(map);
             RestoreGrids(map);
             using (new SnapshotScope())
                 foreach (var t in Things.OrderBy(t => t is Building ? 0 : t.def.category == ThingCategory.Item ? 2 : 1))
@@ -300,6 +309,69 @@ namespace OpenWorld
             foreach (var m in TerrainTimers) map.tempTerrain.QueueRemoveTerrain(Cells[m.Cells[0]], Find.TickManager.TicksGame + m.Id);
         }
 
+        public void RemapMembership(Map map)
+        {
+            foreach (var m in Zones)
+            {
+                if (map.zoneManager.AllZones.Any(z => z.ID == m.Id)) continue;
+                var source = Find.Maps.SelectMany(m => m.zoneManager.AllZones).FirstOrDefault(z => z.ID == m.Id);
+                if (source != null) m.Id = Twin(source, map).ID;
+            }
+            foreach (var m in Areas)
+            {
+                if (map.areaManager.AllAreas.Any(a => a.ID == m.Id)) continue;
+                var source = Find.Maps.SelectMany(m => m.areaManager.AllAreas).FirstOrDefault(a => a.ID == m.Id);
+                if (source != null) { var twin = Twin(source, map); if (twin != null) m.Id = twin.ID; }
+            }
+        }
+        void RemapBills(Map map)
+        {
+            ISlotGroup Group(ISlotGroup group) => group is SlotGroup slot && slot.parent is Zone_Stockpile zone && zone.Map != map
+                ? ((Zone_Stockpile)Twin(zone, map)).slotGroup : group;
+            foreach (var giver in Things.OfType<IBillGiver>())
+                foreach (var bill in giver.BillStack.Bills.OfType<Bill_Production>())
+                {
+                    var store = bill.GetSlotGroup(); var twin = Group(store);
+                    if (store != twin) bill.SetStoreMode(bill.GetStoreMode(), twin);
+                    bill.SetIncludeGroup(Group(bill.GetIncludeSlotGroup()));
+                }
+        }
+        public static Zone Twin(Zone source, Map map)
+        {
+            var twin = map.zoneManager.AllZones.FirstOrDefault(z => z.GetType() == source.GetType() && z.RenamableLabel == source.RenamableLabel);
+            if (twin != null) return twin;
+            if (source is Zone_Stockpile stock)
+            {
+                var created = new Zone_Stockpile(StorageSettingsPreset.DefaultStockpile, map.zoneManager);
+                created.settings.CopyFrom(stock.settings); twin = created;
+            }
+            else if (source is Zone_Growing growing)
+            {
+                var created = new Zone_Growing(map.zoneManager); created.SetPlantDefToGrow(growing.GetPlantDefToGrow()); created.allowSow = growing.allowSow; created.allowCut = growing.allowCut; twin = created;
+            }
+            else if (source is Zone_Fishing) twin = new Zone_Fishing(map.zoneManager);
+            else throw new InvalidOperationException("Unsupported zone twin: " + source.GetType());
+            twin.label = source.RenamableLabel; twin.color = source.color; map.zoneManager.RegisterZone(twin); return twin;
+        }
+        public static Area Twin(Area source, Map map)
+        {
+            var twin = map.areaManager.AllAreas.FirstOrDefault(a => a.GetType() == source.GetType() && (!(a is Area_Allowed) || a.Label == source.Label));
+            if (twin == null && source is Area_Allowed && map.areaManager.TryMakeNewAllowed(out var allowed)) { allowed.SetLabel(source.Label); allowed.SetColor(source.Color); twin = allowed; }
+            return twin;
+        }
+        public static void RewriteStore(Map from, Map to)
+        {
+            var zones = from.zoneManager.AllZones.ToDictionary(z => z.ID, z => Twin(z, to).ID);
+            var areas = from.areaManager.AllAreas.Select(a => (source: a, twin: Twin(a, to))).Where(p => p.twin != null).ToDictionary(p => p.source.ID, p => p.twin.ID);
+            foreach (var snapshot in ChunkStore.Current.Snapshots)
+            {
+                foreach (var m in snapshot.Zones) if (zones.TryGetValue(m.Id, out int id)) m.Id = id;
+                foreach (var m in snapshot.Areas) if (areas.TryGetValue(m.Id, out int id)) m.Id = id;
+                snapshot.RemapBills(to);
+                snapshot.Plans.RemoveAll(m => !to.planManager.AllPlans.Any(p => planId(p) == m.Id));
+            }
+        }
+
         // TerrainRemoveTick is internal in 1.7, so box queue entries only while unloading a chunk.
         static readonly System.Reflection.FieldInfo terrainQueue = AccessTools.Field(typeof(TempTerrainManager), "terrainToRemove");
         static List<(IntVec3 cell, int tick)> PendingTerrain(Map map)
@@ -330,7 +402,10 @@ namespace OpenWorld
             {
                 var c = Cells[n]; int i = map.cellIndices.CellToIndex(c), p = n * 8; var tg = map.terrainGrid;
                 if (tg.topGrid[i]?.glowRadius > 0f) map.glowGrid.DeregisterTerrain(c);
+                var oldTop = tg.topGrid[i];
                 tg.topGrid[i] = DefAt<TerrainDef>(values[p]); under(tg)[i] = DefAt<TerrainDef>(values[p + 1]);
+                // Direct grid writes bypass SetTerrain; keep Odyssey's water bodies in step (a stale body throws on a later SetTerrain).
+                if (oldTop?.waterBodyType != tg.topGrid[i]?.waterBodyType) map.waterBodyTracker?.Notify_TerrainChanged(c, oldTop, tg.topGrid[i]);
                 tg.foundationGrid[i] = DefAt<TerrainDef>(values[p + 2]); temp(tg)[i] = DefAt<TerrainDef>(values[p + 3]); tg.colorGrid[i] = DefAt<ColorDef>(values[p + 4]);
                 if (tg.topGrid[i]?.IsWater == true) water(tg).Add(c); else water(tg).Remove(c);
                 if (tg.topGrid[i]?.glowRadius > 0f) map.glowGrid.RegisterTerrain(c);
@@ -352,18 +427,25 @@ namespace OpenWorld
         public ulong ContentHash()
         {
             ulong h = 14695981039346656037;
-            void Add(string value) { foreach (char c in value) { h ^= c; h *= 1099511628211; } h ^= 255; h *= 1099511628211; }
-            foreach (var c in Cells) Add(c.ToString());
-            foreach (string p in Palette) Add(p);
-            foreach (byte b in Grids) { h ^= b; h *= 1099511628211; }
-            foreach (var t in Things.OrderBy(t => t.thingIDNumber))
-                Add($"{t.ThingID}:{t.def.defName}:{t.Position}:{t.Rotation.AsInt}:{t.stackCount}:{t.HitPoints}:{(t is Plant plant ? plant.Growth : 0)}");
-            foreach (var d in Designations.OrderBy(d => d.def.defName).ThenBy(d => d.target.Cell.z).ThenBy(d => d.target.Cell.x)) Add($"{d.def.defName}:{d.target.Cell}:{d.target.Thing?.ThingID}:{d.colorDef?.defName}");
-            foreach (var m in Zones.OrderBy(m => m.Id)) { Add("zone" + m.Id); foreach (int n in m.Cells) Add(n.ToString()); }
-            foreach (var m in Areas.OrderBy(m => m.Id)) { Add("area" + m.Id); foreach (int n in m.Cells) Add(n.ToString()); }
-            foreach (var m in Plans.OrderBy(m => m.Id)) { Add("plan" + m.Id); foreach (int n in m.Cells) Add(n.ToString()); }
-            foreach (var m in TerrainTimers.OrderBy(m => m.Cells[0])) { Add("timer" + m.Id); foreach (int n in m.Cells) Add(n.ToString()); }
+            foreach (string line in ContentLines()) { foreach (char c in line) { h ^= c; h *= 1099511628211; } h ^= 255; h *= 1099511628211; }
             return h;
+        }
+
+        /// <summary>The content compared by <see cref="ContentHash"/>, one line per item, for diagnosing mismatches.</summary>
+        public List<string> ContentLines()
+        {
+            var lines = new List<string>();
+            var values = new int[Cells.Count * 8]; DataSerializeUtility.LoadInt(Grids, values.Length, (i, v) => values[i] = v);
+            for (int n = 0; n < Cells.Count; n++)
+                lines.Add($"cell {Cells[n]} " + string.Join(",", Enumerable.Range(0, 8).Select(k => k < 6 && values[n * 8 + k] != 0 ? Palette[values[n * 8 + k] - 1] : values[n * 8 + k].ToString())));
+            foreach (var t in Things.OrderBy(t => t.thingIDNumber))
+                lines.Add($"thing {t.ThingID}:{t.def.defName}:{t.Position}:{t.Rotation.AsInt}:{t.stackCount}:{t.HitPoints}:{(t is Plant plant ? plant.Growth : 0)}");
+            foreach (var d in Designations.OrderBy(d => d.def.defName).ThenBy(d => d.target.Cell.z).ThenBy(d => d.target.Cell.x)) lines.Add($"designation {d.def.defName}:{d.target.Cell}:{d.target.Thing?.ThingID}:{d.colorDef?.defName}");
+            foreach (var m in Zones.OrderBy(m => m.Id)) lines.Add($"zone {m.Id}: " + string.Join(",", m.Cells));
+            foreach (var m in Areas.OrderBy(m => m.Id)) lines.Add($"area {m.Id}: " + string.Join(",", m.Cells));
+            foreach (var m in Plans.OrderBy(m => m.Id)) lines.Add($"plan {m.Id}: " + string.Join(",", m.Cells));
+            foreach (var m in TerrainTimers.OrderBy(m => m.Cells[0])) lines.Add($"timer {m.Id}: " + string.Join(",", m.Cells));
+            return lines;
         }
     }
 
