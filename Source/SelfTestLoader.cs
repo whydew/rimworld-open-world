@@ -17,8 +17,10 @@ namespace OpenWorld
             foreach (var w in Windows.All)
             {
                 SelfTest.Check(w.EdgeWalls.Count == 1499 && w.EdgeWalls.All(t => t.Spawned && !t.Position.Walkable(w.map)), "loader: " + step + " wrap edge intact");
-                SelfTest.Check(w.Group.All(p => !w.map.fogGrid.IsFogged(p.Position) && p.Position.GetRegion(w.map) != null && p.Position.GetRoom(w.map) != null &&
-                    p.CanReach(Cylinder.Wrap(p.Position + new IntVec3(1, 0, 0)), PathEndMode.Touch, Danger.Deadly)), "loader: " + step + " colonist fog, regions, rooms and pathing");
+                var bad = w.Group.Select(p => (p, why: w.map.fogGrid.IsFogged(p.Position) ? "fogged" : p.Position.GetRegion(w.map) == null ? "no region" : p.Position.GetRoom(w.map) == null ? "no room"
+                    : !p.CanReach(Cylinder.Wrap(p.Position + new IntVec3(1, 0, 0)), PathEndMode.Touch, Danger.Deadly) ? "can't reach east" : null)).Where(b => b.why != null)
+                    .Select(b => $"{b.p.LabelShort}@{b.p.Position} {b.why} downed={b.p.Downed} job={b.p.CurJobDef?.defName}").ToList();
+                SelfTest.Check(bad.Count == 0, "loader: " + step + " colonist fog, regions, rooms and pathing " + string.Join("; ", bad));
                 SelfTest.Check(w.map.mapPawns.AllPawnsSpawned.All(p => p.CurJob == null || new[] { p.CurJob.targetA, p.CurJob.targetB, p.CurJob.targetC }.All(t => !t.HasThing || !t.Thing.Spawned || t.Thing.Map == w.map)), "loader: " + step + " jobs have no foreign spawned targets");
             }
         }
@@ -39,6 +41,7 @@ namespace OpenWorld
                 ClearFixture(main.map, CellRect.CenteredOn(center + new IntVec3(5, 0, 0), 3));
                 var loader = ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed("OpenWorld_ChunkLoader")); loader.SetFaction(Faction.OfPlayer);
                 GenSpawn.Spawn(loader, center + new IntVec3(5, 0, 0), main.map);
+                main.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); FloodFillerFog.FloodUnfog(center, main.map); // ClearFixture refogs
                 int loaderId = loader.thingIDNumber, mainId = main.map.uniqueID;
                 int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
                 yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return timer.Elapsed.TotalSeconds >= 20; });
