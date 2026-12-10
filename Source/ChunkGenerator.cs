@@ -248,7 +248,7 @@ namespace OpenWorld
                     }
                 }
                 PhaseMs[3] += Lap();
-                if (!grid.IsPolar(cz)) { GenerateOre(map, rect, canonicalX, cz); GenerateAnimals(map, rect, canonicalX, cz); }
+                if (!grid.IsPolar(cz)) { GenerateOre(map, rect, canonicalX, cz); GenerateAnimals(map, rect, canonicalX, cz); Settlements.Generate(map, cx, cz, rect); }
             }
             finally { Rand.PopState(); }
             PhaseMs[4] += timer.Elapsed.TotalMilliseconds;

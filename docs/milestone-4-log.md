@@ -36,3 +36,5 @@ Branch `t3/milestone-4`, stacked on `t3/milestone-3` (PR #5). Design: [open-worl
 ## Progress
 
 - 2026-12-10: Plan written.
+
+- 2026-12-10: Implemented saved destinations/discovery, scoped runtime BaseGen settlements and defend-lord restoration, shared evacuation/relocation, fast-travel commands and a surface world draw layer. Vanilla decompiles are under `maintenance/2026-12-10/m4-implementation/`; travel harness and final build checks follow.
