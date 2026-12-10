@@ -108,11 +108,20 @@ Each milestone ends in something checkable in game.
 4. **Settlements and fast travel.** Placing settlements and landmarks in chunks, discovery, fast travel, and the world-screen overlay.
 5. **Later:** summarized events while away, chunk loaders.
 
+Milestones 6–11 come from the 2026-12-10 review ([assumptions-to-review.md](assumptions-to-review.md), "Decisions from review"). The target is performance equal to vanilla with no mods on a 750² map of the same biome and seed: TPS, frame time, memory, and save/load time. Milestone 6 builds the measurement. Milestones 7–10 log `[OWTEST] perf` against it and must not make the gap worse. Milestone 11 closes the gap.
+
+6. **Vanilla baseline test.** A `baseline` self-test runs vanilla with no mods (750², same biome and seed) and records TPS, worst frame, memory, save size and load time. Every other self-test reports its own numbers next to these.
+7. **Seamless loading.** Chunks are generated and stored in the background over many frames, ahead of the group. Windows for likely splits and fast-travel destinations are built in advance, so switching only swaps in finished work. No frame may be slower than vanilla's worst frame during walking, recycles, splits, merges, fast travel or settlement generation.
+8. **Small loader windows.** A groupless chunk-loader window is a small map (for example 3×3 chunks), not 750². A colonist walking into it merges it into their window. There is still no cap on windows.
+9. **World fidelity.** A window's climate (temperature, weather, growing season) follows the tile its group is on, and updates on fast travel and long walks. Landmark tile mutators (lakes, ruins…) run when a landmark's chunk first generates.
+10. **Fuller catch-up and settings.** Catch-up adds wild plant regrowth, snow and weather, power grids, and player animal hunger. Mod settings for away raids add an on/off switch, odds and damage.
+11. **Vanilla parity.** Profile and optimize until every self-test matches the baseline: tick cost, worst frame, memory, save size (currently 230–270 MB) and load time.
+
 ## Open questions
 
-- What does fast travel cost: time, items, a skill, a building? Can it leave stragglers behind?
+- ~~What does fast travel cost?~~ Instant and free, the whole group, no stragglers (2026-12-10).
 - How do faction settlements behave at chunk scale: do they stay frozen, grow, or send people out?
 - Where does a new colony start, and how much of the planet is generated before the first tick?
 - How do world-level events (quests, raids, traders) choose a location when there are no tile-based maps?
-- Does weather run per window or per region of the globe?
-- Should there be a hard cap on the number of windows (performance) or a soft one (warnings)?
+- ~~Does weather run per window or per region of the globe?~~ Per window, following the group's current tile (2026-12-10).
+- ~~Should there be a cap on the number of windows?~~ No cap. Loader windows are small instead (2026-12-10).
