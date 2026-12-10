@@ -8,52 +8,59 @@ using NMatrix = System.Numerics.Matrix4x4;
 namespace OpenWorld
 {
     /// <summary>
-    /// Option C stage 2: drawing across the map seam. When the camera looks past x = W-1 (or before x = 0), the map
+    /// Option C stage 2: drawing across the map seam. When the camera looks past either axis, the map
     /// meshes and dynamic things on the other side are drawn a second time ("ghost pass"): vanilla culling runs
-    /// with the view rect shifted by -offset, and every mesh queued meanwhile is moved by +offset. The camera may
-    /// leave the map in x and wraps back into [0, W) once it is past the edge.
+    /// with the view rect shifted by -offset, and every mesh queued meanwhile is moved by +offset. A corner view draws three extra copies; the camera wraps in both axes.
     /// </summary>
     public static class CylinderRender
     {
-        static float drawOffsetX;
+        static float drawOffsetX, drawOffsetZ;
         static readonly AccessTools.FieldRef<CellRect> lastViewRect = AccessTools.StaticFieldRefAccess<CellRect>(AccessTools.Field(typeof(CameraDriver), "lastViewRect"));
         static bool inGhost;
         public static int GhostDraws;
+        public static int GhostPasses;
 
         static bool Wanted(Map map) => Cylinder.On(map) && map == Find.CurrentMap && !inGhost;
 
         static void Ghost(Action draw)
         {
             var view = Find.CameraDriver.CurrentViewRect;
-            int w = Cylinder.Width;
-            if (view.maxX >= w - 1) Pass(w, draw);
-            if (view.minX <= 0) Pass(-w, draw);
+            int w = Cylinder.Width, h = Cylinder.Height;
+            int x = view.maxX >= w - 1 ? w : view.minX <= 0 ? -w : 0;
+            int z = view.maxZ >= h - 1 ? h : view.minZ <= 0 ? -h : 0;
+            if (x != 0) Pass(x, 0, draw);
+            if (z != 0) Pass(0, z, draw);
+            if (x != 0 && z != 0) Pass(x, z, draw);
         }
 
-        static void Pass(int offset, Action draw)
+        static void Pass(int offsetX, int offsetZ, Action draw)
         {
             // Shift the camera's per-frame cached view rect, so vanilla culling picks the far side of the seam.
             // (Patching the CurrentViewRect getter does not work: the JIT inlines it.)
             var cam = Find.CameraDriver;
             var real = cam.CurrentViewRect;
             var shifted = real;
-            shifted.minX -= offset;
-            shifted.maxX -= offset;
+            shifted.minX -= offsetX;
+            shifted.maxX -= offsetX;
+            shifted.minZ -= offsetZ;
+            shifted.maxZ -= offsetZ;
             inGhost = true;
-            drawOffsetX = offset;
+            drawOffsetX = offsetX;
+            drawOffsetZ = offsetZ;
             lastViewRect() = shifted;
             try { draw(); }
             finally
             {
                 lastViewRect() = real;
                 inGhost = false;
-                drawOffsetX = 0;
+                drawOffsetX = drawOffsetZ = 0;
             }
         }
 
         static NMatrix Shift(NMatrix m)
         {
             m.M14 += drawOffsetX * m.M44;
+            m.M34 += drawOffsetZ * m.M44;
             return m;
         }
 
@@ -63,7 +70,14 @@ namespace OpenWorld
             static readonly AccessTools.FieldRef<MapDrawer, Map> map = AccessTools.FieldRefAccess<MapDrawer, Map>("map");
             static void Postfix(MapDrawer __instance)
             {
-                if (Wanted(map(__instance))) Ghost(__instance.DrawMapMesh);
+                if (Wanted(map(__instance)))
+                {
+                    var view = Find.CameraDriver.CurrentViewRect;
+                    int axes = (view.maxX >= Cylinder.Width - 1 || view.minX <= 0 ? 1 : 0)
+                        + (view.maxZ >= Cylinder.Height - 1 || view.minZ <= 0 ? 1 : 0);
+                    GhostPasses += axes == 2 ? 3 : axes;
+                    Ghost(__instance.DrawMapMesh);
+                }
             }
         }
 
@@ -82,7 +96,7 @@ namespace OpenWorld
         {
             static void Prefix(ref MeshDrawCommand command)
             {
-                if (drawOffsetX == 0 || command.Instancing != null) return;
+                if ((drawOffsetX == 0 && drawOffsetZ == 0) || command.Instancing != null) return;
                 GhostDraws++;
                 var c = command;
                 command = new MeshDrawCommand(c.Mesh, c.Material, c.PropertyRange, Shift(c.Matrix), c.SubmeshIndex, c.PassId, c.Instancing, c.RenderQueueOverride, c.Layer, c.Storage);
@@ -94,7 +108,7 @@ namespace OpenWorld
         {
             static void Prefix(ref ReadOnlySpan<NMatrix> matrices)
             {
-                if (drawOffsetX == 0) return;
+                if (drawOffsetX == 0 && drawOffsetZ == 0) return;
                 GhostDraws++;
                 var moved = new NMatrix[matrices.Length];
                 for (int i = 0; i < moved.Length; i++) moved[i] = Shift(matrices[i]);
@@ -102,7 +116,7 @@ namespace OpenWorld
             }
         }
 
-        /// <summary>Vanilla clamps the camera to the map in x; on the cylinder it wraps instead.</summary>
+        /// <summary>Vanilla clamps the camera to the map; on the torus both axes wrap instead.</summary>
         [HarmonyPatch(typeof(CameraDriver), nameof(CameraDriver.Update))]
         static class Patch_CameraWrap
         {
@@ -110,53 +124,34 @@ namespace OpenWorld
             {
                 var clamp = AccessTools.Method(typeof(UnityEngine.Mathf), nameof(UnityEngine.Mathf.Clamp), new[] { typeof(float), typeof(float), typeof(float) });
                 var fieldX = AccessTools.Field(typeof(UnityEngine.Vector3), nameof(UnityEngine.Vector3.x));
+                var fieldZ = AccessTools.Field(typeof(UnityEngine.Vector3), nameof(UnityEngine.Vector3.z));
                 var list = new List<CodeInstruction>(code);
                 int n = 0;
                 for (int i = 0; i < list.Count - 1; i++)
-                    if (list[i].Calls(clamp) && list[i + 1].StoresField(fieldX))
+                    if (list[i].Calls(clamp) && (list[i + 1].StoresField(fieldX) || list[i + 1].StoresField(fieldZ)))
                     {
-                        list[i].operand = AccessTools.Method(typeof(CylinderRender), nameof(ClampCameraX));
+                        list[i].operand = AccessTools.Method(typeof(CylinderRender), list[i + 1].StoresField(fieldX) ? nameof(ClampCameraX) : nameof(ClampCameraZ));
                         n++;
                     }
-                if (n != 1) Log.Error($"[OpenWorld] CameraDriver.Update transpiler expected 1 x clamp, replaced {n}");
+                if (n != 2) Log.Error($"[OpenWorld] CameraDriver.Update transpiler expected 2 axis clamps, replaced {n}");
                 return list;
             }
         }
 
-        public static float ClampCameraX(float x, float min, float max)
+        public static float ClampCameraX(float x, float min, float max) => ClampCamera(x, min, max, Cylinder.Width);
+        public static float ClampCameraZ(float z, float min, float max) => ClampCamera(z, min, max, Cylinder.Height);
+
+        static float ClampCamera(float value, float min, float max, int size)
         {
-            if (!Cylinder.On(Find.CurrentMap)) return UnityEngine.Mathf.Clamp(x, min, max);
-            int w = Cylinder.Width;
-            if (x < 0f) x += w;
-            else if (x >= w) x -= w;
-            return x;
+            if (!Cylinder.On(Find.CurrentMap)) return UnityEngine.Mathf.Clamp(value, min, max);
+            return (value % size + size) % size;
         }
 
-        /// <summary>
-        /// Vanilla covers x &lt; 0 and x &gt; W with opaque quads at WorldClipper altitude, which would hide the ghost
-        /// strip. On a cylinder only the north and south clippers are drawn, widened to cover the wrapped camera.
-        /// </summary>
+        /// <summary>No edge clippers on a torus: all four edges have visible neighbours.</summary>
         [HarmonyPatch(typeof(MapEdgeClipDrawer), nameof(MapEdgeClipDrawer.DrawClippers))]
         static class Patch_DrawClippers
         {
-            static readonly UnityEngine.MaterialPropertyBlock block = new UnityEngine.MaterialPropertyBlock();
-
-            static bool Prefix(Map map)
-            {
-                if (!Cylinder.On(map) || !map.DrawMapClippers) return true;
-                var size = map.Size;
-                float alt = AltitudeLayer.WorldClipper.AltitudeFor();
-                var scale = new UnityEngine.Vector3(size.x + 1000f, 1f, 500f);
-                foreach (float z in new[] { size.z + 250f, -250f })
-                {
-                    var pos = new UnityEngine.Vector3(size.x / 2f, 0f, z);
-                    block.SetVector(ShaderPropertyIDs.MainTextureScale, scale);
-                    block.SetVector(ShaderPropertyIDs.MainTextureOffset, pos);
-                    var m = UnityEngine.Matrix4x4.TRS(pos.WithYOffset(alt), UnityEngine.Quaternion.identity, scale);
-                    UnityEngine.Graphics.DrawMesh(MeshPool.plane10, m, map.MapEdgeMaterial, 0, null, 0, block);
-                }
-                return false;
-            }
+            static bool Prefix(Map map) => !Cylinder.On(map);
         }
 
         /// <summary>Clicking on the drawn copy past the seam hits the real cell.</summary>

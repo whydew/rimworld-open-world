@@ -193,6 +193,7 @@ namespace OpenWorld
             foreach (var p in colonists.Skip(2)) p.Destroy(DestroyMode.Vanish);
 
             Cylinder.Enable(map);
+            foreach (var w in TorusMovement(map)) yield return w;
             RingWindow.ClearLane(map, lane);
             int startX = W - 150;
             for (int i = 0; i < group.Count; i++)
@@ -433,16 +434,37 @@ namespace OpenWorld
 
         // ------------------------------------------------------------------ seam
 
-        /// <summary>Option C stage 3: systems that read neighbouring cells, each tested in its own row band at the map seam.</summary>
+        /// <summary>Every original neighbour-system probe runs at both seams.</summary>
         public static IEnumerable<Func<bool>> Seam()
         {
             foreach (var w in WaitForGame()) yield return w;
             var map = Find.CurrentMap;
-            int W = map.Size.x, z0 = map.Size.z / 2;
-            IntVec3 C(int x, int dz) => new IntVec3(RingWindow.Mod(x, W), 0, z0 + dz);
             Cylinder.Enable(map);
-            RingWindow.Regenerate(map, new CellRect(W - 12, z0 - 32, 12, 64));
-            RingWindow.Regenerate(map, new CellRect(0, z0 - 32, 12, 64));
+            foreach (var w in SeamSystems(map, false)) yield return w;
+            foreach (var w in SeamSystems(map, true)) yield return w;
+            foreach (var w in TorusMovement(map)) yield return w;
+
+            Find.CameraDriver.SetRootPosAndSize(new IntVec3(0, 0, 0).ToVector3Shifted(), 40f);
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            yield return Frames(30);
+            int f0 = Time.frameCount, p0 = CylinderRender.GhostPasses;
+            var sw = Stopwatch.StartNew();
+            yield return () => sw.Elapsed.TotalSeconds >= 5;
+            int frames = Time.frameCount - f0, passes = CylinderRender.GhostPasses - p0;
+            Log.Message($"{SelfTest.Tag} perf torus corner fps={frames / sw.Elapsed.TotalSeconds:F1} ghostPassesPerFrame={(double)passes / Math.Max(1, frames):F2} frames={frames} seconds={sw.Elapsed.TotalSeconds:F2} gcMB={GC.GetTotalMemory(false) / 1048576}");
+            SelfTest.Check(passes == frames * 3, $"torus corner rendering: three ghost passes per frame ({passes}/{frames})");
+            SelfTest.Check(SelfTest.Errors == 0, $"no errors logged during the run ({SelfTest.Errors})");
+        }
+
+        static IEnumerable<Func<bool>> SeamSystems(Map map, bool north)
+        {
+            int W = north ? map.Size.z : map.Size.x;
+            int mid = (north ? map.Size.x : map.Size.z) / 2;
+            string axis = north ? "z" : "x";
+            IntVec3 C(int across, int along) => Cylinder.Wrap(north
+                ? new IntVec3(mid + along, 0, across) : new IntVec3(across, 0, mid + along));
+            void Check(bool ok, string text) => SelfTest.Check(ok, $"{axis} seam: {(north ? text.Replace("x=", "z=").Replace("west", "south") : text)}");
+            ClearWrappedRect(map, north ? new CellRect(mid - 32, -12, 64, 24) : new CellRect(-12, mid - 32, 24, 64));
             map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
             Thing Wall(IntVec3 c) => GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), c, map);
 
@@ -450,7 +472,7 @@ namespace OpenWorld
             map.gasGrid.AddGas(C(-1, -25), GasType.ToxGas, 255, false);
             for (int i = 0; i < 400; i++) map.gasGrid.Tick();
             int gasAcross = map.gasGrid.DensityAt(C(0, -25), GasType.ToxGas), gasBack = map.gasGrid.DensityAt(C(-2, -25), GasType.ToxGas);
-            SelfTest.Check(gasAcross > 0 && gasBack > 0, $"gas: toxic gas released at x={W - 1} spreads across the seam (density x=0: {gasAcross}, x={W - 2}: {gasBack})");
+            Check(gasAcross > 0 && gasBack > 0, $"gas: toxic gas released at x={W - 1} spreads across the seam (density x=0: {gasAcross}, x={W - 2}: {gasBack})");
 
             // Fire: a fire at x=W-1 in grass spreads to grass at x=0..2.
             for (int x = -3; x <= 2; x++)
@@ -460,8 +482,8 @@ namespace OpenWorld
             var fire = C(-1, -15).GetFirstThing<Fire>(map);
             var trySpread = AccessTools.Method(typeof(Fire), "TrySpread");
             for (int i = 0; i < 200 && fire != null; i++) trySpread.Invoke(fire, null);
-            int firesAcross = map.listerThings.ThingsOfDef(ThingDefOf.Fire).Count(f => f.Position.x <= 2);
-            SelfTest.Check(fire != null && firesAcross > 0, $"fire: a fire at x={W - 1} spreads across the seam (fires at x=0..2: {firesAcross})");
+            int firesAcross = map.listerThings.ThingsOfDef(ThingDefOf.Fire).Count(f => Enumerable.Range(0, 3).Any(n => Enumerable.Range(-18, 7).Any(d => f.Position == C(n, d))));
+            Check(fire != null && firesAcross > 0, $"fire: a fire at x={W - 1} spreads across the seam (fires at x=0..2: {firesAcross})");
             foreach (var t in map.listerThings.ThingsOfDef(ThingDefOf.Fire).Concat(map.listerThings.ThingsOfDef(ThingDefOf.Spark)).ToList()) t.Destroy();
 
             // Power: conduits at x=W-2..1 form one net.
@@ -470,33 +492,38 @@ namespace OpenWorld
             map.powerNetManager.UpdatePowerNetsAndConnections_First();
             var netW = conduits[1].TryGetComp<CompPower>()?.PowerNet;
             var netE = conduits[2].TryGetComp<CompPower>()?.PowerNet;
-            SelfTest.Check(netW != null && netW == netE, $"power: conduits either side of the seam share one power net (same net={netW == netE})");
+            Check(netW != null && netW == netE, $"power: conduits either side of the seam share one power net (same net={netW == netE})");
 
             // Linked walls: a wall at x=0 links to a wall at x=W-1, and not to an empty cell there.
             var wallW = Wall(C(-1, 5));
             var wallE = Wall(C(0, 5));
             var lone = Wall(C(0, 8));
             var linked = wallE.Graphic as Graphic_Linked;
-            bool linksWall = linked != null && linked.ShouldLinkWith(wallE.Position + IntVec3.West, wallE);
-            bool linksEmpty = linked != null && linked.ShouldLinkWith(lone.Position + IntVec3.West, lone);
-            SelfTest.Check(linksWall && !linksEmpty, $"linked walls: a wall at x=0 links west to a wall at x={W - 1} ({linksWall}) but not to an empty cell ({linksEmpty}); graphic={wallE.Graphic?.GetType().Name}");
+            bool linksWall = linked != null && linked.ShouldLinkWith(wallE.Position + (north ? IntVec3.South : IntVec3.West), wallE);
+            bool linksEmpty = linked != null && linked.ShouldLinkWith(lone.Position + (north ? IntVec3.South : IntVec3.West), lone);
+            Check(linksWall && !linksEmpty, $"linked walls: a wall at x=0 links west to a wall at x={W - 1} ({linksWall}) but not to an empty cell ({linksEmpty}); graphic={wallE.Graphic?.GetType().Name}");
 
             // Map mesh: changing a building at x=0 redraws the section across the seam.
             var section = map.mapDrawer.SectionAt(C(-1, 5));
             section.dirtyFlags = 0;
             map.mapDrawer.MapMeshDirty(C(0, 5), (ulong)MapMeshFlagDefOf.Buildings);
-            SelfTest.Check(section.dirtyFlags != 0, $"map mesh: a building change at x=0 dirties the section at x={W - 1}");
+            Check(section.dirtyFlags != 0, $"map mesh: a building change at x=0 dirties the section at x={W - 1}");
 
             // Temperature: heat pushed into a wall at x=0 warms the room behind it at x=W-3..W-1.
-            BuildWalls(map, new CellRect(W - 4, z0 + 13, 5, 5), roof: true); // the x=W edge is out of bounds; x=0 walls close it
-            for (int dz = 13; dz <= 17; dz++) if (C(0, dz).GetEdifice(map) == null) Wall(C(0, dz));
+            for (int x = -4; x <= 0; x++)
+                for (int dz = 13; dz <= 17; dz++)
+                {
+                    var c = C(x, dz);
+                    if (x == -4 || x == 0 || dz == 13 || dz == 17) Wall(c);
+                    else map.roofGrid.SetRoof(c, RoofDefOf.RoofConstructed);
+                }
             map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
             var room = C(-2, 15).GetRoom(map);
             bool enclosed = room != null && !room.UsesOutdoorTemperature;
             if (enclosed) room.Temperature = 20f;
             GenTemperature.PushHeat(C(0, 15), map, 1000f);
             float temp = room?.Temperature ?? 0f;
-            SelfTest.Check(enclosed && temp > 20.5f, $"temperature: heat pushed into the seam wall at x=0 warms the room at x={W - 3}..{W - 1} (enclosed={enclosed}, 20 -> {temp:F1} C)");
+            Check(enclosed && temp > 20.5f, $"temperature: heat pushed into the seam wall at x=0 warms the room at x={W - 3}..{W - 1} (enclosed={enclosed}, 20 -> {temp:F1} C)");
 
             // Blight: blight on a crop at x=W-1 spreads to the crop at x=0.
             var rice = DefDatabase<ThingDef>.GetNamed("Plant_Rice");
@@ -506,11 +533,95 @@ namespace OpenWorld
             bool blightable = cropE.BlightableNow;
             cropW.CropBlighted();
             cropW.Blight?.TryReproduceNow();
-            SelfTest.Check(blightable && cropE.Blighted, $"blight: blight at x={W - 1} spreads to the crop at x=0 (blightable={blightable}, blighted={cropE.Blighted})");
+            Check(blightable && cropE.Blighted, $"blight: blight at x={W - 1} spreads to the crop at x=0 (blightable={blightable}, blighted={cropE.Blighted})");
 
-            foreach (var c in new CellRect(W - 12, z0 - 32, 12, 64).Cells.Concat(new CellRect(0, z0 - 32, 12, 64).Cells)) map.fogGrid.Unfog(c);
-            foreach (var w in Screenshot("seam_systems", C(-1, 0), 40f)) yield return w;
-            SelfTest.Check(SelfTest.Errors == 0, $"no errors logged during the run ({SelfTest.Errors})");
+
+            for (int across = -12; across < 12; across++)
+                for (int along = -32; along < 32; along++) map.fogGrid.Unfog(C(across, along));
+            foreach (var w in Screenshot(north ? "torus_z" : "seam_systems", C(-1, 0), 40f)) yield return w;
+        }
+
+        // Split a virtual rectangle into up to four ordinary map rectangles before clearing it.
+        static void ClearWrappedRect(Map map, CellRect rect)
+        {
+            for (int x = rect.minX; x <= rect.maxX;)
+            {
+                int wx = RingWindow.Mod(x, map.Size.x), width = Math.Min(rect.maxX - x + 1, map.Size.x - wx);
+                for (int z = rect.minZ; z <= rect.maxZ;)
+                {
+                    int wz = RingWindow.Mod(z, map.Size.z), height = Math.Min(rect.maxZ - z + 1, map.Size.z - wz);
+                    RingWindow.Regenerate(map, new CellRect(wx, wz, width, height));
+                    z += height;
+                }
+                x += width;
+            }
+        }
+
+        static bool RegionsLinked(Map map, IntVec3 a, IntVec3 b)
+        {
+            var ra = map.regionGrid.GetValidRegionAt(a);
+            var rb = map.regionGrid.GetValidRegionAt(b);
+            return ra != null && rb != null && (ra == rb || ra.links.Any(l => l.GetOtherRegion(ra) == rb));
+        }
+
+        static IEnumerable<Func<bool>> TorusMovement(Map map)
+        {
+            int W = map.Size.x, H = map.Size.z;
+            var pawn = map.mapPawns.FreeColonistsSpawned.First();
+            foreach (string axis in new[] { "x", "z", "corner" })
+            {
+                int cx = axis == "z" ? W / 2 + 80 : 0, cz = axis == "x" ? H / 2 + 80 : 0;
+                IntVec3 C(int x, int z) => Cylinder.Wrap(new IntVec3(cx + x, 0, cz + z));
+                ClearWrappedRect(map, new CellRect(cx - 8, cz - 8, 16, 16));
+                // A 5x5 interior spans the tested seam(s), including all four corners of the map.
+                for (int x = -3; x <= 3; x++)
+                    for (int z = -3; z <= 3; z++)
+                    {
+                        var c = C(x, z);
+                        if (Math.Abs(x) == 3 || Math.Abs(z) == 3)
+                            GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), c, map);
+                        else map.roofGrid.SetRoof(c, RoofDefOf.RoofConstructed);
+                    }
+                map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                var a = axis == "x" ? C(-2, 0) : axis == "z" ? C(0, -2) : C(-2, -2);
+                var b = axis == "x" ? C(1, 0) : axis == "z" ? C(0, 1) : C(1, 1);
+                var room = a.GetRoom(map);
+                SelfTest.Check(room != null && room == b.GetRoom(map) && room.CellCount == 25 && !room.TouchesMapEdge && !room.UsesOutdoorTemperature,
+                    $"torus {axis} room: one enclosed 5x5 room (cells={room?.CellCount}, same room={room == b.GetRoom(map)}, edge={room?.TouchesMapEdge})");
+                bool linked = axis == "x" ? RegionsLinked(map, C(-1, 0), C(0, 0))
+                    : axis == "z" ? RegionsLinked(map, C(0, -1), C(0, 0))
+                    : RegionsLinked(map, C(-1, -1), C(0, -1)) && RegionsLinked(map, C(0, -1), C(0, 0))
+                      && RegionsLinked(map, C(-1, -1), C(-1, 0)) && RegionsLinked(map, C(-1, 0), C(0, 0));
+                SelfTest.Check(linked, $"torus {axis} regions linked={linked}");
+                using (var path = map.pathFinder.FindPathNow(a, b, TraverseParms.For(TraverseMode.PassDoors)))
+                    SelfTest.Check(Reach(map, a, b) && path.Found && path.NodesLeftCount >= 4 && path.NodesLeftCount <= 5,
+                        $"torus {axis} path: {a} -> {b}, found={path.Found}, nodes={path.NodesLeftCount} (straight line=4)");
+                // Spawn/despawn an interior barrier after regions already exist. This exercises incremental
+                // connectivity and dirtying on the far side of the seam, including the wrapped corner.
+                var barrier = new List<Thing>();
+                for (int n = -2; n <= 2; n++)
+                    barrier.Add(GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite),
+                        axis == "z" ? C(n, -1) : C(-1, n), map));
+                map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                bool blocked = !Reach(map, a, b);
+                foreach (var wall in barrier) wall.Destroy(DestroyMode.Vanish);
+                map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                using (var path = map.pathFinder.FindPathNow(a, b, TraverseParms.For(TraverseMode.PassDoors)))
+                    SelfTest.Check(blocked && Reach(map, a, b) && path.Found && path.NodesLeftCount <= 5,
+                        $"torus {axis} dirtying: barrier blocks={blocked}, removal restores a short path={path.Found}, nodes={path.NodesLeftCount}");
+                foreach (var c in new CellRect(cx - 8, cz - 8, 16, 16)) map.fogGrid.Unfog(Cylinder.Wrap(c));
+                pawn.jobs.StopAll();
+                pawn.Position = a;
+                pawn.Notify_Teleported();
+                pawn.drafter.Drafted = true;
+                pawn.jobs.StartJob(JobMaker.MakeJob(JobDefOf.Goto, b), JobCondition.InterruptForced);
+                var sw = Stopwatch.StartNew();
+                yield return Until(() => pawn.Position == b || pawn.Dead || sw.Elapsed.TotalSeconds >= 30);
+                SelfTest.Check(pawn.Position == b && !pawn.Dead, $"torus {axis} walk: ordinary path {a} -> {b}, arrived={pawn.Position == b}");
+                foreach (var c in new CellRect(cx - 8, cz - 8, 16, 16)) map.fogGrid.Unfog(Cylinder.Wrap(c));
+                if (axis == "corner")
+                    foreach (var w in Screenshot("torus_corner", C(0, 0), 40f)) yield return w;
+            }
         }
 
         // ------------------------------------------------------------------ perf
