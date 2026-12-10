@@ -244,7 +244,14 @@ namespace OpenWorld
             int open = 0, openFogged = 0;
             foreach (var c in map.AllCells)
                 if (c.Standable(map) && !c.Roofed(map)) { open++; if (map.fogGrid.IsFogged(c)) openFogged++; }
-            SelfTest.Check(openFogged <= open / 100, $"gen: start reveals open ground across the map seams (fogged {openFogged}/{open} open unroofed cells)");
+            // Pockets walled off by rock legitimately stay fogged; ground the fog flood can reach from the start must not.
+            int reachable = 0, reachableFogged = 0;
+            map.floodFiller.FloodFill(window.StartCell, c => !(c.GetEdifice(map)?.def.MakeFog ?? false), c =>
+            {
+                if (!c.Standable(map) || c.Roofed(map)) return;
+                reachable++; if (map.fogGrid.IsFogged(c)) reachableFogged++;
+            });
+            SelfTest.Check(reachableFogged == 0 && reachable > open / 2, $"gen: start reveals all open ground reachable across the map seams (fogged {reachableFogged}/{reachable} reachable; {openFogged}/{open} open unroofed cells fogged in all)");
             foreach (var w in Screenshot("gen_overview", window.StartCell, 200)) yield return w;
             foreach (var w in Screenshot("gen_tile_border", tileBorder, 45)) yield return w;
 
