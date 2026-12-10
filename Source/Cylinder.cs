@@ -62,7 +62,7 @@ namespace OpenWorld
         [HarmonyPatch(typeof(Verse.Profile.MemoryUtility), nameof(Verse.Profile.MemoryUtility.ClearAllMapsAndWorld))]
         static class Patch_ForgetMaps
         {
-            static void Postfix() => maps = Array.Empty<Map>();
+            static void Postfix() { Loading.Clear(); maps = Array.Empty<Map>(); }
         }
 
         static class Patches

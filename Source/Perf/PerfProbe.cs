@@ -20,16 +20,38 @@ namespace OpenWorld.Perf
         static double worstFrameMs;
         const float CameraZoom = 30f;
         public static double RunWorstFrameMs { get; private set; }
+        sealed class HitchStats { public int Frames; public double Worst; }
+        static readonly Dictionary<string, HitchStats> hitches = new Dictionary<string, HitchStats>();
+        static readonly Dictionary<int, HashSet<string>> hitchFrames = new Dictionary<int, HashSet<string>>();
+        static int pendingFrame = -1;
+        static double pendingDelta;
+        public static void Hitch(string op)
+        {
+            if (!hitches.ContainsKey(op)) hitches.Add(op, new HitchStats());
+            if (!hitchFrames.TryGetValue(Time.frameCount, out var ops)) hitchFrames.Add(Time.frameCount, ops = new HashSet<string>());
+            ops.Add(op);
+        }
         public static bool Ready => Current.ProgramState == ProgramState.Playing &&
             Find.CurrentMap != null && !LongEventHandler.AnyEventNowOrWaiting;
 
         public static void OnFrame()
         {
+            // Wait one update so marks made after this hook in either spanned frame are included.
+            if (pendingFrame >= 0)
+            {
+                var ops = new HashSet<string>();
+                if (hitchFrames.TryGetValue(pendingFrame - 1, out var before)) ops.UnionWith(before);
+                if (hitchFrames.TryGetValue(pendingFrame, out var after)) ops.UnionWith(after);
+                foreach (string op in ops) { var stats = hitches[op]; stats.Frames++; stats.Worst = Math.Max(stats.Worst, pendingDelta); }
+                pendingFrame = -1;
+            }
+            foreach (int frame in hitchFrames.Keys.Where(f => f < Time.frameCount - 1).ToList()) hitchFrames.Remove(frame);
             double now = clock.Elapsed.TotalMilliseconds;
             bool playing = Current.ProgramState == ProgramState.Playing && !LongEventHandler.AnyEventNowOrWaiting;
             if (playing && previousPlaying && Time.frameCount == lastFrame + 1)
             {
                 double delta = now - lastFrameMs;
+                pendingFrame = Time.frameCount; pendingDelta = delta;
                 RunWorstFrameMs = Math.Max(RunWorstFrameMs, delta);
                 if (sampleFrames)
                 {
@@ -86,11 +108,14 @@ namespace OpenWorld.Perf
             double loadS = timer.Elapsed.TotalSeconds;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             var map = Find.CurrentMap;
+            foreach (var pair in hitches.OrderBy(p => p.Key))
+                Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf hitch op={0} frames={1} worstFrameMs={2:F2}", pair.Key, pair.Value.Frames, pair.Value.Worst));
+            var hitch = hitches.OrderByDescending(p => p.Value.Worst).FirstOrDefault();
             Log.Message(string.Format(CultureInfo.InvariantCulture,
-                "[OWTEST] perf summary mode={0} biome={1} seed={2} size={3} maps={4} things={5} fps={6:F1} worstFrameMs={7:F2} runWorstFrameMs={8:F2} tps={9:F1} msPerTick={10:F2} gcMB={11:F1} privateMB={12:F1} workingSetMB={13:F1} saveMB={14:F2} saveS={15:F2} loadS={16:F2}",
+                "[OWTEST] perf summary mode={0} biome={1} seed={2} size={3} maps={4} things={5} fps={6:F1} worstFrameMs={7:F2} runWorstFrameMs={8:F2} tps={9:F1} msPerTick={10:F2} gcMB={11:F1} privateMB={12:F1} workingSetMB={13:F1} saveMB={14:F2} saveS={15:F2} loadS={16:F2} hitchWorstFrameMs={17:F2} hitchOp={18}",
                 mode, map.Biome.defName, Find.World.info.seedString, map.Size.x, Find.Maps.Count,
                 Find.Maps.Sum(m => m.listerThings.AllThings.Count), fps, worst, RunWorstFrameMs,
-                tps, msPerTick, gcMB, privateMB, workingSetMB, saveMB, saveS, loadS));
+                tps, msPerTick, gcMB, privateMB, workingSetMB, saveMB, saveS, loadS, hitch.Value?.Worst ?? 0, hitch.Key ?? "none"));
         }
     }
 }

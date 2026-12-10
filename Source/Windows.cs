@@ -12,10 +12,6 @@ namespace OpenWorld
 {
     public static class Handover
     {
-        // Within a few cells of the edge, not just on it: the stash can hold a multi-cell thing anchored in the moved chunk.
-        static bool Near(int edge, int min, int max) => GlobalGrid.Mod(edge - min + 5, GlobalGrid.WindowSize) <= max - min + 10;
-        static bool Crosses(Window w, IEnumerable<IntVec3> chunks) => chunks.Any(c =>
-            Near(w.EastEdge, GlobalGrid.SlotRect(c.x, c.z).minX, GlobalGrid.SlotRect(c.x, c.z).maxX) || Near(w.NorthEdge, GlobalGrid.SlotRect(c.x, c.z).minZ, GlobalGrid.SlotRect(c.x, c.z).maxZ));
         public static void Reveal(Window w, IEnumerable<IntVec3> chunks)
         {
             foreach (var address in chunks)
@@ -26,18 +22,19 @@ namespace OpenWorld
         public static void Move(Window from, Window to, List<IntVec3> chunks)
         {
             if (chunks.Count == 0) return;
+            Perf.PerfProbe.Hitch("handover");
             if (chunks.Any(c => !from.Owns(c.x, c.z) || !to.InRange(c.x, c.z) || to.Owns(c.x, c.z))) throw new InvalidOperationException("Invalid handover");
             if (from.Group.Any(p => chunks.Any(c => GlobalGrid.SlotRect(c.x, c.z).Contains(p.Position)))) throw new InvalidOperationException("Player pawn in handover");
             var timer = Stopwatch.StartNew();
-            bool liftFrom = from.EdgeStash != null && Crosses(from, chunks), liftTo = to.EdgeStash != null && Crosses(to, chunks);
-            if (liftFrom) from.RemoveWrapEdge(); if (liftTo) to.RemoveWrapEdge();
+            var liftFrom = from.LiftEdge(chunks.Select(c => from.SlotIndex(c.x, c.z)));
+            var liftTo = to.LiftEdge(chunks.Select(c => to.SlotIndex(c.x, c.z)));
             var snapshots = chunks.Select(c => ChunkSnapshot.Capture(from.map, GlobalGrid.SlotRect(c.x, c.z).Cells)).ToList();
             ChunkSnapshot.UnloadMany(from.map, snapshots);
             for (int i = 0; i < chunks.Count; i++)
             {
                 var c = chunks[i]; from.MakeForeign(c.x, c.z); snapshots[i].Restore(to.map); Settlements.Defend(to.map, c); to.SetOwned(c.x, c.z, true);
             }
-            if (liftFrom) from.PlaceWrapEdge(); if (liftTo) to.PlaceWrapEdge();
+            from.SealEdge(liftFrom); to.SealEdge(liftTo);
             from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); to.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
             Reveal(to, chunks); WorldOverlay.Invalidate();
             Log.Message($"[OWTEST] perf handover chunks={chunks.Count} ms={timer.Elapsed.TotalMilliseconds:F1}");
@@ -68,6 +65,7 @@ namespace OpenWorld
             if (Find.TickManager.TicksGame % 30 != 0) return;
             Destinations.Current.DiscoverNearby(); WorldOverlay.Refresh();
             foreach (var w in All) if (w.AutoMove) w.UpdateWindow();
+            if (Loading.Busy) return;
             if (AutoSplit)
                 foreach (var w in All)
                 {
@@ -125,6 +123,7 @@ namespace OpenWorld
             => Split(from, group.Cast<Thing>().ToList());
         static Window Split(Window from, List<Thing> anchors)
         {
+            Loading.Flush(); Perf.PerfProbe.Hitch("split");
             var group = anchors.OfType<Pawn>().ToList();
             if (anchors.Count == 0 || anchors.Count == Anchors(from).Count) return null;
             // Stopping a rescue would drop the carried pawn on the old map; wait until it is put down.
@@ -190,6 +189,7 @@ namespace OpenWorld
         }
         public static void Rebalance()
         {
+            if (Loading.Busy) return;
             var windows = All; if (windows.Count < 2) return;
             var points = windows.ToDictionary(w => w, w => Anchors(w).Select(p => Chunk(w, p)).ToList());
             int Nearest(Window w, IntVec3 c) => points[w].Select(p => Distance(p, c)).DefaultIfEmpty(int.MaxValue / 2).Min();
@@ -209,6 +209,8 @@ namespace OpenWorld
             Anchors(from).Any(p => Anchors(to).Any(q => Distance(Chunk(from, p), Chunk(to, q)) <= MergeDistance));
         public static void Merge(Window from, Window to)
         {
+            Loading.Flush(); Perf.PerfProbe.Hitch("merge");
+            if (Anchors(from).Count == 0) Perf.PerfProbe.Hitch("close");
             if (from.Group.Concat(to.Group).Any(p => p.carryTracker?.CarriedThing is Pawn)) return;
             var timer = Stopwatch.StartNew(); bool viewed = Current.Game.CurrentMap == from.map;
             var receivers = All.Where(w => w != from).OrderBy(w => w != to).ToList();
@@ -242,6 +244,7 @@ namespace OpenWorld
         public static List<Pawn> Travellers(Window w) => w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony).ToList();
         public static void Relocate(Window w, IntVec3 arrivalChunk)
         {
+            Loading.Flush(); Perf.PerfProbe.Hitch("relocate");
             if (Travellers(w).Any(p => p.carryTracker?.CarriedThing is Pawn)) throw new InvalidOperationException("A traveller is carrying a pawn");
             var timer = Stopwatch.StartNew(); bool viewed = Find.CurrentMap == w.map;
             // Lift the wrap edge first: it can stash an animal of the group.
@@ -305,7 +308,8 @@ namespace OpenWorld
             foreach (var c in windows.SelectMany(Addresses).Distinct())
             {
                 int owners = windows.Count(w => w.Owns(c.x, c.z));
-                if (owners != 1) errors.Add($"chunk {c}: {owners} owners");
+                bool pending = windows.Any(w => w.InRange(c.x, c.z) && w.Pending.Contains(w.SlotIndex(c.x, c.z)));
+                if (owners != 1 && !(owners == 0 && pending)) errors.Add($"chunk {c}: {owners} owners");
                 if (owners > 0 && ChunkStore.Current.Snapshots.Any(s => s.X == GlobalGrid.Mod(c.x, GlobalGrid.Current.CircumferenceChunks) && s.Z == c.z)) errors.Add($"chunk {c}: also stored");
             }
             foreach (var w in windows)

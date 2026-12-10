@@ -20,6 +20,7 @@ namespace OpenWorld
         {
             var destination = Destinations.Current.At(new IntVec3(x, 0, z)).FirstOrDefault(d => d.Settlement?.Faction != null && !d.Settlement.Destroyed);
             if (destination == null) return;
+            Perf.PerfProbe.Hitch("settlement");
             var timer = Stopwatch.StartNew(); var faction = destination.Settlement.Faction;
             seed = unchecked(GlobalGrid.Current.Seed ^ GlobalGrid.Mod(x, GlobalGrid.Current.CircumferenceChunks) * 73856093 ^ z * 19349663); sequence = 0;
             Rand.PushState(seed);

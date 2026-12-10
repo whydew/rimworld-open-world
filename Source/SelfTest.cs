@@ -76,8 +76,8 @@ namespace OpenWorld
 
         public static void Postfix()
         {
-            if (!SelfTest.Enabled || finished) return;
             PerfProbe.OnFrame();
+            if (!SelfTest.Enabled || finished) return;
             if (script == null)
             {
                 SelfTest.Info($"starting mode '{SelfTest.Mode}' size={SelfTest.Size}");
@@ -570,7 +570,7 @@ namespace OpenWorld
             map.roofGrid.SetRoof(edgeCell, RoofDefOf.RoofConstructed); map.snowGrid.SetDepth(edgeCell, .375f);
             ulong edgeHash = ChunkSnapshot.Capture(map, new[] { edgeCell }).ContentHash();
             window.PlaceWrapEdge();
-            SelfTest.Check(!edgeItem.Spawned && window.EdgeStash.Things.Contains(edgeItem), "chunks: wrap wall stashes rather than destroys real contents");
+            SelfTest.Check(!edgeItem.Spawned && window.EdgeStashes.Any(s => s.Things.Contains(edgeItem)), "chunks: wrap wall stashes rather than destroys real contents");
             window.RemoveWrapEdge();
             SelfTest.Check(edgeItem.Spawned && edgeHash == ChunkSnapshot.Capture(map, new[] { edgeCell }).ContentHash(), "chunks: wrap-edge contents, roof and snow restore exactly");
             window.PlaceWrapEdge();
@@ -606,6 +606,7 @@ namespace OpenWorld
             Window.AfterRecycle = (w, info) =>
             {
                 recycles.Add(info);
+                SelfTest.Check(info.WorstStepMs <= 351, $"chunks: recycle worst step {info.WorstStepMs:F1} ms <= 351 ms");
                 SelfTest.Check(info.Leftovers == 0, "chunks: reused slots were empty before loading/generating");
                 var stored = ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == GlobalGrid.Mod(markX, GlobalGrid.Current.CircumferenceChunks) && s.Z == markZ);
                 if (stored != null && !wasUnloaded) { frozenHash = stored.ContentHash(); wasUnloaded = true; SelfTest.Info($"chunks: frozen marked hash={frozenHash:X16} initial={initialHash:X16}"); }
@@ -632,7 +633,7 @@ namespace OpenWorld
             {
                 int count = window.Recycles;
                 window.WalkGroup(direction.Item1, direction.Item2, direction.Item3);
-                yield return Until(() => { KeepAlive(group); return !window.Walking; });
+                yield return Until(() => { KeepAlive(group); return !window.Walking && !Loading.Busy; });
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 SelfTest.Check(window.Recycles - count >= (direction.Item2 == 0 ? 4 : 2), $"chunks: walked ({direction.Item1},{direction.Item2}) with {window.Recycles - count} recycles");
                 if (direction.Item1 == -1) foreach (var wait in Screenshot("chunks_returned", center, 35)) yield return wait;
@@ -653,23 +654,25 @@ namespace OpenWorld
             int oldMessages = window.SpreadMessages;
             window.AutoMove = true;
             window.WalkGroup(1, 0, 6, group.Where(p => p != straggler));
-            yield return Until(() => { KeepAlive(group); return !window.Walking; });
+            yield return Until(() => { KeepAlive(group); return !window.Walking && !Loading.Busy; });
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             window.AutoMove = false;
             int oldX = window.OriginX;
             window.UpdateWindow();
+            yield return () => !Loading.Busy;
             SelfTest.Check(window.OriginX == oldX && window.SpreadMessages > oldMessages && window.Owns(GlobalGrid.FloorDiv(stragglerChunk.x, 50), GlobalGrid.FloorDiv(stragglerChunk.z, 50)), "chunks: straggler stops x movement, shows message and remains loaded");
             foreach (var pawn in group) Teleport(pawn, window.LocalCell(anchor));
             Window.AfterRecycle = null;
             window.AutoMove = false;
             double average = recycles.Average(r => r.TotalMs);
+            SelfTest.Check(recycles.All(r => r.WorstStepMs <= 351), $"chunks: all {recycles.Count} completed jobs worst step <= 351 ms (max {recycles.Max(r => r.WorstStepMs):F1})");
             SelfTest.Check(average <= 1000, $"chunks: average recycle budget {average:F1} ms <= 1000 ms");
             // Pause throughout the save/load comparison. Static coroutine state survives the queued load.
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             var loadedHashes = LoadedHashes(map);
             var storedHashes = StoreHashes();
             string ownership = window.DumpOwnership();
-            ulong stashHash = window.EdgeStash.ContentHash();
+            var stashHashes = window.EdgeStashes.Select(s => s.ContentHash()).ToList();
             var edgeIds = window.EdgeWalls.Select(t => t.ThingID).OrderBy(id => id).ToList();
             var sample = ChunkStore.Current.Snapshots.FirstOrDefault();
             string scratch = System.IO.Path.Combine(LoadedModManager.GetMod<OpenWorldMod>().Content.RootDir, "maintenance", "2026-12-09", "m1-snapshots", "runtime");
@@ -691,7 +694,7 @@ namespace OpenWorld
             SelfTest.Check(loadedHashes.SequenceEqual(LoadedHashes(map)), "chunks: all 225 loaded chunk hashes survive save/load");
             SelfTest.Check(storedHashes.SequenceEqual(StoreHashes()), "chunks: snapshot count and every stored hash survive save/load");
             SelfTest.Check(ownership == window.DumpOwnership(), "chunks: origin and ownership table survive save/load");
-            SelfTest.Check(Cylinder.On(map) && stashHash == window.EdgeStash.ContentHash() && edgeIds.SequenceEqual(window.EdgeWalls.Select(t => t.ThingID).OrderBy(id => id)), "chunks: torus, wrap-edge walls and stash survive save/load");
+            SelfTest.Check(Cylinder.On(map) && stashHashes.SequenceEqual(window.EdgeStashes.Select(s => s.ContentHash())) && edgeIds.SequenceEqual(window.EdgeWalls.Select(t => t.ThingID).OrderBy(id => id)), "chunks: torus, wrap-edge walls and stash survive save/load");
             foreach (var wait in Screenshot("chunks_loaded", center, 35)) yield return wait;
             int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
             yield return Until(() => timer.Elapsed.TotalSeconds >= 10);
@@ -764,6 +767,7 @@ namespace OpenWorld
             while (stored == null && steps < 15)
             {
                 if (!SelfTest.Check(window.Recycle(1, 0) != null, "catchup: forced east recycle")) yield break;
+                yield return () => !Loading.Busy;
                 steps++;
                 stored = ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == GlobalGrid.Mod(x, GlobalGrid.Current.CircumferenceChunks) && s.Z == z);
             }
@@ -775,6 +779,8 @@ namespace OpenWorld
             {
                 var info = window.Recycle(-1, 0);
                 if (!SelfTest.Check(info != null, "catchup: forced west recycle")) yield break;
+                yield return () => !Loading.Busy;
+                info = window.LastRecycle;
                 catchupMs += info.CatchUpMs;
             }
             SelfTest.Check(Find.TickManager.TicksGame - unloadTick == elapsed, "catchup: paused clock preserves exact ten-day elapsed");
@@ -834,6 +840,9 @@ namespace OpenWorld
                 Array.Clear(BatchRemoval.PhaseMs, 0, BatchRemoval.PhaseMs.Length);
                 var info = window.Recycle(dx, 0);
                 if (!SelfTest.Check(info != null, $"recycle: forced dx={dx}")) yield break;
+                yield return () => !Loading.Busy;
+                info = window.LastRecycle;
+                SelfTest.Check(info.WorstStepMs <= 351, $"recycle: worst step {info.WorstStepMs:F1} ms <= 351 ms");
                 SelfTest.Info($"perf recyclePerf dx={dx} totalMs={info.TotalMs:F0} unloadMs={info.UnloadMs:F0} unloaded={info.Unloaded.Count} listScanMs={BatchRemoval.PhaseMs[0]:F0} despawnMs={BatchRemoval.PhaseMs[1]:F0}");
                 all.Add(info);
                 yield return Frames(5);
