@@ -81,6 +81,7 @@ namespace OpenWorld
                 {
                     "walk" => SelfTestScripts.Walk(),
                     "perf" => SelfTestScripts.Perf(),
+                    "seam" => SelfTestScripts.Seam(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
@@ -428,6 +429,88 @@ namespace OpenWorld
             var mid = new IntVec3(info.slotX + 25, 0, z);
             SelfTest.Check(Reach(map, mid, new IntVec3(RingWindow.Mod(info.slotX - 25, W), 0, z)), $"{tag} pathing: new chunk connects to its west neighbour{(info.slotX == 0 ? " across the map seam" : "")}");
             WrapEdgeChecks(map, w, $"after recycle #{w.recycles}");
+        }
+
+        // ------------------------------------------------------------------ seam
+
+        /// <summary>Option C stage 3: systems that read neighbouring cells, each tested in its own row band at the map seam.</summary>
+        public static IEnumerable<Func<bool>> Seam()
+        {
+            foreach (var w in WaitForGame()) yield return w;
+            var map = Find.CurrentMap;
+            int W = map.Size.x, z0 = map.Size.z / 2;
+            IntVec3 C(int x, int dz) => new IntVec3(RingWindow.Mod(x, W), 0, z0 + dz);
+            Cylinder.Enable(map);
+            RingWindow.Regenerate(map, new CellRect(W - 12, z0 - 32, 12, 64));
+            RingWindow.Regenerate(map, new CellRect(0, z0 - 32, 12, 64));
+            map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            Thing Wall(IntVec3 c) => GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), c, map);
+
+            // Gas: toxic gas released at x=W-1 diffuses to x=0.
+            map.gasGrid.AddGas(C(-1, -25), GasType.ToxGas, 255, false);
+            for (int i = 0; i < 400; i++) map.gasGrid.Tick();
+            int gasAcross = map.gasGrid.DensityAt(C(0, -25), GasType.ToxGas), gasBack = map.gasGrid.DensityAt(C(-2, -25), GasType.ToxGas);
+            SelfTest.Check(gasAcross > 0 && gasBack > 0, $"gas: toxic gas released at x={W - 1} spreads across the seam (density x=0: {gasAcross}, x={W - 2}: {gasBack})");
+
+            // Fire: a fire at x=W-1 in grass spreads to grass at x=0..2.
+            for (int x = -3; x <= 2; x++)
+                for (int dz = -16; dz <= -14; dz++)
+                    ((Plant)GenSpawn.Spawn(ThingDefOf.Plant_Grass, C(x, dz), map)).Growth = 1f;
+            FireUtility.TryStartFireIn(C(-1, -15), map, 1f, null);
+            var fire = C(-1, -15).GetFirstThing<Fire>(map);
+            var trySpread = AccessTools.Method(typeof(Fire), "TrySpread");
+            for (int i = 0; i < 200 && fire != null; i++) trySpread.Invoke(fire, null);
+            int firesAcross = map.listerThings.ThingsOfDef(ThingDefOf.Fire).Count(f => f.Position.x <= 2);
+            SelfTest.Check(fire != null && firesAcross > 0, $"fire: a fire at x={W - 1} spreads across the seam (fires at x=0..2: {firesAcross})");
+            foreach (var t in map.listerThings.ThingsOfDef(ThingDefOf.Fire).Concat(map.listerThings.ThingsOfDef(ThingDefOf.Spark)).ToList()) t.Destroy();
+
+            // Power: conduits at x=W-2..1 form one net.
+            var conduits = new[] { -2, -1, 0, 1 }.Select(x => GenSpawn.Spawn(ThingDefOf.PowerConduit, C(x, -5), map)).ToList();
+            foreach (var c in conduits) c.SetFaction(Faction.OfPlayer);
+            map.powerNetManager.UpdatePowerNetsAndConnections_First();
+            var netW = conduits[1].TryGetComp<CompPower>()?.PowerNet;
+            var netE = conduits[2].TryGetComp<CompPower>()?.PowerNet;
+            SelfTest.Check(netW != null && netW == netE, $"power: conduits either side of the seam share one power net (same net={netW == netE})");
+
+            // Linked walls: a wall at x=0 links to a wall at x=W-1, and not to an empty cell there.
+            var wallW = Wall(C(-1, 5));
+            var wallE = Wall(C(0, 5));
+            var lone = Wall(C(0, 8));
+            var linked = wallE.Graphic as Graphic_Linked;
+            bool linksWall = linked != null && linked.ShouldLinkWith(wallE.Position + IntVec3.West, wallE);
+            bool linksEmpty = linked != null && linked.ShouldLinkWith(lone.Position + IntVec3.West, lone);
+            SelfTest.Check(linksWall && !linksEmpty, $"linked walls: a wall at x=0 links west to a wall at x={W - 1} ({linksWall}) but not to an empty cell ({linksEmpty}); graphic={wallE.Graphic?.GetType().Name}");
+
+            // Map mesh: changing a building at x=0 redraws the section across the seam.
+            var section = map.mapDrawer.SectionAt(C(-1, 5));
+            section.dirtyFlags = 0;
+            map.mapDrawer.MapMeshDirty(C(0, 5), (ulong)MapMeshFlagDefOf.Buildings);
+            SelfTest.Check(section.dirtyFlags != 0, $"map mesh: a building change at x=0 dirties the section at x={W - 1}");
+
+            // Temperature: heat pushed into a wall at x=0 warms the room behind it at x=W-3..W-1.
+            BuildWalls(map, new CellRect(W - 4, z0 + 13, 5, 5), roof: true); // the x=W edge is out of bounds; x=0 walls close it
+            for (int dz = 13; dz <= 17; dz++) if (C(0, dz).GetEdifice(map) == null) Wall(C(0, dz));
+            map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            var room = C(-2, 15).GetRoom(map);
+            bool enclosed = room != null && !room.UsesOutdoorTemperature;
+            if (enclosed) room.Temperature = 20f;
+            GenTemperature.PushHeat(C(0, 15), map, 1000f);
+            float temp = room?.Temperature ?? 0f;
+            SelfTest.Check(enclosed && temp > 20.5f, $"temperature: heat pushed into the seam wall at x=0 warms the room at x={W - 3}..{W - 1} (enclosed={enclosed}, 20 -> {temp:F1} C)");
+
+            // Blight: blight on a crop at x=W-1 spreads to the crop at x=0.
+            var rice = DefDatabase<ThingDef>.GetNamed("Plant_Rice");
+            Plant Crop(IntVec3 c) { var p = (Plant)GenSpawn.Spawn(rice, c, map); p.sown = true; p.Growth = 0.5f; return p; }
+            var cropW = Crop(C(-1, 25));
+            var cropE = Crop(C(0, 25));
+            bool blightable = cropE.BlightableNow;
+            cropW.CropBlighted();
+            cropW.Blight?.TryReproduceNow();
+            SelfTest.Check(blightable && cropE.Blighted, $"blight: blight at x={W - 1} spreads to the crop at x=0 (blightable={blightable}, blighted={cropE.Blighted})");
+
+            foreach (var c in new CellRect(W - 12, z0 - 32, 12, 64).Cells.Concat(new CellRect(0, z0 - 32, 12, 64).Cells)) map.fogGrid.Unfog(c);
+            foreach (var w in Screenshot("seam_systems", C(-1, 0), 40f)) yield return w;
+            SelfTest.Check(SelfTest.Errors == 0, $"no errors logged during the run ({SelfTest.Errors})");
         }
 
         // ------------------------------------------------------------------ perf

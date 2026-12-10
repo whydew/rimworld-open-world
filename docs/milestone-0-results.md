@@ -2,7 +2,19 @@
 
 Date: 2026-12-09. RimWorld 1.7.5028 (Waylith), all five DLCs, Harmony. Spike code: `Source/Ring.cs`, `Source/BatchRemoval.cs`, `Source/SelfTest.cs`, `Tools/selftest.ps1`.
 
-## Verdict
+## Final status: Milestone 0 passed (2026-12-09)
+
+The first spike (below) was a go for the moving wrap edge and slot recycling, and a no-go for the fixed map seam. Option C fixed the map seam in three stages, each proven by a self-test run in the game:
+
+| Stage | What crosses the map seam | Self-test | Result |
+|---|---|---|---|
+| 1 | Pathing, regions, rooms, walking pawns | `walk` | 72/0, 0 errors |
+| 2 | Drawing: map meshes, things, camera, mouse | `walk` screenshots 04b/04c | visible |
+| 3 | Gas, fire, power, linked walls, map mesh updates, temperature, blight | `seam` | 8/0, 0 errors |
+
+Carry forward: the cylinder patches (`Cylinder.cs`, `CylinderRender.cs`, `CylinderNeighbours.cs`) and `BatchRemoval.cs`. `Ring.cs` (the window driver, plain-soil regeneration, the cleared lane) is spike scaffolding: Milestone 1 replaces regeneration with snapshots. Known gaps are listed under [stage 3](#option-c-stage-3-neighbour-systems-across-the-map-seam).
+
+## Verdict (first spike, before option C)
 
 **Go for the moving wrap edge and slot recycling, using plain vanilla systems. No-go for "local cell = global cell mod window size" as written,** because that rule puts a second, fixed seam on the real map edge (local x = W-1 | 0), and vanilla can't make that edge passable.
 
@@ -90,6 +102,7 @@ Recycles at 750² are still a visible hitch. Spreading one recycle over several 
 ```powershell
 cd Source; dotnet build -c Release      # deploys to <RimWorld>\Mods\OpenWorld
 powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode walk -Size 750 -OutDir maintenance\<date>\walk
+powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode seam -OutDir maintenance\<date>\seam
 powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode perf -Size 1000 -OutDir maintenance\<date>\perf
 ```
 
@@ -151,5 +164,37 @@ Known gaps:
 - The `map seam rendering` self-test check only counts queued ghost meshes. It passed while the clippers still covered the strip, so the screenshots are the real evidence.
 - There is no FPS measurement yet for the ghost pass. It only runs while the view crosses the seam, and there it roughly doubles the section draws in view.
 
-Still open:
-- **Stage 3:** other systems that read neighbouring cells, such as temperature, gas, fire, power, linked wall graphics and plant spread, still treat the seam as a map edge. This needs an audit; 444 files call `InBounds`.
+## Option C, stage 3: neighbour systems across the map seam
+
+`Source/CylinderNeighbours.cs`. Most neighbour code computes `cell + direction` and then drops the result with `InBounds`. In the listed methods, that arithmetic now wraps x, so the cell across the seam is found instead.
+
+The `seam` self-test builds each case in its own row band at x = W-1 | 0. Every check **failed on the stage 2 build** (`passed=1 failed=7`; the one pass is "no errors") and passes with stage 3:
+
+```
+PASS: gas: toxic gas released at x=749 spreads across the seam (density x=0: 12, x=748: 11)
+PASS: fire: a fire at x=749 spreads across the seam (fires at x=0..2: 3)
+PASS: power: conduits either side of the seam share one power net (same net=True)
+PASS: linked walls: a wall at x=0 links west to a wall at x=749 (True) but not to an empty cell (False)
+PASS: map mesh: a building change at x=0 dirties the section at x=749
+PASS: temperature: heat pushed into the seam wall at x=0 warms the room at x=747..749 (enclosed=True, 20 -> 75.6 C)
+PASS: blight: blight at x=749 spreads to the crop at x=0 (blightable=True, blighted=True)
+DONE mode=seam size=750 passed=8 failed=0 errors=0
+```
+
+The temperature check's room setup was fixed after the baseline run (it had a wall at x=W-1), so its baseline failure is by reasoning: unpatched, `PushHeat` never looks past x=0. The `walk` test still passes 72/0 with stage 3 in place.
+
+![seam systems](milestone-0/owtest_seam_systems.jpg)
+
+The room at the top spans the seam, and its walls join into one closed box. Below it are the linked wall pair, the lone wall, the conduit run, the burnt grass and the gas tint.
+
+| Vanilla code | Patch | Fragility |
+|---|---|---|
+| `GasGrid.TryDiffuseGases`, `Fire.TrySpread`, `MapDrawer.MapMeshDirty`, `RoomTempTracker.RegenerateEqualizeCells` / `EqualizeTemperature`, `GenTemperature.PushHeat(IntVec3…)` / `EqualizeTemperaturesThroughBuilding` | Transpiler: `IntVec3 +`/`-` become wrapping versions. It logs an error if a method has none. | Medium: per-method list. |
+| `GenAdj.CellsAdjacentCardinal(Thing)` | Wrap the cells (power nets). | Low. |
+| `Graphic_Linked` / `Graphic_LinkedAsymmetric.ShouldLinkWith` | Wrap the cell, so the seam is no longer a map edge for linking. | Low. |
+| `GenRadial.ProcessEquidistantCells` | On the cylinder, wrap cells instead of dropping them (blight). | Low: a reimplementation of ~20 lines. |
+
+Known gaps, carried into Milestone 1:
+- **Not exhaustive.** 444 files call `InBounds`. Stage 3 covers the named systems only. Not audited: power *connectors* (a building finding a conduit across the seam), `GenAdjFast` users (e.g. `TryGetAirTemperatureAroundThing`), flood fills (gas overflow, fog), explosions/radius effects, sparks flying the long way, AI cell searches. Fix each as a feature hits it; the transpiler list makes that a one-line addition.
+- **One map.** Wrapping uses a global width, so with a cylinder enabled, the stage 1 and stage 3 arithmetic would also wrap on any other map wider than it. That needs per-map state before a second map (caravans, quest sites) coexists.
+- From stage 2: no labels on the ghost strip, and no FPS number for the ghost pass.
