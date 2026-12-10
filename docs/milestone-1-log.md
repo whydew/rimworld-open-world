@@ -43,3 +43,4 @@ Each stage ends with a self-test run in the game (`Tools/selftest.ps1`), zero ne
 ## Progress
 
 - 2026-12-09: Grilled scope and wrote this plan. Waiting for the user's OK.
+- 2026-12-09: Plan approved. Delegated research (Gemini, `docs/research/`) and stage 1 torus (Codex Sol, `Cylinder*.cs` + self-tests), each in its own worktree; stages 2–3 start once the generation research lands.
