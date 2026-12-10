@@ -197,6 +197,13 @@ namespace OpenWorld
                         t.DeSpawn(DestroyMode.Vanish);
                     }
                 });
+            // A despawning pawn's job ends and can drop what it carried (a hauled corpse) into these cells after capture.
+            var dropped = new HashSet<Thing>();
+            foreach (var c in cells) foreach (var t in c.GetThingList(map))
+                if (cells.Contains(t.Position) && !Window.PlayerPawn(t) && !(t is Fire) && t.def.category != ThingCategory.Mote && dropped.Add(t)) owner[t.Position].Things.Add(t);
+            if (dropped.Count > 0)
+                using (new SnapshotScope())
+                    BatchRemoval.Run(map, dropped, () => { foreach (var t in dropped) if (t.Spawned) { map.reservationManager.ReleaseAllForTarget(t); t.DeSpawn(DestroyMode.Vanish); } });
             UnloadPhaseMs[2] += phase.Elapsed.TotalMilliseconds; phase.Restart();
             foreach (var c in cells) ClearCell(map, c);
             UnloadPhaseMs[3] += phase.Elapsed.TotalMilliseconds;

@@ -253,9 +253,11 @@ namespace OpenWorld
             w.RemoveWrapEdge(); foreach (var other in receivers) other.RemoveWrapEdge();
             var pawns = travellers.Where(p => p.Spawned).Union(Travellers(w)).Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
             foreach (var p in pawns) Despawn(p.pawn);
-            var addresses = Evacuate(w, receivers);
+            var laps = new List<string>(); void Lap(string name) => laps.Add($"{name}={timer.Elapsed.TotalMilliseconds:F0}");
+            Lap("split");
+            var addresses = Evacuate(w, receivers); Lap("evacuate");
             w.map.fogGrid.Refog(new CellRect(0, 0, 750, 750));
-            Generate(w, arrivalChunk);
+            Generate(w, arrivalChunk); Lap("generate");
             var owner = receivers.FirstOrDefault(other => other.Owns(arrivalChunk.x, arrivalChunk.z));
             if (owner != null && !Travellers(owner).Any(p => GlobalGrid.SlotRect(arrivalChunk.x, arrivalChunk.z).Contains(p.Position)))
                 Handover.Move(owner, w, new List<IntVec3> { arrivalChunk });
@@ -270,7 +272,7 @@ namespace OpenWorld
             w.PlaceWrapEdge();
             foreach (var other in receivers) { other.PlaceWrapEdge(); other.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Handover.Reveal(other, addresses.Where(c => other.InRange(c.x, c.z))); }
             w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-            var center = GlobalGrid.SlotRect(arrivalChunk.x, arrivalChunk.z).CenterCell;
+            Lap("edges"); var center = GlobalGrid.SlotRect(arrivalChunk.x, arrivalChunk.z).CenterCell;
             // An occupied foreign arrival slot stays with its group until the normal merge; land on the nearest owned open ground,
             // all in one outdoor district (not a sealed pocket or a building), so the group can reach each other.
             // PsychologicallyOutdoors walks a roofed room's cells; judge each district once.
@@ -293,9 +295,9 @@ namespace OpenWorld
                 w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); cells.Add(cell);
             }
             for (int i = 0; i < pawns.Count; i++) { var p = pawns[i]; pawns[i] = (p.pawn, cells[i % cells.Count], p.drafted, p.area); }
-            Spawn(pawns, w); Destinations.Current.DiscoverNearby(); WorldOverlay.Invalidate();
+            Lap("arrival"); Spawn(pawns, w); Destinations.Current.DiscoverNearby(); WorldOverlay.Invalidate();
             if (viewed && pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn, CameraJumper.MovementMode.Cut);
-            Log.Message($"[OWTEST] perf relocate ms={timer.Elapsed.TotalMilliseconds:F1}");
+            Log.Message($"[OWTEST] perf relocate ms={timer.Elapsed.TotalMilliseconds:F1} at: {string.Join(" ", laps)}");
         }
         public static string CheckOwnership()
         {
