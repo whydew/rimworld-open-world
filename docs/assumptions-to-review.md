@@ -23,3 +23,5 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | 2026-12-10 | 3 | No hard cap on the number of windows; each one costs a full 750² map. | `Source/Windows.cs` |
 | 2026-12-10 | 3 | The `chunks` self-test turns auto-split off so it still checks the "too far apart" straggler rule. | `Source/SelfTest.cs` |
 | 2026-12-10 | 3 | A split runs in one frame: ~8.5 s on dense forest, mostly generating the new window's unexplored chunks (the same cost as starting a map). Not spread over frames yet. | `Source/Windows.cs` `Split` |
+| 2026-12-10 | 3 | Known gap: chunk addresses aren't wrapped for ownership, so two groups a whole planet circumference apart (one walked around the world) could each load the same chunk. Needs a circumference that is a multiple of 15 chunks; deferred. | `Source/Window.cs` `InRange` |
+| 2026-12-10 | 3 | A pawn that leaves a window inside a chunk (stored or handed over) leaves its lord, as if it exited the map. A split or merge waits while a colonist is carrying another pawn. | `Source/ChunkStore.cs` `UnloadMany`, `Source/Windows.cs` |

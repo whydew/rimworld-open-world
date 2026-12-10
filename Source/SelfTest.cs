@@ -636,6 +636,10 @@ namespace OpenWorld
             SelfTest.Check(wasUnloaded && wasReturned && recycles.Count >= 9, $"chunks: marked chunk unloaded/returned over {recycles.Count} recycles");
             // Straggler: leave a drafted colonist six chunks west, spread the rest six chunks east.
             window.AutoMove = false;
+            // Wildlife can down a walker (then another carries it) during the long dense-forest walk.
+            foreach (var p in group.Where(p => !p.Spawned)) SelfTest.Info($"chunks: {p.LabelShort} not spawned (dead={p.Dead} downed={p.Downed} held={p.ParentHolder})");
+            group = group.Where(p => p.Spawned).ToList();
+            if (!SelfTest.Check(group.Count >= 2, "chunks: two spawned colonists for the straggler check")) yield break;
             var straggler = group.Last();
             var anchor = window.GlobalCell(group[0].Position);
             anchor = new IntVec3(GlobalGrid.FloorDiv(anchor.x, 50) * 50 + 25, 0, GlobalGrid.FloorDiv(anchor.z, 50) * 50 + 25);

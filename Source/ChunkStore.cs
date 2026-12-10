@@ -5,6 +5,7 @@ using HarmonyLib;
 using RimWorld;
 using Verse;
 using Verse.AI;
+using Verse.AI.Group;
 using Unity.Collections;
 
 namespace OpenWorld
@@ -178,6 +179,10 @@ namespace OpenWorld
             var all = new HashSet<Thing>(set);
             foreach (var c in cells) foreach (var t in c.GetThingList(map))
                 if (cells.Contains(t.Position) && !Window.PlayerPawn(t)) all.Add(t);
+            // Stopping a job above can drop a carried thing into these cells; it belongs to that cell's snapshot.
+            var owner = new Dictionary<IntVec3, ChunkSnapshot>();
+            foreach (var s in snapshots) foreach (var c in s.Cells) owner[c] = s;
+            foreach (var t in all.Where(t => !set.Contains(t) && !(t is Fire) && t.def.category != ThingCategory.Mote).ToList()) owner[t.Position].Things.Add(t);
             using (new SnapshotScope())
                 BatchRemoval.Run(map, all, () =>
                 {
@@ -187,6 +192,8 @@ namespace OpenWorld
                         map.reservationManager.ReleaseAllForTarget(t);
                         if (t is IAttackTarget attack) map.attackTargetReservationManager.ReleaseAllForTarget(attack);
                         if (t is Pawn p && Find.WorldPawns.Contains(p)) throw new InvalidOperationException("Snapshot pawn is also a world pawn: " + p);
+                        // A lord is map state; a pawn leaving the window (to the store or another map) leaves it.
+                        if (t is Pawn lordPawn) lordPawn.GetLord()?.Notify_PawnLost(lordPawn, PawnLostCondition.ExitedMap);
                         t.DeSpawn(DestroyMode.Vanish);
                     }
                 });
@@ -395,7 +402,10 @@ namespace OpenWorld
             {
                 var c = Cells[n]; int i = map.cellIndices.CellToIndex(c), p = n * 8; var tg = map.terrainGrid;
                 if (tg.topGrid[i]?.glowRadius > 0f) map.glowGrid.DeregisterTerrain(c);
+                var oldTop = tg.topGrid[i];
                 tg.topGrid[i] = DefAt<TerrainDef>(values[p]); under(tg)[i] = DefAt<TerrainDef>(values[p + 1]);
+                // Direct grid writes bypass SetTerrain; keep Odyssey's water bodies in step (a stale body throws on a later SetTerrain).
+                if (oldTop?.waterBodyType != tg.topGrid[i]?.waterBodyType) map.waterBodyTracker?.Notify_TerrainChanged(c, oldTop, tg.topGrid[i]);
                 tg.foundationGrid[i] = DefAt<TerrainDef>(values[p + 2]); temp(tg)[i] = DefAt<TerrainDef>(values[p + 3]); tg.colorGrid[i] = DefAt<ColorDef>(values[p + 4]);
                 if (tg.topGrid[i]?.IsWater == true) water(tg).Add(c); else water(tg).Remove(c);
                 if (tg.topGrid[i]?.glowRadius > 0f) map.glowGrid.RegisterTerrain(c);

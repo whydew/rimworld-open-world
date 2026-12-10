@@ -12,8 +12,10 @@ namespace OpenWorld
 {
     public static class Handover
     {
+        // Within a few cells of the edge, not just on it: the stash can hold a multi-cell thing anchored in the moved chunk.
+        static bool Near(int edge, int min, int max) => GlobalGrid.Mod(edge - min + 5, GlobalGrid.WindowSize) <= max - min + 10;
         static bool Crosses(Window w, IEnumerable<IntVec3> chunks) => chunks.Any(c =>
-            GlobalGrid.SlotRect(c.x, c.z).maxX == w.EastEdge || GlobalGrid.SlotRect(c.x, c.z).maxZ == w.NorthEdge);
+            Near(w.EastEdge, GlobalGrid.SlotRect(c.x, c.z).minX, GlobalGrid.SlotRect(c.x, c.z).maxX) || Near(w.NorthEdge, GlobalGrid.SlotRect(c.x, c.z).minZ, GlobalGrid.SlotRect(c.x, c.z).maxZ));
         public static void Reveal(Window w, IEnumerable<IntVec3> chunks)
         {
             foreach (var address in chunks)
@@ -115,6 +117,8 @@ namespace OpenWorld
         public static Window Split(Window from, List<Pawn> group)
         {
             if (group.Count == 0 || group.Count == from.Group.Count) return null;
+            // Stopping a rescue would drop the carried pawn on the old map; wait until it is put down.
+            if (group.Any(p => p.carryTracker?.CarriedThing is Pawn)) return null;
             var timer = Stopwatch.StartNew(); var current = Find.CurrentMap;
             var chunks = group.Select(p => Chunk(from, p)).ToList();
             if (from.Group.Except(group).Any(p => chunks.Contains(Chunk(from, p))))
@@ -193,8 +197,10 @@ namespace OpenWorld
             from.Group.Any(p => to.Group.Any(q => Distance(Chunk(from, p), Chunk(to, q)) <= MergeDistance));
         public static void Merge(Window from, Window to)
         {
+            if (from.Group.Concat(to.Group).Any(p => p.carryTracker?.CarriedThing is Pawn)) return;
             var timer = Stopwatch.StartNew(); bool viewed = Current.Game.CurrentMap == from.map;
-            from.RemoveWrapEdge(); to.RemoveWrapEdge();
+            var receivers = All.Where(w => w != from).OrderBy(w => w != to).ToList();
+            foreach (var w in receivers.Prepend(from)) w.RemoveWrapEdge();
             var pawns = from.Group.Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
             foreach (var p in pawns) Despawn(p.pawn);
             var addresses = Addresses(from).Where(c => from.Owns(c.x, c.z)).ToList();
@@ -203,11 +209,13 @@ namespace OpenWorld
             for (int i = 0; i < addresses.Count; i++)
             {
                 var c = addresses[i]; var s = snapshots[i]; from.SetOwned(c.x, c.z, false);
-                if (to.InRange(c.x, c.z)) { s.Restore(to.map); to.SetOwned(c.x, c.z, true); }
+                // The survivor first; another window still covering the chunk keeps it owned.
+                var receiver = receivers.FirstOrDefault(w => w.InRange(c.x, c.z));
+                if (receiver != null) { s.Restore(receiver.map); receiver.SetOwned(c.x, c.z, true); }
                 else ChunkStore.Current.Put(c.x, c.z, s);
             }
-            ChunkSnapshot.RewriteStore(from.map, to.map); Spawn(pawns, to); to.PlaceWrapEdge();
-            to.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Handover.Reveal(to, addresses.Where(c => to.InRange(c.x, c.z)));
+            ChunkSnapshot.RewriteStore(from.map, to.map); Spawn(pawns, to);
+            foreach (var w in receivers) { w.PlaceWrapEdge(); w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Handover.Reveal(w, addresses.Where(c => w.InRange(c.x, c.z))); }
             var parent = from.map.Parent; if (viewed) Current.Game.CurrentMap = to.map;
             Cylinder.Disable(from.map); Current.Game.DeinitAndRemoveMap(from.map, false); if (!parent.Destroyed) parent.Destroy();
             if (viewed) { Current.Game.CurrentMap = to.map; if (pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn); }
