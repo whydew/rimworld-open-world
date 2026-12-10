@@ -124,6 +124,32 @@ What stage 1 patches:
 
 Spike limit: only one map can be a cylinder at a time (static state).
 
+## Option C, stage 2: drawing across the map seam
+
+The rendering code is in `Source/CylinderRender.cs`. When the camera's view crosses x=W-1 or x=0, the map meshes and dynamic things are drawn a second time (a "ghost pass"). During that pass, vanilla culling runs with the cached view rect shifted by -W, and every mesh queued meanwhile is moved by +W. The camera can leave the map in x, and it wraps back into [0, W) once it is past the edge.
+
+Final 750² walk run: `[OWTEST] DONE mode=walk size=750 passed=72 failed=0 errors=0`.
+
+| Camera at x=749 | Camera past the edge, wrapped to x≈3 |
+|---|---|
+| ![seam centred](milestone-0/owtest_04b_map_seam_centered.jpg) | ![past the edge](milestone-0/owtest_04c_map_seam_centered_past_edge.jpg) |
+
+In the left image, the cleared lane runs straight across the seam (centre). The terrain edge above and below the lane is real: vanilla generated the two map borders independently. In the right image, the two pawns at x≈742 are drawn on the left, beyond the seam.
+
+What stage 2 patches:
+
+| Code | Patch | Fragility |
+|---|---|---|
+| `MapDrawer.DrawMapMesh`, `DynamicDrawManager.DrawDynamicThings` | Postfix: run again with `CameraDriver.lastViewRect` (static cache) shifted, for a ghost pass. | Medium: relies on the view-rect cache. |
+| Waylith `MeshDrawSubmission.Enqueue` / `EnqueueInstanced` | During a ghost pass, add the offset to the matrix translation (`M14`). | Medium-high: Waylith engine internals. |
+| `CameraDriver.Update` | Transpiler: the x clamp wraps instead of clamping. | Medium. |
+| `MapEdgeClipDrawer.DrawClippers` | Draw only the north/south clippers. Vanilla's east/west ones are opaque quads above everything, and they hid the ghost strip on the first two attempts. | Low. |
+| `UI.MouseCell` | Clicks on the ghost strip hit the real, wrapped cell. | Low. |
+
+Known gaps:
+- Name labels and other on-screen interface overlays aren't drawn on the ghost copy. The pawns in the right image have no labels.
+- The `map seam rendering` self-test check only counts queued ghost meshes. It passed while the clippers still covered the strip, so the screenshots are the real evidence.
+- There is no FPS measurement yet for the ghost pass. It only runs while the view crosses the seam, and there it roughly doubles the section draws in view.
+
 Still open:
-- **Stage 2, rendering:** the map is drawn once and the camera clamps to it, so the screen is black past x=W-1.
 - **Stage 3:** other systems that read neighbouring cells, such as temperature, gas, fire, power, linked wall graphics and plant spread, still treat the seam as a map edge. This needs an audit; 444 files call `InBounds`.

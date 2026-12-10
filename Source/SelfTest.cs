@@ -320,7 +320,11 @@ namespace OpenWorld
                 if (!shotSeam && window.group.Max(p => p.Position.x) >= W - 12)
                 {
                     shotSeam = true;
+                    int ghostBefore = CylinderRender.GhostDraws;
                     foreach (var w in Screenshot("04_map_seam_approach", new IntVec3(W - 8, 0, lane + 15))) yield return w;
+                    SelfTest.Check(CylinderRender.GhostDraws > ghostBefore, $"map seam rendering: with the camera at x={W - 8} the far side was drawn past x={W - 1} ({CylinderRender.GhostDraws - ghostBefore} ghost meshes queued)");
+                    foreach (var w in Screenshot("04b_map_seam_centered", new IntVec3(W - 1, 0, lane + 5), 25f)) yield return w;
+                    foreach (var w in Screenshot("04c_map_seam_centered_past_edge", new IntVec3(W + 3, 0, lane + 5), 25f)) yield return w;
                 }
                 if (!shotCross && window.seamCrossings >= 2)
                 {
