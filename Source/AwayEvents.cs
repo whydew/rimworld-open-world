@@ -30,7 +30,7 @@ namespace OpenWorld
             int days = elapsed / 60000;
             float chance = 1f - (float)Math.Pow(1f - ChancePerDay, days), roll;
             var report = new Report { X = snapshot.X, Z = snapshot.Z, Days = days, Cell = buildings[0].Position, Map = map };
-            bool raided;
+            bool raided, popped = false;
             Rand.PushState(Gen.HashCombineInt(Gen.HashCombineInt(snapshot.X, snapshot.Z), snapshot.UnloadTick));
             try
             {
@@ -38,23 +38,29 @@ namespace OpenWorld
                 raided = chance >= 1f || roll < chance;
                 if (raided)
                 {
-                    foreach (var building in buildings)
+                    // Draw every decision before changing anything: destroying a building spends Rand on its leavings.
+                    var items = things.Where(t => t.def.EverHaulable && !(t is Pawn) && !(t is Corpse) && !(t is Building) && !(t is Plant)).ToList();
+                    var hits = buildings.Select(b => Rand.Value < .5f ? Rand.Range(.2f, 1.2f) : 0f).ToList();
+                    var stolen = items.Where(t => Rand.Value < .5f).ToList();
+                    Rand.PopState(); popped = true;
+                    for (int i = 0; i < buildings.Count; i++)
                     {
-                        if (!building.Spawned || Rand.Value >= .5f) continue;
-                        int hp = building.HitPoints - (int)(Rand.Range(.2f, 1.2f) * building.MaxHitPoints);
+                        var building = buildings[i];
+                        if (hits[i] <= 0 || !building.Spawned) continue;
+                        int hp = building.HitPoints - (int)(hits[i] * building.MaxHitPoints);
                         if (hp <= 0) { building.Destroy(DestroyMode.KillFinalize); report.BuildingsDestroyed++; }
                         else { building.HitPoints = hp; report.BuildingsDamaged++; }
                     }
-                    foreach (var thing in things)
+                    foreach (var thing in stolen)
                     {
-                        if (!thing.Spawned || !thing.def.EverHaulable || thing is Pawn || thing is Corpse || thing is Building || thing is Plant || Rand.Value >= .5f) continue;
+                        if (!thing.Spawned) continue;
                         report.StacksStolen++; report.ItemsStolen += thing.stackCount;
                         thing.Destroy(DestroyMode.Vanish);
                     }
                     Pending.Add(report); Last = report;
                 }
             }
-            finally { Rand.PopState(); }
+            finally { if (!popped) Rand.PopState(); }
             if (SelfTest.Enabled) SelfTest.Info($"away chunk=({snapshot.X},{snapshot.Z}) days={days} chance={chance:F4} roll={roll:F4} raided={raided} damaged={report.BuildingsDamaged} destroyed={report.BuildingsDestroyed} stacksStolen={report.StacksStolen} itemsStolen={report.ItemsStolen} ms={timer.Elapsed.TotalMilliseconds:F2}");
         }
 

@@ -46,3 +46,5 @@ Branch `t3/milestone-5`, stacked on `t3/milestone-4` (PR #6). Design: [open-worl
 ## Progress
 
 - 2026-12-10: Plan written; M5 assumptions logged.
+- 2026-12-10: Delegated A (away raids + `away` mode) and B (loaders + `loader` mode) to Codex gpt-6.1-sol medium in separate worktrees; suite runner copied to `maintenance/2026-12-10/run-all.sh` with the new modes.
+- 2026-12-10: A merged (`86a9984`). First `away` run 36/1: the replay check failed because `Destroy(KillFinalize)` spends the seeded Rand on leavings; all raid decisions are now drawn before any change. Rerun 37/0, 0 errors, ~17–20 ms per outpost (`maintenance/2026-12-10/m5-away/run2`).
