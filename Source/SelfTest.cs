@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using HarmonyLib;
+using OpenWorld.Perf;
 using RimWorld;
 using UnityEngine;
 using Verse;
@@ -36,23 +37,11 @@ namespace OpenWorld
     [HarmonyPatch(typeof(Root_Play), nameof(Root_Play.SetupForQuickTestPlay))]
     public static class Patch_QuickTestMapSize
     {
-        public static void Postfix()
+        public static bool Prefix()
         {
-            if (!SelfTest.Enabled) return;
-            Find.GameInitData.mapSize = SelfTest.Size;
-            // -openWorldBiome=<BiomeDef> makes perf runs comparable: start on the first settleable tile of that biome.
-            if (GenCommandLine.TryGetCommandLineArg("openWorldBiome", out var biome))
-            {
-                var grid = Find.WorldGrid;
-                for (int i = 0; i < grid.TilesCount; i++)
-                    if (grid[i].PrimaryBiome?.defName == biome && RimWorld.Planet.TileFinder.IsValidTileForNewSettlement(i))
-                    {
-                        Find.GameInitData.startingTile = i;
-                        SelfTest.Info($"start tile {i} forced to biome {biome}");
-                        return;
-                    }
-                SelfTest.Info($"no settleable {biome} tile; keeping the random start");
-            }
+            if (!SelfTest.Enabled) return true;
+            QuickStart.Setup();
+            return false;
         }
     }
 
@@ -82,12 +71,13 @@ namespace OpenWorld
         static IEnumerator<Func<bool>> script;
         static Func<bool> waiting;
         static float waitStart;
-        static bool finished;
+        static bool finished, summarizing;
         const float TimeoutSeconds = 2400f; // a dense-forest window walks ~1 chunk per 90 s of real time
 
         public static void Postfix()
         {
             if (!SelfTest.Enabled || finished) return;
+            PerfProbe.OnFrame();
             if (script == null)
             {
                 SelfTest.Info($"starting mode '{SelfTest.Mode}' size={SelfTest.Size}");
@@ -119,7 +109,18 @@ namespace OpenWorld
                     if (LongEventHandler.ShouldWaitForEvent || !waiting()) return;
                     waiting = null;
                 }
-                if (!script.MoveNext()) { Finish(); return; }
+                if (!script.MoveNext())
+                {
+                    if (!summarizing && Current.ProgramState == ProgramState.Playing)
+                    {
+                        summarizing = true;
+                        script.Dispose();
+                        script = PerfProbe.Summary(SelfTest.Mode).GetEnumerator();
+                        return;
+                    }
+                    Finish();
+                    return;
+                }
                 waiting = script.Current;
                 waitStart = Time.realtimeSinceStartup;
             }
