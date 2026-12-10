@@ -39,7 +39,7 @@ namespace OpenWorld
             }
             if (liftFrom) from.PlaceWrapEdge(); if (liftTo) to.PlaceWrapEdge();
             from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); to.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-            Reveal(to, chunks);
+            Reveal(to, chunks); WorldOverlay.Invalidate();
             Log.Message($"[OWTEST] perf handover chunks={chunks.Count} ms={timer.Elapsed.TotalMilliseconds:F1}");
         }
     }
@@ -243,14 +243,17 @@ namespace OpenWorld
             var owner = receivers.FirstOrDefault(other => other.Owns(arrivalChunk.x, arrivalChunk.z));
             if (owner != null && !Travellers(owner).Any(p => GlobalGrid.SlotRect(arrivalChunk.x, arrivalChunk.z).Contains(p.Position)))
                 Handover.Move(owner, w, new List<IntVec3> { arrivalChunk });
+            if (!Addresses(w).Any(c => w.Owns(c.x, c.z)))
+            {
+                // The arrival slot contains another group. Take its nearest empty neighbour and let the normal merge join them.
+                var neighbour = receivers.SelectMany(other => Addresses(other).Where(c => other.Owns(c.x, c.z) && w.InRange(c.x, c.z) &&
+                    !Travellers(other).Any(p => GlobalGrid.SlotRect(c.x, c.z).Contains(p.Position))).Select(c => (owner: other, chunk: c)))
+                    .OrderBy(p => Distance(p.chunk, arrivalChunk)).First();
+                Handover.Move(neighbour.owner, w, new List<IntVec3> { neighbour.chunk });
+            }
             w.PlaceWrapEdge();
             foreach (var other in receivers) { other.PlaceWrapEdge(); other.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Handover.Reveal(other, addresses.Where(c => other.InRange(c.x, c.z))); }
             w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-            if (!Addresses(w).Any(c => w.Owns(c.x, c.z)) && owner != null)
-            {
-                var survivor = w.map.uniqueID < owner.map.uniqueID ? w : owner;
-                Merge(survivor == w ? owner : w, survivor); w = survivor;
-            }
             var center = GlobalGrid.SlotRect(arrivalChunk.x, arrivalChunk.z).CenterCell;
             // An occupied foreign arrival slot stays with its group until the normal merge; land on the nearest owned ground.
             var cells = Addresses(w).Where(c => w.Owns(c.x, c.z)).SelectMany(c => GlobalGrid.SlotRect(c.x, c.z).Cells)

@@ -19,7 +19,7 @@ namespace OpenWorld
         public static void Refresh()
         {
             var layer = Current; if (layer == null) return;
-            string next = string.Join(";", Windows.All.Select(w => w.DumpOwnership() + string.Join(",", w.Group.Select(p => Windows.Chunk(w, p))))) + ";" + Destinations.Current.Entries.Count(d => d.Discovered);
+            string next = string.Join(";", Windows.All.Select(w => $"{w.map.uniqueID}:{w.OriginX}:{w.OriginZ}:{w.Recycles}" + string.Join(",", w.Group.Select(p => Windows.Chunk(w, p))))) + ";" + ChunkStore.Current.Snapshots.Count + ";" + Destinations.Current.Entries.Count(d => d.Discovered);
             if (next != layer.state) { layer.state = next; layer.SetDirty(); }
         }
         public override IEnumerable Regenerate()
@@ -31,14 +31,14 @@ namespace OpenWorld
             var explored = loaded.Concat(ChunkStore.Current.Snapshots.Select(s => new IntVec3(s.X, 0, s.Z))).Select(c => grid.TileAtChunk(c.x, c.z)).ToHashSet();
             var ranges = windows.SelectMany(Windows.Addresses).Select(c => grid.TileAtChunk(c.x, c.z)).ToHashSet();
             ExploredTiles = explored.Count; WindowCount = windows.Count; DiscoveredCount = Destinations.Current.Entries.Count(d => d.Discovered);
-            var exploredMat = SolidColorMaterials.SimpleSolidColorMaterial(new Color(0.15f, 0.65f, 0.75f, 0.22f));
-            var windowMat = SolidColorMaterials.SimpleSolidColorMaterial(new Color(0.25f, 0.95f, 0.4f, 0.32f));
-            var groupMat = SolidColorMaterials.SimpleSolidColorMaterial(new Color(1f, 0.85f, 0.15f));
-            var destinationMat = SolidColorMaterials.SimpleSolidColorMaterial(new Color(1f, 0.75f, 0.15f));
+            var exploredMat = MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.WorldOverlayTransparent, new Color(0.15f, 0.65f, 0.75f, 0.22f));
+            var windowMat = MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.WorldOverlayTransparent, new Color(0.25f, 0.95f, 0.4f, 0.32f));
+            var groupMat = MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.WorldOverlayTransparent, new Color(1f, 0.85f, 0.15f));
+            var destinationMat = MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.WorldOverlayTransparent, new Color(1f, 0.75f, 0.15f));
             foreach (int tile in explored) Tile(tile, exploredMat, 0.04f);
             foreach (int tile in ranges) Tile(tile, windowMat, 0.06f);
             foreach (var w in windows)
-                foreach (var c in w.Group.Select(p => Windows.Chunk(w, p)).Distinct()) Marker(grid.TileAtChunk(c.x, c.z), groupMat, false);
+                foreach (var c in w.Group.Take(1).Select(p => Windows.Chunk(w, p))) Marker(grid.TileAtChunk(c.x, c.z), groupMat, false);
             foreach (var d in Destinations.Current.Entries.Where(d => d.Discovered)) Marker(d.Tile, destinationMat, true);
             FinalizeMesh(MeshParts.All);
         }
