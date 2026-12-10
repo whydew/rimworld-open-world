@@ -15,4 +15,27 @@
       <li>Fog</li>
     </genSteps>
   </MapGeneratorDef>
+  <MapGeneratorDef>
+    <defName>OpenWorld_Window</defName>
+    <genSteps><li>OpenWorld_Chunks</li></genSteps>
+  </MapGeneratorDef>
+  <WorldObjectDef>
+    <defName>OpenWorld_Window</defName>
+    <label>travelling group</label>
+    <worldObjectClass>RimWorld.Planet.MapParent</worldObjectClass>
+    <texture>World/WorldObjects/Camp</texture>
+    <expandingIcon>false</expandingIcon>
+    <useDynamicDrawer>false</useDynamicDrawer>
+  </WorldObjectDef>
+  <TerrainDef>
+    <defName>OpenWorld_Void</defName>
+    <label>unloaded</label>
+    <texturePath>Terrain/Surfaces/Soil</texturePath>
+    <passability>Impassable</passability>
+    <fertility>0</fertility>
+    <affordances />
+    <dontRender>true</dontRender>
+    <natural>false</natural>
+    <holdSnowOrSand>false</holdSnowOrSand>
+  </TerrainDef>
 </Defs>

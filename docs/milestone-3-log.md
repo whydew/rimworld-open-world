@@ -29,3 +29,5 @@ Branch `t3/milestone-3`, stacked on `t3/milestone-2` (PR #4). Design: [open-worl
 ## Progress
 
 - 2026-12-10: Plan written.
+- 2026-12-10: Implemented per-slot ownership/void, multi-map torus membership, snapshot twins and the shared handover path; manager split/rebalance/merge is in Source/Windows.cs. Vanilla decompilation evidence is under maintenance/2026-12-10/m3-implementation/; game execution remains with the orchestrator.
+- 2026-12-10: Added split/rebalance/merge and debug actions, plus distinct parent-tile selection and vanilla pawn job/lord cleanup. The windows coroutine now covers handover/twins, two-window perf/recycling, complete snapshot save/load comparisons and return/merge; build verification is ongoing (no game launched).
