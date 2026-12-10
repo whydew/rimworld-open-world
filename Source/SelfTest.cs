@@ -69,7 +69,7 @@ namespace OpenWorld
         static Func<bool> waiting;
         static float waitStart;
         static bool finished;
-        const float TimeoutSeconds = 900f;
+        const float TimeoutSeconds = 2400f; // a dense-forest window walks ~1 chunk per 90 s of real time
 
         public static void Postfix()
         {
@@ -511,6 +511,17 @@ namespace OpenWorld
             }
         }
 
+        // A walk across 20+ chunks lasts days of game time; without this the walkers starve or collapse.
+        static void KeepAlive(List<Pawn> pawns)
+        {
+            foreach (var p in pawns)
+            {
+                if (p.Dead || p.needs == null) continue;
+                foreach (var need in new Need[] { p.needs.food, p.needs.rest, p.needs.joy, p.needs.mood }) if (need != null) need.CurLevel = need.MaxLevel;
+                if (p.InMentalState) p.mindState.mentalStateHandler.Reset();
+            }
+        }
+
         public static IEnumerable<Func<bool>> Chunks()
         {
             foreach (var wait in WaitForGame()) yield return wait;
@@ -586,12 +597,12 @@ namespace OpenWorld
                 SelfTest.Check(info.Slots.SelectMany(r => r.Cells).Where(c => c.Walkable(map) && !map.fogGrid.IsFogged(c)).All(c => map.regionGrid.GetValidRegionAt(c) != null), "chunks: unfogged recycled ground has valid regions");
             };
             window.AutoMove = true;
-            // Twenty chunks east guarantees the fixture leaves; return over the same route, then both z directions.
-            foreach (var direction in new[] { (1, 0, 20), (-1, 0, 20), (0, 1, 3), (0, -1, 3) })
+            // The fixture sits 2 chunks east and unloads after ~10 chunks east; return over the same route, then both z directions.
+            foreach (var direction in new[] { (1, 0, 11), (-1, 0, 11), (0, 1, 4), (0, -1, 4) })
             {
                 int count = window.Recycles;
                 window.WalkGroup(direction.Item1, direction.Item2, direction.Item3);
-                yield return Until(() => !window.Walking);
+                yield return Until(() => { KeepAlive(group); return !window.Walking; });
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 SelfTest.Check(window.Recycles - count >= (direction.Item2 == 0 ? 4 : 2), $"chunks: walked ({direction.Item1},{direction.Item2}) with {window.Recycles - count} recycles");
                 if (direction.Item1 == -1) foreach (var wait in Screenshot("chunks_returned", center, 35)) yield return wait;
@@ -608,7 +619,7 @@ namespace OpenWorld
             int oldMessages = window.SpreadMessages;
             window.AutoMove = true;
             window.WalkGroup(1, 0, 6, group.Where(p => p != straggler));
-            yield return Until(() => !window.Walking);
+            yield return Until(() => { KeepAlive(group); return !window.Walking; });
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             window.AutoMove = false;
             int oldX = window.OriginX;

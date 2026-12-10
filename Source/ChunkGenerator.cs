@@ -18,6 +18,8 @@ namespace OpenWorld
         readonly Dictionary<int, HashSet<TerrainDef>> tileTerrains = new Dictionary<int, HashSet<TerrainDef>>();
         readonly ThingDef[] ores;
         public double TotalMilliseconds, MaxMilliseconds;
+        // Phase totals for profiling runtime generation: sample, grids (terrain/roof/snow), rock, plants, ore+animals.
+        public readonly double[] PhaseMs = new double[5];
         public int GeneratedChunks, GeneratedThings;
         public readonly Dictionary<IntVec3, ulong> InitialHashes = new Dictionary<IntVec3, ulong>();
         public readonly Dictionary<IntVec3, HashSet<TerrainDef>> AllowedTerrains = new Dictionary<IntVec3, HashSet<TerrainDef>>();
@@ -205,8 +207,11 @@ namespace OpenWorld
             var sampledTiles = new HashSet<int>();
             try
             {
+                double lap = 0;
+                double Lap() { double now = timer.Elapsed.TotalMilliseconds, d = now - lap; lap = now; return d; }
                 foreach (var cell in rect)
                 {
+                    PhaseMs[3] += Lap();
                     int x = canonicalX * 50 + cell.x - rect.minX, z = cz * 50 + cell.z - rect.minZ;
                     // Dither the tile selection in a narrow band; all samples are global, including at chunk boundaries.
                     int tile = grid.TileAtCell(x + (RandomAt(x, z, 30) - 0.5f) * 8, z + (RandomAt(x, z, 31) - 0.5f) * 8);
@@ -219,13 +224,15 @@ namespace OpenWorld
                     if (sampledTiles.Add(tile)) allowed.UnionWith(TerrainsFor(tile));
                     if (polar) allowed.Add(TerrainDefOf.Ice);
                     // A recycled rect can still have a foundation or temporary terrain over its old floor.
+                    PhaseMs[0] += Lap();
                     if (map.terrainGrid.TempTerrainAt(cell) != null) map.terrainGrid.RemoveTempTerrain(cell, false, true);
                     if (map.terrainGrid.FoundationAt(cell) != null) map.terrainGrid.RemoveFoundation(cell, false);
                     if (terrain.layerable || terrain.isFoundation) map.terrainGrid.SetTerrain(cell, TerrainDefOf.Sand);
                     map.terrainGrid.SetTerrain(cell, terrain);
                     map.roofGrid.SetRoof(cell, polar ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.798f ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.728f ? RoofDefOf.RoofRockThin : null);
                     map.snowGrid.SetDepth(cell, polar ? 1f : 0f);
-                    if (polar || (!clearRock && elevation > 0.7f)) { GenSpawn.Spawn(rock, cell, map); continue; }
+                    PhaseMs[1] += Lap();
+                    if (polar || (!clearRock && elevation > 0.7f)) { GenSpawn.Spawn(rock, cell, map); PhaseMs[2] += Lap(); continue; }
                     if (!terrain.passability.Equals(Traversability.Impassable) && terrain.fertility > 0 && !cell.Roofed(map) && Rand.Value < biome.plantDensity * data.PlantDensityFactor * terrain.fertility)
                     {
                         var plants = biome.AllWildPlants.Where(p => p.plant.fertilityMin <= terrain.fertility && !p.plant.cavePlant).ToList();
@@ -234,13 +241,17 @@ namespace OpenWorld
                             var def = plants.RandomElementByWeight(p => biome.CommonalityOfPlant(p));
                             var plant = (Plant)ThingMaker.MakeThing(def);
                             plant.Growth = Rand.Range(0.15f, 1f);
-                            GenSpawn.Spawn(plant, cell, map);
+                            // respawningAfterLoad skips CheckMakeLeafless, whose GetRoom() rebuilds dirty regions per plant
+                            // on a live map (a recycle). The plant's long tick makes the same check.
+                            GenSpawn.Spawn(plant, cell, map, Rot4.North, WipeMode.Vanish, respawningAfterLoad: true);
                         }
                     }
                 }
+                PhaseMs[3] += Lap();
                 if (!grid.IsPolar(cz)) { GenerateOre(map, rect, canonicalX, cz); GenerateAnimals(map, rect, canonicalX, cz); }
             }
             finally { Rand.PopState(); }
+            PhaseMs[4] += timer.Elapsed.TotalMilliseconds;
             timer.Stop();
             GeneratedChunks++; TotalMilliseconds += timer.Elapsed.TotalMilliseconds; MaxMilliseconds = Math.Max(MaxMilliseconds, timer.Elapsed.TotalMilliseconds);
             GeneratedThings += map.listerThings.AllThings.Count - countBefore;

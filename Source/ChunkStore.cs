@@ -147,8 +147,12 @@ namespace OpenWorld
             return s;
         }
 
+        /// <summary>Cumulative Unload phase times (ms): metadata, jobs+reservations, despawn, clear cells. For perf lines.</summary>
+        public static readonly double[] UnloadPhaseMs = new double[4];
+
         public void Unload(Map map, bool metadata = true)
         {
+            var phase = System.Diagnostics.Stopwatch.StartNew();
             if (metadata)
             {
                 foreach (var d in Designations) map.designationManager.RemoveDesignation(d);
@@ -178,6 +182,7 @@ namespace OpenWorld
                     map.mapDrawer.MapMeshDirty(c, MapMeshFlagDefOf.Plan);
                 }
             }
+            UnloadPhaseMs[0] += phase.Elapsed.TotalMilliseconds; phase.Restart();
             var set = new HashSet<Thing>(Things);
             // Stop active jobs before releasing reservations; no pawn may keep a job on frozen things/cells.
             var cells = new HashSet<IntVec3>(Cells);
@@ -192,6 +197,7 @@ namespace OpenWorld
                 map.reservationManager.Release(r.Target, r.Claimant, r.Job);
             RemovePendingTerrain(map, cells);
             map.roofCollapseBuffer.CellsMarkedToCollapse.RemoveAll(cells.Contains);
+            UnloadPhaseMs[1] += phase.Elapsed.TotalMilliseconds; phase.Restart();
             var all = new HashSet<Thing>(Things);
             foreach (var c in Cells) foreach (var t in c.GetThingList(map))
                 if (cells.Contains(t.Position) && !Window.PlayerPawn(t)) all.Add(t);
@@ -207,7 +213,9 @@ namespace OpenWorld
                         t.DeSpawn(DestroyMode.Vanish);
                     }
                 });
+            UnloadPhaseMs[2] += phase.Elapsed.TotalMilliseconds; phase.Restart();
             foreach (var c in Cells) ClearCell(map, c);
+            UnloadPhaseMs[3] += phase.Elapsed.TotalMilliseconds;
         }
 
         public static void ClearCell(Map map, IntVec3 c)

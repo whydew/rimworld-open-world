@@ -22,6 +22,7 @@ namespace OpenWorld
         static readonly AccessTools.FieldRef<ListerThings, Dictionary<ThingDef, List<Thing>>> listsByDef = AccessTools.FieldRefAccess<ListerThings, Dictionary<ThingDef, List<Thing>>>("listsByDef");
         static readonly AccessTools.FieldRef<ListerThings, List<Thing>[]> listsByGroup = AccessTools.FieldRefAccess<ListerThings, List<Thing>[]>("listsByGroup");
         static readonly AccessTools.FieldRef<ListerThings, List<IHaulSource>> haulSources = AccessTools.FieldRefAccess<ListerThings, List<IHaulSource>>("haulSources");
+        static readonly AccessTools.FieldRef<DynamicDrawManager, List<Thing>> drawThings = AccessTools.FieldRefAccess<DynamicDrawManager, List<Thing>>("drawThings");
         static readonly AccessTools.FieldRef<ListerThings, int[]> stateHashByGroup = AccessTools.FieldRefAccess<ListerThings, int[]>("stateHashByGroup");
 
         public static void Run(Map m, IEnumerable<Thing> things, Action destroyAll)
@@ -30,6 +31,8 @@ namespace OpenWorld
             doomed.Clear();
             doomed.UnionWith(things);
             ((ThingOwner<Thing>)m.spawnedThings).InnerListForReading.RemoveAll(doomed.Contains);
+            // DynamicDrawManager.DeRegisterDrawable is also a List.Remove (most plants and every pawn draw dynamically).
+            drawThings(m.dynamicDrawManager).RemoveAll(doomed.Contains);
             var lt = m.listerThings;
             foreach (var list in listsByDef(lt).Values) list.RemoveAll(doomed.Contains);
             foreach (var list in listsByGroup(lt)) list?.RemoveAll(doomed.Contains);
@@ -54,6 +57,12 @@ namespace OpenWorld
             {
                 return map == null || __instance != map.listerThings || !doomed.Contains(t);
             }
+        }
+
+        [HarmonyPatch(typeof(DynamicDrawManager), nameof(DynamicDrawManager.DeRegisterDrawable))]
+        static class Patch_DrawRemove
+        {
+            static bool Prefix(DynamicDrawManager __instance, Thing t) => map == null || __instance != map.dynamicDrawManager || !doomed.Contains(t);
         }
 
         [HarmonyPatch(typeof(ThingOwner<Thing>), nameof(ThingOwner<Thing>.Remove), typeof(Thing))]

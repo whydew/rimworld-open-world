@@ -5,6 +5,7 @@ using System.Linq;
 using HarmonyLib;
 using RimWorld;
 using Verse;
+using Verse.AI;
 using LudeonTK;
 
 namespace OpenWorld
@@ -28,7 +29,7 @@ namespace OpenWorld
         public sealed class RecycleInfo
         {
             public int Dx, Dz, ThingsMoved, Leftovers;
-            public double TotalMs, UnloadMs, LoadMs, GenerateMs;
+            public double TotalMs, UnloadMs, LoadMs, GenerateMs, EdgeRemoveMs, CaptureMs, EdgePlaceMs, RegionsMs, FogMs;
             public List<CellRect> Slots = new List<CellRect>();
             public List<Thing> Unloaded = new List<Thing>();
         }
@@ -63,10 +64,13 @@ namespace OpenWorld
             int centerX = start + (width - 1) / 2;
             centerX += (int)Math.Round((OriginX + 7 - centerX) / (double)circumference) * circumference;
             int minZ = cells.Min(c => GlobalGrid.FloorDiv(c.z, 50)), maxZ = cells.Max(c => GlobalGrid.FloorDiv(c.z, 50));
-            bool wide = width > 12, tall = maxZ - minZ + 1 > 12;
+            bool wide = width > 11, tall = maxZ - minZ + 1 > 11;
             if (wide || tall) WarnSpread();
-            int dx = wide ? 0 : Math.Sign(centerX - 7 - OriginX);
-            int dz = tall ? 0 : Math.Sign(GlobalGrid.FloorDiv(minZ + maxZ, 2) - 7 - OriginZ);
+            // Hysteresis: recentre only when the group is 2+ chunks off centre, so walking along a chunk border
+            // doesn't recycle a whole row back and forth.
+            int offX = centerX - 7 - OriginX, offZ = GlobalGrid.FloorDiv(minZ + maxZ, 2) - 7 - OriginZ;
+            int dx = wide || Math.Abs(offX) < 2 ? 0 : Math.Sign(offX);
+            int dz = tall || Math.Abs(offZ) < 2 ? 0 : Math.Sign(offZ);
             if (dx != 0) Recycle(dx, 0);
             if (dz != 0) Recycle(0, dz);
         }
@@ -89,12 +93,16 @@ namespace OpenWorld
             if (Group.Any(p => p.Position.x == nextEast || p.Position.z == nextNorth)) { WarnSpread(); return null; }
             var timer = Stopwatch.StartNew(); var info = new RecycleInfo { Dx = dx, Dz = dz };
             RemoveWrapEdge();
+            info.EdgeRemoveMs = timer.Elapsed.TotalMilliseconds;
             Generator ??= new ChunkGenerator(GlobalGrid.Current);
+            var genBefore = (double[])Generator.PhaseMs.Clone();
+            var unloadBefore = (double[])ChunkSnapshot.UnloadPhaseMs.Clone();
             foreach (var address in leaving)
             {
                 int x = address.x, z = address.z; var rect = GlobalGrid.SlotRect(x, z); info.Slots.Add(rect);
                 double t = timer.Elapsed.TotalMilliseconds;
                 var snapshot = ChunkSnapshot.Capture(map, rect.Cells);
+                info.CaptureMs += timer.Elapsed.TotalMilliseconds - t;
                 snapshot.Unload(map);
                 info.Leftovers += rect.Cells.SelectMany(c => c.GetThingList(map)).Distinct().Count(t => rect.Contains(t.Position));
                 ChunkStore.Current.Put(x, z, snapshot);
@@ -117,15 +125,19 @@ namespace OpenWorld
                 ChunkX[index] = nx; ChunkZ[index] = nz;
             }
             OriginX += dx; OriginZ += dz;
+            double phase = timer.Elapsed.TotalMilliseconds;
             PlaceWrapEdge();
+            info.EdgePlaceMs = timer.Elapsed.TotalMilliseconds - phase; phase = timer.Elapsed.TotalMilliseconds;
             map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            info.RegionsMs = timer.Elapsed.TotalMilliseconds - phase; phase = timer.Elapsed.TotalMilliseconds;
             // Vanilla flood reveal, seeded only by already-visible open neighbours of the arriving strip.
             foreach (var rect in info.Slots)
                 foreach (var c in rect.EdgeCells)
                     if (c.Walkable(map) && c.GetEdifice(map) == null && GenAdj.CardinalDirections.Select(d => c + d).Any(n => !map.fogGrid.IsFogged(Cylinder.Wrap(n)) && Cylinder.Wrap(n).Walkable(map)))
                         FloodFillerFog.FloodUnfog(c, map);
+            info.FogMs = timer.Elapsed.TotalMilliseconds - phase;
             Recycles++; info.TotalMs = timer.Elapsed.TotalMilliseconds;
-            Log.Message($"[OWTEST] perf recycle={Recycles} dx={dx} dz={dz} totalMs={info.TotalMs:F1} unloadMs={info.UnloadMs:F1} loadMs={info.LoadMs:F1} generateMs={info.GenerateMs:F1} thingsMoved={info.ThingsMoved}");
+            Log.Message($"[OWTEST] perf recycle={Recycles} dx={dx} dz={dz} totalMs={info.TotalMs:F1} unloadMs={info.UnloadMs:F1} loadMs={info.LoadMs:F1} generateMs={info.GenerateMs:F1} thingsMoved={info.ThingsMoved} phases: edgeRemove={info.EdgeRemoveMs:F0} capture={info.CaptureMs:F0} edgePlace={info.EdgePlaceMs:F0} regions={info.RegionsMs:F0} fog={info.FogMs:F0}; generate: sample={Generator.PhaseMs[0] - genBefore[0]:F0} grids={Generator.PhaseMs[1] - genBefore[1]:F0} rock={Generator.PhaseMs[2] - genBefore[2]:F0} plants={Generator.PhaseMs[3] - genBefore[3]:F0} total={Generator.PhaseMs[4] - genBefore[4]:F0}; unload: meta={ChunkSnapshot.UnloadPhaseMs[0] - unloadBefore[0]:F0} jobs={ChunkSnapshot.UnloadPhaseMs[1] - unloadBefore[1]:F0} despawn={ChunkSnapshot.UnloadPhaseMs[2] - unloadBefore[2]:F0} clear={ChunkSnapshot.UnloadPhaseMs[3] - unloadBefore[3]:F0}");
             AfterRecycle?.Invoke(this, info); return info;
         }
         public string DumpOwnership() => $"origin=({OriginX},{OriginZ}) snapshots={ChunkStore.Current.Snapshots.Count} recycles={Recycles} " +
@@ -133,6 +145,7 @@ namespace OpenWorld
         readonly Dictionary<Pawn, IntVec3> walkTargets = new Dictionary<Pawn, IntVec3>();
         public void WalkGroup(int dx, int dz, int chunks, IEnumerable<Pawn> walkers = null)
         {
+            walkProgress.Clear();
             foreach (var p in (walkers ?? Group).Where(p => p.IsColonistPlayerControlled))
                 walkTargets[p] = GlobalCell(p.Position) + new IntVec3(dx * chunks * 50, 0, dz * chunks * 50);
         }
@@ -142,15 +155,33 @@ namespace OpenWorld
             {
                 var pawn = pair.Key; if (!pawn.Spawned || pawn.Map != map) { walkTargets.Remove(pawn); continue; }
                 var at = GlobalCell(pawn.Position); var target = pair.Value;
-                if (Math.Abs(at.x - target.x) + Math.Abs(at.z - target.z) <= 3) { walkTargets.Remove(pawn); continue; }
+                int distance = Math.Abs(at.x - target.x) + Math.Abs(at.z - target.z);
+                if (distance <= 3) { walkTargets.Remove(pawn); continue; }
                 if (pawn.pather.Moving) continue;
-                int dx = Math.Max(-35, Math.Min(35, target.x - at.x)), dz = Math.Max(-35, Math.Min(35, target.z - at.z));
-                var dest = CellFinder.StandableCellNear(LocalCell(at + new IntVec3(dx, 0, dz)), map, 5);
+                // The target can sit inside rock or water; stop once several orders in a row bring no progress.
+                if (!walkProgress.TryGetValue(pawn, out var progress) || distance < progress.best) progress = (distance, 0);
+                else progress.stalls++;
+                walkProgress[pawn] = progress;
+                if (progress.stalls > 6) { Log.Message($"[OpenWorld] walk: {pawn.LabelShort} stopped {distance} cells from its target (no progress)"); walkTargets.Remove(pawn); walkProgress.Remove(pawn); continue; }
+                // Real terrain has mountains and water: aim for the farthest reachable cell ahead, sidestepping if needed.
+                int sx = Math.Sign(target.x - at.x), sz = Math.Sign(target.z - at.z);
+                IntVec3 dest = IntVec3.Invalid;
+                foreach (int step in new[] { 35, 25, 15, 8 })
+                {
+                    foreach (int side in new[] { 0, 10, -10, 20, -20, 30, -30 })
+                    {
+                        var c = LocalCell(at + new IntVec3(sx * step + sz * side, 0, sz * step + sx * side));
+                        if (c.Standable(map) && pawn.CanReach(c, PathEndMode.OnCell, Danger.Deadly)) { dest = c; break; }
+                    }
+                    if (dest.IsValid) break;
+                }
+                if (!dest.IsValid) { Log.Warning($"[OpenWorld] walk: {pawn.LabelShort} has no reachable cell ahead of {at}; stopping"); walkTargets.Remove(pawn); continue; }
                 pawn.drafter.Drafted = true;
                 pawn.jobs.TryTakeOrderedJob(JobMaker.MakeJob(JobDefOf.Goto, dest));
             }
         }
         public bool Walking => walkTargets.Count > 0;
+        readonly Dictionary<Pawn, (int best, int stalls)> walkProgress = new Dictionary<Pawn, (int, int)>();
 
         public int EastEdge => GlobalGrid.Mod((OriginX + GlobalGrid.Slots) * GlobalGrid.ChunkSize - 1, GlobalGrid.WindowSize);
         public int NorthEdge => GlobalGrid.Mod((OriginZ + GlobalGrid.Slots) * GlobalGrid.ChunkSize - 1, GlobalGrid.WindowSize);
