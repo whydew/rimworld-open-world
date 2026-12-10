@@ -1,0 +1,96 @@
+# Milestone 0 results: the wrap-edge spike
+
+Date: 2026-12-09. RimWorld 1.7.5028 (Waylith), all five DLCs, Harmony. Spike code: `Source/Ring.cs`, `Source/BatchRemoval.cs`, `Source/SelfTest.cs`, `Tools/selftest.ps1`.
+
+## Verdict
+
+**Go for the moving wrap edge and slot recycling, using plain vanilla systems. No-go for "local cell = global cell mod window size" as written,** because that rule puts a second, fixed seam on the real map edge (local x = W-1 | 0), and vanilla can't make that edge passable.
+
+The design treats the window as having one seam. It has two:
+
+| Seam | Where | What it must do | Result |
+|---|---|---|---|
+| **Wrap edge** | Between the newest (east) and oldest (west) chunk. It moves one chunk per recycle. | Block everything. | Works with no patches. |
+| **Map seam** | The real map edge, x = W-1 next to x = 0. It never moves. | Be invisible: the world is continuous across it. | Fails in every system. |
+
+Under `mod W`, a group walking east always reaches the map seam after at most W cells. The spike crosses it by teleporting each pawn from x = W-1 to x = 0, which is one cell east in global terms (a "hop"). That works for a walking pawn, but breaks pillar 2 ("build without seams") along that line and shows a black void on screen. See [Design changes](#design-changes).
+
+## Go/no-go by system
+
+Evidence comes from the final 750² walk run: `[OWTEST] DONE mode=walk size=750 passed=68 failed=3 errors=0`. The 3 failures are the map-seam checks. Two pawns walked 459 cells east, through 9 slot recycles and 2 map-seam hops.
+
+| System | Wrap edge | After a recycle | Map seam |
+|---|---|---|---|
+| **Pathing** | PASS: `pathing blocked across=True, open on west side=True, open on east side=True` at start, after each of the 9 recycles, and at the end. | PASS: `new chunk connects to its west neighbour` on every recycle. `pathing after recycle: Ellie walked into a recycled slot at x=255 (global 1005)`. | **FAIL**: `x=748 -> x=1 (5 cells apart globally) reachable=False, path found=False`. A hop (teleport) works: `both pawns teleported from x=W-1 to x=0 and kept their global position`. |
+| **Regions** | PASS: `regions differ=True` across the edge every time. | PASS: `every sampled walkable cell has a valid region (1836/1836)` on all 9 recycles. | **FAIL**: `regions at x=749 and x=0 are linked=False`. |
+| **Rooms** | PASS: a room built against the edge stops at it (`cells=9, other side is a different room`). Caveat: the edge acts as a wall, so that room reads as enclosed (`enclosed=True touchesMapEdge=False`). It should probably read as outdoors. | PASS: `the wrap-edge room is gone and its cells joined open ground`; `the chunk-border room is gone, no stale Room object`. A 5×5 room across an ordinary chunk border is one enclosed room. | **FAIL**: a walled room spanning x=747..2 becomes two rooms (`same room=False, touchesMapEdge west=True east=True`). |
+| **Fog** | PASS: `flood unfog stops at the wrap edge (new side fogged=0, far side fogged=25/25)` on every recycle. | PASS: `slot fully refogged before reveal (37500/37500)`; the new chunk is revealed from its open neighbour. | Not tested as a fog check. Fog is per cell, and with no regions across the seam a flood unfog can't cross it either. |
+| **Rendering** | PASS with a caveat: the edge is drawn as a granite wall line, not as an invisible boundary ([02](milestone-0/owtest_02_wrap_edge_start.jpg), [03](milestone-0/owtest_03_after_first_recycle.jpg)). | PASS: recycled chunks draw as fresh soil, with no ghost meshes or leftover things ([03](milestone-0/owtest_03_after_first_recycle.jpg), [06](milestone-0/owtest_06_walking_in_recycled_slot.jpg)). | **FAIL**: the map ends in black at x=749, and the cells at x=0 aren't drawn there ([04](milestone-0/owtest_04_map_seam_approach.jpg), [05](milestone-0/owtest_05_after_hop.jpg)). |
+| **Stale state** | n/a | PASS on all 9 recycles: `leftover things=0, despawned in lister=0, bad reservations=0, jobs on destroyed things=0`. | n/a |
+
+Observed side effects of clearing a slot (vanilla reacting to the destruction, not stale state):
+- "A roof has collapsed" next to cleared mountains.
+- "Mechanoids have woken up" when part of a mech cluster was destroyed.
+- A stack of "Area revealed" letters.
+- A player-owned animal left behind in a slot is dropped (`dropped 1 player-owned pawn(s)`).
+
+Milestone 1 must turn these off or replace them with snapshots.
+
+Not covered by this spike: save/load of the ring state, and snapshots. Both belong to milestone 1.
+
+## Patches
+
+| Vanilla system | Patch | Why | Fragility |
+|---|---|---|---|
+| Wrap edge: pathing, regions, rooms, fog | **None.** A column of impassable, fog-blocking walls on the east column of the newest chunk. | Vanilla already handles walls. | Low. It costs one cell column per window, and rooms touching it read as enclosed. |
+| `ListerThings.Remove`, `ThingOwner<Thing>.Remove` (for `map.spawnedThings`) | Prefixes that skip per-thing removal for things already taken out in bulk (`BatchRemoval`). | Vanilla finds the thing with `List.IndexOf`, which is O(things on map). Each destroy costs ~1–2 ms, so clearing a slot took 4–180 s. | **High.** My first version deferred the removals, and `Hive.DeSpawn` then counted a half-despawned hive in the lister and threw a NullReferenceException. The fixed version removes everything up front. Any despawn code that iterates the lister mid-batch is a risk, and the code depends on private fields (`listsByDef`, `listsByGroup`, `haulSources`, `stateHashByGroup`). |
+| `Storyteller.StorytellerTick` | Skipped during self-tests only. | A raid killed both walkers in one run. | Test-only. |
+| Map seam | **Not patched.** | Making x = W-1 adjacent to x = 0 means changing cell adjacency everywhere. That covers the Burst-compiled `PathFinderJob` and its per-cell connectivity grid, `RegionMaker`/links, reachability, `FloodFiller`, `GenAdj`, 720+ `InBounds` call sites, section meshes, pawn tweening and the camera. | Judged too large and too fragile for any milestone. |
+
+## Perf
+
+Each run is a fresh vanilla colony (quicktest, Crashlanded) with the storyteller on (the incident skip came after these runs), idle at Ultrafast (cap 900 TPS) for 30 s. `ms/tick` is the game's own `MeanTickTime`. Memory is the whole game process with all DLCs. "Recycle" is one 50×W slot cleared with batched removal, then revealed, plus regions rebuilt.
+
+| Window | Things | ms/tick | TPS | Private MB | Working set MB | GC heap MB | Map gen | Recycle | Vanilla slot clear (no batching) |
+|---|---|---|---|---|---|---|---|---|---|
+| 500² | 130k | 0.57 | 898 (capped) | 4,075 | 3,182 | 1,227 | 17 s | 173 ms | 16.3 s / 12.2k things |
+| 750² | 147k | 0.51–0.69 | 865–889 (capped) | 5,362–5,643 | 4,264–4,366 | 1,970–2,011 | 19–225 s | 257–415 ms | 9.4–13.1 s / 7–10k things |
+| 1000² | 337k | 2.17 | 448 | 8,964 | 7,103 | 3,427 | 169 s | 1.8 s* | 165 s / 18k things |
+| 1500² | 581k | 4.66 | 196 | 17,615 | 12,581 | 6,953 | 551 s | 11.2 s* | 296 s / 20k things |
+
+\* Measured with the first, deferred version of `BatchRemoval`. At 1500² most of the cost was outside list removal: 4.1 s to re-fog and unroof, and 4.7 s to destroy 624 buildings. Some other per-cell cost grows with map area.
+
+During the 750² walk, recycles took 309–583 ms each (avg 447 ms, about 25k things per slot on a dense forest map). Mean tick during the walk was 1.7–3.9 ms, including those spikes.
+
+**Recommendation: 750²** (15 slots, render distance under 375 cells).
+- It ticks like 500² (~0.6 ms idle).
+- It costs ~1.5 GB more than 500² and less than half of 1000²'s memory.
+- A recycle is a single ~0.3–0.6 s hitch, once per 50 cells walked.
+- 1000² quadruples tick cost and recycle cost. 1500² is impractical: 17.6 GB private memory, 9-minute map gen, 11 s recycles.
+
+Recycles at 750² are still a visible hitch. Spreading one recycle over several frames (despawn in batches, then terrain, then the wrap edge) is the obvious next step.
+
+## Design changes
+
+1. **Glossary: split "wrap edge" into two terms.**
+   - *Wrap edge*: the moving boundary between the oldest and newest chunk. It is impassable, and that part of the design holds.
+   - *Map seam*: the fixed real map edge where local x wraps. It must be invisible, and vanilla can't do that.
+2. **Decide how a window gets past the map seam.** This is the open decision. The options:
+   - **a. Hop.** This is what the spike does: teleport the group across the seam. It works and costs nothing. But nothing can be built across one fixed line per window, the void is visible near it, and jobs and paths that cross it are cut short.
+   - **b. Re-centre the window.** When the group comes within ~a render distance of the map seam, translate the window's contents by k chunks, which re-indexes everything. That drops "nothing else is re-indexed": there is a hitch every ~W/2 cells walked, and every cached cell in jobs, reservations, lords and designations must be shifted. It could reuse the snapshot save/load from milestone 1, or the window-handover machinery from milestone 3 (a fresh `Map` centred on the group).
+   - **c. Patch adjacency so the map is a cylinder in x.** No-go: see the patch table above.
+
+   I'd lean towards **b**, built on milestone 1's snapshot code, and measure the hitch before choosing. **a** is an acceptable stopgap for milestone 1.
+3. **Recycling needs a bulk-despawn path** (`BatchRemoval`, or an equivalent) and should be spread over frames. Despawning things one by one with vanilla code costs O(things on map) per thing.
+4. **Turn off the vanilla side effects of clearing a slot:** roof collapse, mech-cluster wake, "Area revealed" letters, and player pawns left behind (these should be snapshotted, not dropped).
+5. **Make the wrap edge a dedicated invisible, impassable, fog-blocking def** instead of granite walls, and decide whether rooms touching it count as outdoors.
+
+## Reproduce
+
+```powershell
+cd Source; dotnet build -c Release      # deploys to <RimWorld>\Mods\OpenWorld
+powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode walk -Size 750 -OutDir maintenance\<date>\walk
+powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode perf -Size 1000 -OutDir maintenance\<date>\perf
+```
+
+Dev-mode debug actions live under **Open World**: start a ring window (the first 2 colonists), walk the group east 5 chunks, force a slot recycle, and dump chunk ownership.
