@@ -230,6 +230,7 @@ namespace OpenWorld
 
         public static void ClearCell(Map map, IntVec3 c)
         {
+            map.TemperatureVacuumCache.ResetCachedCellInfo(c);
             int i = map.cellIndices.CellToIndex(c); var tg = map.terrainGrid;
             under(tg)[i] = null; temp(tg)[i] = null; tg.foundationGrid[i] = null; tg.colorGrid[i] = null;
             tg.SetTerrain(c, TerrainDefOf.Soil);

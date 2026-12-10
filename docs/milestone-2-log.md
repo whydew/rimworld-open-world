@@ -20,4 +20,6 @@ Branch `t3/milestone-2`, stacked on `t3/milestone-1` (PR #3). Design: [open-worl
 
 ## Progress
 
+- 2026-12-10: Implemented post-rebuild stored-chunk catch-up in `Source/CatchUp.cs`, recycle timing/cache reset, and the paused `catchup` fixture mode; `chunks` disables catch-up for frozen-storage checks. Verified vanilla members with ilspycmd and built Release with `DeployDir=none` (0 warnings/errors); in-game acceptance remains with the orchestrator, with offline evidence under `maintenance/2026-12-10/m2-catchup/`.
+
 - 2026-12-10: Plan written; catch-up research delegated to Gemini (`docs/research/catch-up.md`); profiling recycle despawn myself (`maintenance/2026-12-10/m2-recycle/`).
