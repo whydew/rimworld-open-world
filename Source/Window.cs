@@ -29,7 +29,7 @@ namespace OpenWorld
         public sealed class RecycleInfo
         {
             public int Dx, Dz, ThingsMoved, Leftovers;
-            public double TotalMs, UnloadMs, LoadMs, GenerateMs, EdgeRemoveMs, CaptureMs, EdgePlaceMs, RegionsMs, FogMs;
+            public double TotalMs, UnloadMs, LoadMs, GenerateMs, EdgeRemoveMs, CaptureMs, EdgePlaceMs, RegionsMs, FogMs, CatchUpMs;
             public List<CellRect> Slots = new List<CellRect>();
             public List<Thing> Unloaded = new List<Thing>();
         }
@@ -100,6 +100,7 @@ namespace OpenWorld
             // Capture and unload the whole leaving strip at once (one batched removal), then fill the freed slots.
             double t0 = timer.Elapsed.TotalMilliseconds;
             var leavingSnapshots = new List<ChunkSnapshot>();
+            var restored = new List<(ChunkSnapshot snapshot, int elapsed)>();
             foreach (var address in leaving)
             {
                 var rect = GlobalGrid.SlotRect(address.x, address.z); info.Slots.Add(rect);
@@ -123,6 +124,7 @@ namespace OpenWorld
                 var arriving = ChunkStore.Current.Take(nx, nz);
                 if (arriving != null)
                 {
+                    restored.Add((arriving, Find.TickManager.TicksGame - arriving.UnloadTick));
                     arriving.Rebase(rect); arriving.Restore(map); info.ThingsMoved += arriving.Things.Count;
                     info.LoadMs += timer.Elapsed.TotalMilliseconds - t;
                 }
@@ -140,6 +142,8 @@ namespace OpenWorld
             info.EdgePlaceMs = timer.Elapsed.TotalMilliseconds - phase; phase = timer.Elapsed.TotalMilliseconds;
             map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
             info.RegionsMs = timer.Elapsed.TotalMilliseconds - phase; phase = timer.Elapsed.TotalMilliseconds;
+            foreach (var entry in restored) CatchUp.Apply(map, entry.snapshot, entry.elapsed);
+            info.CatchUpMs = timer.Elapsed.TotalMilliseconds - phase; phase = timer.Elapsed.TotalMilliseconds;
             // Vanilla flood reveal, seeded only by already-visible open neighbours of the arriving strip.
             foreach (var rect in info.Slots)
                 foreach (var c in rect.EdgeCells)
@@ -147,7 +151,7 @@ namespace OpenWorld
                         FloodFillerFog.FloodUnfog(c, map);
             info.FogMs = timer.Elapsed.TotalMilliseconds - phase;
             Recycles++; info.TotalMs = timer.Elapsed.TotalMilliseconds;
-            Log.Message($"[OWTEST] perf recycle={Recycles} dx={dx} dz={dz} totalMs={info.TotalMs:F1} unloadMs={info.UnloadMs:F1} loadMs={info.LoadMs:F1} generateMs={info.GenerateMs:F1} thingsMoved={info.ThingsMoved} phases: edgeRemove={info.EdgeRemoveMs:F0} capture={info.CaptureMs:F0} edgePlace={info.EdgePlaceMs:F0} regions={info.RegionsMs:F0} fog={info.FogMs:F0}; generate: sample={Generator.PhaseMs[0] - genBefore[0]:F0} grids={Generator.PhaseMs[1] - genBefore[1]:F0} rock={Generator.PhaseMs[2] - genBefore[2]:F0} plants={Generator.PhaseMs[3] - genBefore[3]:F0} total={Generator.PhaseMs[4] - genBefore[4]:F0}; unload: meta={ChunkSnapshot.UnloadPhaseMs[0] - unloadBefore[0]:F0} jobs={ChunkSnapshot.UnloadPhaseMs[1] - unloadBefore[1]:F0} despawn={ChunkSnapshot.UnloadPhaseMs[2] - unloadBefore[2]:F0} clear={ChunkSnapshot.UnloadPhaseMs[3] - unloadBefore[3]:F0}");
+            Log.Message($"[OWTEST] perf recycle={Recycles} dx={dx} dz={dz} totalMs={info.TotalMs:F1} unloadMs={info.UnloadMs:F1} loadMs={info.LoadMs:F1} generateMs={info.GenerateMs:F1} thingsMoved={info.ThingsMoved} phases: edgeRemove={info.EdgeRemoveMs:F0} capture={info.CaptureMs:F0} edgePlace={info.EdgePlaceMs:F0} regions={info.RegionsMs:F0} fog={info.FogMs:F0} catchUp={info.CatchUpMs:F0}; generate: sample={Generator.PhaseMs[0] - genBefore[0]:F0} grids={Generator.PhaseMs[1] - genBefore[1]:F0} rock={Generator.PhaseMs[2] - genBefore[2]:F0} plants={Generator.PhaseMs[3] - genBefore[3]:F0} total={Generator.PhaseMs[4] - genBefore[4]:F0}; unload: meta={ChunkSnapshot.UnloadPhaseMs[0] - unloadBefore[0]:F0} jobs={ChunkSnapshot.UnloadPhaseMs[1] - unloadBefore[1]:F0} despawn={ChunkSnapshot.UnloadPhaseMs[2] - unloadBefore[2]:F0} clear={ChunkSnapshot.UnloadPhaseMs[3] - unloadBefore[3]:F0}");
             AfterRecycle?.Invoke(this, info); return info;
         }
         public string DumpOwnership() => $"origin=({OriginX},{OriginZ}) snapshots={ChunkStore.Current.Snapshots.Count} recycles={Recycles} " +

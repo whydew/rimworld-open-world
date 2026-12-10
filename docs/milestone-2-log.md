@@ -20,6 +20,8 @@ Branch `t3/milestone-2`, stacked on `t3/milestone-1` (PR #3). Design: [open-worl
 
 ## Progress
 
+- 2026-12-10: Implemented post-rebuild stored-chunk catch-up in `Source/CatchUp.cs`, recycle timing/cache reset, and the paused `catchup` fixture mode; `chunks` disables catch-up for frozen-storage checks. Verified vanilla members with ilspycmd and built Release with `DeployDir=none` (0 warnings/errors); in-game acceptance remains with the orchestrator, with offline evidence under `maintenance/2026-12-10/m2-catchup/`.
+
 - 2026-12-10: Plan written; catch-up research delegated to Gemini (`docs/research/catch-up.md`); profiling recycle despawn myself (`maintenance/2026-12-10/m2-recycle/`).
 - 2026-12-10: Stage 1: profiled despawn (temporary Harmony timer, `maintenance/2026-12-10/m2-recycle/run1-8`). Vanilla `DeSpawn` was only ~200 ms; the cost was `BatchRemoval` scanning ~1.9 M whole-map list entries 17 times per recycle. One batched pass per strip plus def/group filtering: dense-forest `recycle` mean 1,074 → 470 ms (unload 165 ms). Commit `8115599`; full `chunks` run on TemperateForest in progress.
 - 2026-12-10: Research landed (`docs/research/catch-up.md`). Stage 3 delegated to Codex Sol (medium): `Source/CatchUp.cs`, a post-rebuild hook in `Window.Recycle`, the temperature-cache reset in `ClearCell`, and a `catchup` self-test mode.
