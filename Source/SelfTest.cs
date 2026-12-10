@@ -96,6 +96,7 @@ namespace OpenWorld
                     "seam" => SelfTestScripts.Seam(),
                     "gen" => SelfTestScripts.Gen(),
                     "player" => SelfTestPlayer.Run(),
+                    "windows" => SelfTestScripts.ManyWindows(),
                     "chunks" => SelfTestScripts.Chunks(),
                     "recycle" => SelfTestScripts.RecyclePerf(),
                     "catchup" => SelfTestScripts.Catchup(),
@@ -134,7 +135,7 @@ namespace OpenWorld
         }
     }
 
-    public static class SelfTestScripts
+    public static partial class SelfTestScripts
     {
         public static IEnumerable<Func<bool>> Gen()
         {
@@ -547,6 +548,7 @@ namespace OpenWorld
 
         public static IEnumerable<Func<bool>> Chunks()
         {
+            Windows.AutoSplit = false;
             CatchUp.Enabled = false;
             foreach (var wait in WaitForGame()) yield return wait;
             var map = Find.CurrentMap; var window = map.GetComponent<Window>();
@@ -688,7 +690,7 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf chunks tps={(Find.TickManager.TicksGame - ticks) / timer.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} recycleMeanMs={average:F1}");
             SelfTest.Check(SelfTest.Errors == 0, $"chunks: zero red errors ({SelfTest.Errors})");
-            CatchUp.Enabled = true;
+            CatchUp.Enabled = true; Windows.AutoSplit = true;
         }
         public static IEnumerable<Func<bool>> Catchup()
         {
