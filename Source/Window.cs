@@ -97,19 +97,29 @@ namespace OpenWorld
             Generator ??= new ChunkGenerator(GlobalGrid.Current);
             var genBefore = (double[])Generator.PhaseMs.Clone();
             var unloadBefore = (double[])ChunkSnapshot.UnloadPhaseMs.Clone();
+            // Capture and unload the whole leaving strip at once (one batched removal), then fill the freed slots.
+            double t0 = timer.Elapsed.TotalMilliseconds;
+            var leavingSnapshots = new List<ChunkSnapshot>();
             foreach (var address in leaving)
             {
-                int x = address.x, z = address.z; var rect = GlobalGrid.SlotRect(x, z); info.Slots.Add(rect);
-                double t = timer.Elapsed.TotalMilliseconds;
-                var snapshot = ChunkSnapshot.Capture(map, rect.Cells);
-                info.CaptureMs += timer.Elapsed.TotalMilliseconds - t;
-                snapshot.Unload(map);
+                var rect = GlobalGrid.SlotRect(address.x, address.z); info.Slots.Add(rect);
+                leavingSnapshots.Add(ChunkSnapshot.Capture(map, rect.Cells));
+            }
+            info.CaptureMs = timer.Elapsed.TotalMilliseconds - t0;
+            ChunkSnapshot.UnloadMany(map, leavingSnapshots);
+            for (int i = 0; i < leaving.Count; i++)
+            {
+                var rect = info.Slots[i];
                 info.Leftovers += rect.Cells.SelectMany(c => c.GetThingList(map)).Distinct().Count(t => rect.Contains(t.Position));
-                ChunkStore.Current.Put(x, z, snapshot);
-                info.Unloaded.AddRange(snapshot.Things); info.ThingsMoved += snapshot.Things.Count;
-                info.UnloadMs += timer.Elapsed.TotalMilliseconds - t;
+                ChunkStore.Current.Put(leaving[i].x, leaving[i].z, leavingSnapshots[i]);
+                info.Unloaded.AddRange(leavingSnapshots[i].Things); info.ThingsMoved += leavingSnapshots[i].Things.Count;
+            }
+            info.UnloadMs = timer.Elapsed.TotalMilliseconds - t0;
+            for (int i = 0; i < leaving.Count; i++)
+            {
+                int x = leaving[i].x, z = leaving[i].z; var rect = info.Slots[i];
                 int nx = x + dx * 15, nz = z + dz * 15;
-                t = timer.Elapsed.TotalMilliseconds;
+                double t = timer.Elapsed.TotalMilliseconds;
                 var arriving = ChunkStore.Current.Take(nx, nz);
                 if (arriving != null)
                 {

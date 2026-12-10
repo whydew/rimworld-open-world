@@ -38,7 +38,21 @@ namespace OpenWorld
     {
         public static void Postfix()
         {
-            if (SelfTest.Enabled) Find.GameInitData.mapSize = SelfTest.Size;
+            if (!SelfTest.Enabled) return;
+            Find.GameInitData.mapSize = SelfTest.Size;
+            // -openWorldBiome=<BiomeDef> makes perf runs comparable: start on the first settleable tile of that biome.
+            if (GenCommandLine.TryGetCommandLineArg("openWorldBiome", out var biome))
+            {
+                var grid = Find.WorldGrid;
+                for (int i = 0; i < grid.TilesCount; i++)
+                    if (grid[i].PrimaryBiome?.defName == biome && RimWorld.Planet.TileFinder.IsValidTileForNewSettlement(i))
+                    {
+                        Find.GameInitData.startingTile = i;
+                        SelfTest.Info($"start tile {i} forced to biome {biome}");
+                        return;
+                    }
+                SelfTest.Info($"no settleable {biome} tile; keeping the random start");
+            }
         }
     }
 
@@ -83,6 +97,7 @@ namespace OpenWorld
                     "gen" => SelfTestScripts.Gen(),
                     "player" => SelfTestPlayer.Run(),
                     "chunks" => SelfTestScripts.Chunks(),
+                    "recycle" => SelfTestScripts.RecyclePerf(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
@@ -664,6 +679,30 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf chunks tps={(Find.TickManager.TicksGame - ticks) / timer.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} recycleMeanMs={average:F1}");
             SelfTest.Check(SelfTest.Errors == 0, $"chunks: zero red errors ({SelfTest.Errors})");
+        }
+        // Fast perf check: six forced recycles in place (no walking): three onto new ground, three back onto snapshots.
+        public static IEnumerable<Func<bool>> RecyclePerf()
+        {
+            foreach (var wait in WaitForGame()) yield return wait;
+            var map = Find.CurrentMap; var window = map.GetComponent<Window>();
+            if (!SelfTest.Check(window.Initialized, "recycle: start window")) yield break;
+            window.AutoMove = false;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            SelfTest.Info($"recycle: biome={map.Biome.defName} thingsPerChunk={map.listerThings.AllThings.Count / 225f:F1}");
+            var all = new List<Window.RecycleInfo>();
+            foreach (int dx in new[] { 1, 1, 1, -1, -1, -1 })
+            {
+                Array.Clear(BatchRemoval.PhaseMs, 0, BatchRemoval.PhaseMs.Length);
+                var info = window.Recycle(dx, 0);
+                if (!SelfTest.Check(info != null, $"recycle: forced dx={dx}")) yield break;
+                SelfTest.Info($"perf recyclePerf dx={dx} totalMs={info.TotalMs:F0} unloadMs={info.UnloadMs:F0} unloaded={info.Unloaded.Count} listScanMs={BatchRemoval.PhaseMs[0]:F0} despawnMs={BatchRemoval.PhaseMs[1]:F0}");
+                all.Add(info);
+                yield return Frames(5);
+            }
+            double average = all.Average(r => r.TotalMs);
+            SelfTest.Info($"perf recyclePerf meanMs={average:F1} meanUnloadMs={all.Average(r => r.UnloadMs):F1} meanUnloaded={all.Average(r => r.Unloaded.Count):F0} maxMs={all.Max(r => r.TotalMs):F0}");
+            SelfTest.Check(average <= 1000, $"recycle: average recycle budget {average:F1} ms <= 1000 ms");
+            SelfTest.Check(SelfTest.Errors == 0, $"recycle: zero red errors ({SelfTest.Errors})");
         }
         static void Teleport(Pawn pawn, IntVec3 cell)
         {
