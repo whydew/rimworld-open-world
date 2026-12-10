@@ -469,10 +469,17 @@ namespace OpenWorld
             Thing Wall(IntVec3 c) => GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), c, map);
 
             // Gas: toxic gas released at x=W-1 diffuses to x=0.
-            map.gasGrid.AddGas(C(-1, -25), GasType.ToxGas, 255, false);
-            for (int i = 0; i < 400; i++) map.gasGrid.Tick();
-            int gasAcross = map.gasGrid.DensityAt(C(0, -25), GasType.ToxGas), gasBack = map.gasGrid.DensityAt(C(-2, -25), GasType.ToxGas);
-            Check(gasAcross > 0 && gasBack > 0, $"gas: toxic gas released at x={W - 1} spreads across the seam (density x=0: {gasAcross}, x={W - 2}: {gasBack})");
+            // Vanilla diffusion halves the gas into shuffled directions until the step is under 17, so one release
+            // leaves the last direction empty. Keep the source topped up so every neighbour gets gas.
+            int gasAcross = 0, gasBack = 0;
+            for (int i = 0; i < 400; i++)
+            {
+                if (i < 60) map.gasGrid.AddGas(C(-1, -25), GasType.ToxGas, 255, false);
+                map.gasGrid.Tick();
+                gasAcross = Math.Max(gasAcross, map.gasGrid.DensityAt(C(0, -25), GasType.ToxGas));
+                gasBack = Math.Max(gasBack, map.gasGrid.DensityAt(C(-2, -25), GasType.ToxGas));
+            }
+            Check(gasAcross > 0 && gasBack > 0, $"gas: toxic gas released at x={W - 1} spreads across the seam (max density x=0: {gasAcross}, x={W - 2}: {gasBack})");
 
             // Fire: a fire at x=W-1 in grass spreads to grass at x=0..2.
             for (int x = -3; x <= 2; x++)
