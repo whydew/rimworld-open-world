@@ -98,6 +98,7 @@ namespace OpenWorld
                     "player" => SelfTestPlayer.Run(),
                     "windows" => SelfTestScripts.ManyWindows(),
                     "travel" => SelfTestScripts.Travel(),
+                    "loader" => SelfTestScripts.Loader(),
                     "chunks" => SelfTestScripts.Chunks(),
                     "recycle" => SelfTestScripts.RecyclePerf(),
                     "catchup" => SelfTestScripts.Catchup(),

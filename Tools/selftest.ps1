@@ -3,7 +3,8 @@
 #
 #   powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode chunks -OutDir maintenance\2026-12-09\m1-snapshots\run
 #
-# Modes: travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
+# Modes: loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
+#        travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
 #        windows (split, ownership handovers, two-window recycle/save/load, merge, twins and perf),
 #        chunks (four-direction recycling, exact snapshots, straggler rule, save/load and perf),
 #        seam (neighbour systems on x/z seams, pathing/rooms/walking on x/z/corner, corner drawing FPS),
