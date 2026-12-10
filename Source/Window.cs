@@ -105,7 +105,7 @@ namespace OpenWorld
         public static void Prefix()
         {
             // M0 tests deliberately create/recycle their own synthetic terrain and seam fixtures.
-            if (SelfTest.Enabled && SelfTest.Mode != "gen") return;
+            if (SelfTest.Enabled && (SelfTest.Mode == "seam" || SelfTest.Mode == "walk" || SelfTest.Mode == "perf")) return;
             Find.GameInitData.mapSize = GlobalGrid.WindowSize;
             Find.GameInitData.mapGeneratorDef = DefDatabase<MapGeneratorDef>.GetNamed("OpenWorld_Start");
         }
