@@ -185,19 +185,25 @@ namespace OpenWorld
                 }
                 WarnSpread(); yield break;
             }
-            timer.Restart(); double edgeStart = timer.Elapsed.TotalMilliseconds;
-            int newEast = GlobalGrid.Mod((OriginX + dx + 15) * 50 - 1, 750), newNorth = GlobalGrid.Mod((OriginZ + dz + 15) * 50 - 1, 750);
-            LiftEdge(EdgeSlots.Where((slot, n) => !new HashSet<IntVec3>(EdgeStashes[n].Cells).SetEquals(EdgeCells(slot, newEast, newNorth))).ToList());
+            // Move the edge lines one slot per step. Every old or new edge cell outside the pending strip borders it,
+            // and the pending strip is void, so a half-moved edge never opens a path across the wrap.
             OriginX += dx; OriginZ += dz;
             foreach (var address in leaving)
             {
                 int i = SlotIndex(address.x, address.z); ChunkX[i] = address.x + dx * 15; ChunkZ[i] = address.z + dz * 15;
             }
-            info.EdgeRemoveMs += timer.Elapsed.TotalMilliseconds - edgeStart;
-            edgeStart = timer.Elapsed.TotalMilliseconds; PlaceWrapEdge(); info.EdgePlaceMs += timer.Elapsed.TotalMilliseconds - edgeStart;
-            double regions = timer.Elapsed.TotalMilliseconds; map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-            info.RegionsMs += timer.Elapsed.TotalMilliseconds - regions;
-            FinishStep(); yield return true;
+            var moved = EdgeSlots.Where((slot, n) => !new HashSet<IntVec3>(EdgeStashes[n].Cells).SetEquals(EdgeCells(slot))).ToList();
+            var unsealed = Enumerable.Range(0, 225).Where(slot => !Pending.Contains(slot) && !EdgeSlots.Contains(slot) && EdgeCells(slot).Any());
+            foreach (int slot in moved.Concat(unsealed).Distinct().ToList())
+            {
+                timer.Restart();
+                var lifted = EdgeSlots.Contains(slot) ? LiftEdge(new[] { slot }) : new List<int> { slot };
+                info.EdgeRemoveMs += timer.Elapsed.TotalMilliseconds;
+                double edgeStart = timer.Elapsed.TotalMilliseconds; SealEdge(lifted); info.EdgePlaceMs += timer.Elapsed.TotalMilliseconds - edgeStart;
+                double regions = timer.Elapsed.TotalMilliseconds; map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                info.RegionsMs += timer.Elapsed.TotalMilliseconds - regions;
+                FinishStep(); yield return true;
+            }
             foreach (var address in leaving)
             {
                 timer.Restart();
