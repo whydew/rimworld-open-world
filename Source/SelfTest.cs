@@ -191,6 +191,7 @@ namespace OpenWorld
             var group = colonists.Take(2).ToList();
             foreach (var p in colonists.Skip(2)) p.Destroy(DestroyMode.Vanish);
 
+            Cylinder.Enable(map);
             RingWindow.ClearLane(map, lane);
             int startX = W - 150;
             for (int i = 0; i < group.Count; i++)
@@ -250,8 +251,8 @@ namespace OpenWorld
             var seamB = new IntVec3(1, 0, lane);
             bool seamReach = Reach(map, seamA, seamB);
             using (var path = map.pathFinder.FindPathNow(new IntVec3(W - 3, 0, lane), new IntVec3(2, 0, lane), TraverseParms.For(TraverseMode.PassDoors)))
-                SelfTest.Check(seamReach && path.Found,
-                    $"map seam pathing: x={W - 2} -> x=1 (5 cells apart globally) reachable={seamReach}, path found={path.Found}");
+                SelfTest.Check(seamReach && path.Found && path.NodesLeftCount <= 7,
+                    $"map seam pathing: x={W - 2} -> x=1 (5 cells apart globally) reachable={seamReach}, path found={path.Found}, path nodes={path.NodesLeftCount} (straight line is 6)");
             var rsA = new IntVec3(W - 2, 0, lane + 33).GetRoom(map);
             var rsB = new IntVec3(1, 0, lane + 33).GetRoom(map);
             SelfTest.Check(rsA != null && rsA == rsB && !rsA.TouchesMapEdge,
@@ -294,7 +295,7 @@ namespace OpenWorld
             int t0 = Find.TickManager.TicksGame;
             var sw = Stopwatch.StartNew();
             var tickTimes = new List<float>();
-            bool shotFirstRecycle = false, shotSeam = false, shotHop = false, walkedRecycled = false;
+            bool shotFirstRecycle = false, shotSeam = false, shotCross = false, walkedRecycled = false;
 
             while (window.group.Min(window.GlobalX) < target - 2)
             {
@@ -303,7 +304,7 @@ namespace OpenWorld
                     tickTimes.Add(Find.TickManager.MeanTickTime);
                     return (!shotFirstRecycle && recycles.Count >= 1)
                         || (!shotSeam && window.group.Max(p => p.Position.x) >= W - 12)
-                        || (!shotHop && window.hops >= 2)
+                        || (!shotCross && window.seamCrossings >= 2)
                         || (!walkedRecycled && WalkedIntoRecycled(window, recycles))
                         || window.group.Min(window.GlobalX) >= target - 2
                         || window.group.Any(p => p.Dead)
@@ -321,11 +322,11 @@ namespace OpenWorld
                     shotSeam = true;
                     foreach (var w in Screenshot("04_map_seam_approach", new IntVec3(W - 8, 0, lane + 15))) yield return w;
                 }
-                if (!shotHop && window.hops >= 2)
+                if (!shotCross && window.seamCrossings >= 2)
                 {
-                    shotHop = true;
-                    SelfTest.Check(window.group.All(p => window.laps[p] == 1 && p.Position.x < W / 2 && window.GlobalX(p) >= W), "map seam hop: both pawns teleported from x=W-1 to x=0 and kept their global position");
-                    foreach (var w in Screenshot("05_after_hop", new IntVec3(8, 0, lane + 15))) yield return w;
+                    shotCross = true;
+                    SelfTest.Check(window.group.All(p => window.laps[p] == 1 && p.Position.x < W / 2 && window.GlobalX(p) >= W), "map seam walk: both pawns walked from x=W-1 to x=0 on an ordinary path (no teleport) and kept their global position");
+                    foreach (var w in Screenshot("05_after_seam_crossing", new IntVec3(8, 0, lane + 15))) yield return w;
                 }
                 if (!walkedRecycled && WalkedIntoRecycled(window, recycles))
                 {
@@ -341,7 +342,7 @@ namespace OpenWorld
             SelfTest.Check(window.group.Min(window.GlobalX) >= target - 2, $"walk: group walked {window.GroupGlobalX - startGlobal} cells east in {ticks} ticks ({sw.Elapsed.TotalSeconds:F0} s real)");
             int expected = RingWindow.FloorDiv(window.GroupGlobalX, RingWindow.ChunkSize) - RingWindow.FloorDiv(startGlobal, RingWindow.ChunkSize);
             SelfTest.Check(window.recycles == expected && window.recycles >= 5, $"walk: {window.recycles} slot recycles (expected {expected})");
-            SelfTest.Check(window.hops == 2, $"walk: {window.hops} map-seam hops (expected 2)");
+            SelfTest.Check(window.seamCrossings == 2, $"walk: {window.seamCrossings} map-seam crossings on foot (expected 2)");
             SelfTest.Check(r1Gone, "walk: the chunk-border room's slot was recycled");
             WrapEdgeChecks(map, window, "end");
             if (recycles.Count > 0)
@@ -365,13 +366,18 @@ namespace OpenWorld
             int W = map.Size.x, s = w.SeamX, z = w.laneZ;
             var west = new IntVec3(RingWindow.Mod(s - 1, W), 0, z);
             var east = new IntVec3(RingWindow.Mod(s + 1, W), 0, z);
-            bool across = Reach(map, west, east);
+            // On the cylinder both sides are still joined the long way round (the window is one continuous strip),
+            // so "blocked" means the shortest path goes all the way around instead of stepping through the edge.
+            int nodes;
+            using (var path = map.pathFinder.FindPathNow(west, east, TraverseParms.For(TraverseMode.PassDoors)))
+                nodes = path.Found ? path.NodesLeftCount : -1;
             bool westOk = Reach(map, west, new IntVec3(RingWindow.Mod(s - 20, W), 0, z));
             bool eastOk = Reach(map, east, new IntVec3(RingWindow.Mod(s + 20, W), 0, z));
             var rw = map.regionGrid.GetValidRegionAt(west);
             var re = map.regionGrid.GetValidRegionAt(east);
-            SelfTest.Check(!across && westOk && eastOk && rw != null && re != null && rw != re && west.GetRoom(map) != east.GetRoom(map),
-                $"wrap edge ({when}, x={s}): pathing blocked across={!across}, open on west side={westOk}, open on east side={eastOk}, regions differ={rw != re}, rooms differ={west.GetRoom(map) != east.GetRoom(map)}");
+            bool linked = rw != null && re != null && rw.links.Any(l => l.GetOtherRegion(rw) == re);
+            SelfTest.Check((nodes == -1 || nodes > W - 20) && westOk && eastOk && rw != null && re != null && rw != re && !linked,
+                $"wrap edge ({when}, x={s}): shortest path from x={west.x} to x={east.x} is {nodes} nodes (2 cells apart; must go the long way round), open on west side={westOk}, open on east side={eastOk}, regions differ={rw != re}, regions linked={linked}");
         }
 
         static void RecycleChecks(Map map, RingWindow w, RingWindow.RecycleInfo info)
@@ -416,10 +422,7 @@ namespace OpenWorld
             SelfTest.Check(missing == 0 && sampled > 0, $"{tag} regions: every sampled walkable cell has a valid region ({sampled - missing}/{sampled})");
 
             var mid = new IntVec3(info.slotX + 25, 0, z);
-            if (info.slotX == 0)
-                SelfTest.Info($"{tag} slot 0 sits on the map seam; its west neighbour is only reachable by a hop");
-            else
-                SelfTest.Check(Reach(map, mid, new IntVec3(info.slotX - 25, 0, z)), $"{tag} pathing: new chunk connects to its west neighbour");
+            SelfTest.Check(Reach(map, mid, new IntVec3(RingWindow.Mod(info.slotX - 25, W), 0, z)), $"{tag} pathing: new chunk connects to its west neighbour{(info.slotX == 0 ? " across the map seam" : "")}");
             WrapEdgeChecks(map, w, $"after recycle #{w.recycles}");
         }
 

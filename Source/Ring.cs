@@ -12,15 +12,14 @@ namespace OpenWorld
 {
     public class OpenWorldMod : Mod
     {
-        public OpenWorldMod(ModContentPack content) : base(content) => new Harmony("matt.openworld").PatchAll();
+        public OpenWorldMod(ModContentPack content) : base(content) => new Harmony("matt.openworld").PatchAll(typeof(OpenWorldMod).Assembly);
     }
 
     /// <summary>
     /// Milestone 0 spike: one map used as a ring buffer along x. Local x = global x mod W.
     /// The window holds global chunk columns [westCol, westCol + Slots). The wrap edge is a column of
     /// walls on the east column of the eastmost chunk, so it sits on the far side of the window from the group.
-    /// The fixed map seam (local x = W-1 | 0) is crossed by teleporting pawns ("hop"), because vanilla
-    /// pathing cannot path across it.
+    /// The fixed map seam (local x = W-1 | 0) is made invisible to pathing and regions by Cylinder.cs.
     /// </summary>
     public class RingWindow
     {
@@ -34,7 +33,8 @@ namespace OpenWorld
         public readonly Dictionary<Pawn, int> laps = new Dictionary<Pawn, int>();
         public int westCol;
         public int recycles;
-        public int hops;
+        public int seamCrossings;
+        readonly Dictionary<Pawn, int> lastX = new Dictionary<Pawn, int>();
         public int walkTargetGlobalX = int.MinValue;
         public readonly int laneZ;
 
@@ -65,7 +65,7 @@ namespace OpenWorld
             this.map = map;
             this.group = group;
             this.laneZ = laneZ;
-            foreach (var p in group) laps[p] = 0;
+            foreach (var p in group) { laps[p] = 0; lastX[p] = p.Position.x; }
             westCol = FloorDiv(GroupGlobalX, ChunkSize) - Slots / 2;
             PlaceSeam(SeamX);
         }
@@ -78,7 +78,11 @@ namespace OpenWorld
             foreach (var p in w.group)
             {
                 if (!p.Spawned) continue;
-                if (p.Position.x == w.W - 1) w.Hop(p);
+                // The map is a cylinder (Cylinder.cs): a pawn steps from x=W-1 to x=0 like any other step.
+                int x = p.Position.x, last = w.lastX[p];
+                if (x < last - w.W / 2) { w.laps[p]++; w.seamCrossings++; Log.Message($"[OpenWorld] {p.LabelShort} walked across the map seam: x {last} -> {x} (global {w.GlobalX(p)})"); }
+                else if (x > last + w.W / 2) { w.laps[p]--; w.seamCrossings++; }
+                w.lastX[p] = x;
             }
             if (t % 30 != 0) return;
             w.UpdateWindow();
@@ -190,17 +194,6 @@ namespace OpenWorld
             BatchRemoval.Run(map, walls, () => walls.ForEach(t => t.Destroy(DestroyMode.Vanish)));
         }
 
-        /// <summary>Crossing the fixed map seam: teleport from local W-1 to local 0, which is one cell further east globally.</summary>
-        public void Hop(Pawn p)
-        {
-            var dest = new IntVec3(0, 0, p.Position.z);
-            p.Position = dest;
-            p.Notify_Teleported(endCurrentJob: true, resetTweenedPos: true);
-            laps[p]++;
-            hops++;
-            Log.Message($"[OpenWorld] hop: {p.LabelShort} crossed the map seam to x=0 (global {GlobalX(p)})");
-        }
-
         void DriveWalk()
         {
             for (int i = 0; i < group.Count; i++)
@@ -208,9 +201,8 @@ namespace OpenWorld
                 var p = group[i];
                 if (!p.Spawned || p.pather.Moving) continue;
                 if (GlobalX(p) >= walkTargetGlobalX) continue;
-                int x = Math.Min(p.Position.x + 40, W - 1);
-                x = Math.Min(x, p.Position.x + (walkTargetGlobalX - GlobalX(p)));
-                var dest = CellFinder.StandableCellNear(new IntVec3(x, 0, laneZ + i * 2 - 1), map, 3f, c => c.x == x || x == W - 1 && c.x == W - 1);
+                int x = Mod(p.Position.x + Math.Min(40, walkTargetGlobalX - GlobalX(p)), W);
+                var dest = CellFinder.StandableCellNear(new IntVec3(x, 0, laneZ + i * 2 - 1), map, 3f, c => c.x == x);
                 if (!dest.IsValid) dest = new IntVec3(x, 0, laneZ + i * 2 - 1);
                 if (p.drafter != null && !p.drafter.Drafted) p.drafter.Drafted = true;
                 p.jobs.TryTakeOrderedJob(JobMaker.MakeJob(JobDefOf.Goto, dest));
@@ -225,7 +217,7 @@ namespace OpenWorld
                 int col = westCol + Mod(s - Mod(westCol, Slots), Slots);
                 parts.Add($"slot{s}(x={s * ChunkSize})=col{col}");
             }
-            return $"W={W} westCol={westCol} wrapEdgeX={SeamX} groupGlobalX={GroupGlobalX} recycles={recycles} hops={hops} | " + string.Join(" ", parts);
+            return $"W={W} westCol={westCol} wrapEdgeX={SeamX} groupGlobalX={GroupGlobalX} recycles={recycles} seamCrossings={seamCrossings} | " + string.Join(" ", parts);
         }
 
         /// <summary>Clears a walking lane along the whole map so terrain doesn't block the walk.</summary>
@@ -249,6 +241,7 @@ namespace OpenWorld
             var map = Find.CurrentMap;
             var pawns = map.mapPawns.FreeColonistsSpawned.Take(2).ToList();
             int lane = pawns[0].Position.z;
+            Cylinder.Enable(map);
             RingWindow.ClearLane(map, lane);
             RingWindow.Active = new RingWindow(map, pawns, lane);
             FloodFillerFog.FloodUnfog(pawns[0].Position, map);

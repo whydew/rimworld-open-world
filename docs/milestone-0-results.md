@@ -94,3 +94,36 @@ powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode perf -Size 100
 ```
 
 Dev-mode debug actions live under **Open World**: start a ring window (the first 2 colonists), walk the group east 5 chunks, force a slot recycle, and dump chunk ownership.
+
+## Option C, stage 1: the map as a cylinder (pathing, regions, rooms)
+
+Decision (2026-12-09): make the map seam invisible by patching vanilla (option C). Stage 1 is in `Source/Cylinder.cs`. The walk test no longer teleports pawns.
+
+Final 750² walk run: `[OWTEST] DONE mode=walk size=750 passed=71 failed=0 errors=0`.
+
+| Check | Milestone 0 (no patches) | Stage 1 |
+|---|---|---|
+| Map seam pathing | FAIL: no path | PASS: `x=748 -> x=1 … path nodes=6 (straight line is 6)` |
+| Map seam regions | FAIL: not linked | PASS: `regions at x=749 and x=0 are linked=True` |
+| Map seam rooms | FAIL: two rooms, both touching the map edge | PASS: `one enclosed room (same room=True, touchesMapEdge west=False east=False)` |
+| Walking across the map seam | teleport | PASS: `both pawns walked from x=W-1 to x=0 on an ordinary path (no teleport)` |
+| Wrap edge | blocked | PASS: `shortest path from x=248 to x=250 is 749 nodes … regions linked=False` |
+| Recycle checks (all 9) | pass | pass; avg 511 ms, max 788 ms |
+
+On a cylinder, the two sides of the wrap edge are still joined the long way round, because the window is one continuous strip of the world. So the wrap-edge check now asserts that nothing steps *through* it: the shortest path goes around the window, and the regions either side are not linked.
+
+What stage 1 patches:
+
+| Vanilla code | Patch | Fragility |
+|---|---|---|
+| `ConnectivitySource.ComputeAll`, `ComputeCellConnectivity`, `UpdateIncrementally` | Keep the x-edge neighbour bits; compute neighbours with x wrapped; refresh the cells across the seam when an edge cell changes. | Medium: copies vanilla's walkability rule. |
+| `PathFinderJob.Execute` | Transpiler: swaps its two `IntVec3 +`/`-` calls for wrapping versions, covering both the neighbour step and the heuristic. It logs an error if it doesn't find exactly 2. This only works because this build runs the "Burst" job as managed code. | Medium-high: breaks if the job's IL changes or real Burst returns. |
+| `RegionMaker.CreateLinks`, `TryGenerateRegionFrom` | Add seam links that both sides key identically (root x=0, running north), so `RegionLinkDatabase` shares one link. Only z edges count as map edges. | Medium: relies on the 12-cell region grid making both sides break at the same z. |
+| `RegionDirtyer.Notify_WalkabilityChanged`, `DirtyRegionForThing` | Also dirty the regions across the seam. | Low. |
+| `PawnTweener.TweenedPosRoot` | A pawn mid-step across the seam is drawn just off the edge, not sliding across the whole map. | Low. |
+
+Spike limit: only one map can be a cylinder at a time (static state).
+
+Still open:
+- **Stage 2, rendering:** the map is drawn once and the camera clamps to it, so the screen is black past x=W-1.
+- **Stage 3:** other systems that read neighbouring cells, such as temperature, gas, fire, power, linked wall graphics and plant spread, still treat the seam as a map edge. This needs an audit; 444 files call `InBounds`.
