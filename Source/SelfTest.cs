@@ -700,7 +700,7 @@ namespace OpenWorld
             Thing Spawn(string def, int dx, int dz) => GenSpawn.Spawn(ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed(def)), center + new IntVec3(dx, 0, dz), map);
             Plant Crop(int dx, int dz)
             {
-                var p = (Plant)Spawn("Plant_Potato", dx, dz); p.Growth = .2f; p.Age = 2000; return p;
+                var p = (Plant)Spawn("Plant_Potato", dx, dz); p.Growth = .01f; p.Age = 2000; return p;
             }
             var crops = Enumerable.Range(0, 5).Select(i => Crop(-6 + i, -6)).ToList();
             var roofed = Crop(4, 3);
@@ -772,11 +772,11 @@ namespace OpenWorld
             }
             for (int i = 0; i < crops.Count; i++)
             {
-                float expected = Mathf.Clamp01(.2f + elapsed / (60000f * crops[i].def.plant.growDays) * .55f * fertility[i] * tempFactor);
-                SelfTest.Check(Math.Abs(crops[i].Growth - expected) < .001f && (tempFactor <= 0 || crops[i].Growth > .2f),
+                float expected = Mathf.Clamp01(.01f + elapsed / (60000f * crops[i].def.plant.growDays) * .55f * fertility[i] * tempFactor);
+                SelfTest.Check(Math.Abs(crops[i].Growth - expected) < .001f && (tempFactor <= 0 || crops[i].Growth > .01f) && expected < .999f,
                     $"catchup: outdoor crop {i} growth={crops[i].Growth:F4} expected={expected:F4} temperatureFactor={tempFactor:F4}");
             }
-            SelfTest.Check(Math.Abs(roofed.Growth - .2f) < .001f, "catchup: roofed crop growth unchanged");
+            SelfTest.Check(Math.Abs(roofed.Growth - .01f) < .001f, "catchup: roofed crop growth unchanged");
             SelfTest.Check(crops.Append(roofed).All(p => p.Age == 2000 + elapsed), "catchup: plant ages advanced by elapsed");
             SelfTest.Check(rotFactor > 0 ? meat.Destroyed : rot.RotProgress == rot0,
                 $"catchup: meat {(rotFactor > 0 ? "rotted away" : "rot progress stayed frozen")} meanRotRate={rotFactor:F4}");
