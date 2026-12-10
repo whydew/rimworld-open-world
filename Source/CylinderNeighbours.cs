@@ -130,3 +130,31 @@ namespace OpenWorld
         }
     }
 }
+
+namespace OpenWorld
+{
+    /// <summary>A room on the seam has border cells past the map edge; wrap them (vanilla callers index grids with them).</summary>
+    [HarmonyLib.HarmonyPatch]
+    static class Patch_WrapRoomBorderCells
+    {
+        static IEnumerable<System.Reflection.MethodBase> TargetMethods()
+        {
+            yield return HarmonyLib.AccessTools.PropertyGetter(typeof(Verse.Room), nameof(Verse.Room.BorderCells));
+            yield return HarmonyLib.AccessTools.PropertyGetter(typeof(Verse.Room), nameof(Verse.Room.BorderCellsCardinal));
+        }
+        static void Postfix(Verse.Room __instance, ref IEnumerable<Verse.IntVec3> __result)
+        {
+            var map = __instance.Map;
+            if (map != null && Cylinder.On(map)) __result = Wrapped(__result, __instance, map);
+        }
+        static IEnumerable<Verse.IntVec3> Wrapped(IEnumerable<Verse.IntVec3> cells, Verse.Room room, Verse.Map map)
+        {
+            foreach (var c in cells)
+            {
+                if (c.InBounds(map)) { yield return c; continue; }
+                var w = Cylinder.Wrap(c);
+                if (Verse.GridsUtility.GetRegion(w, map)?.Room != room) yield return w;
+            }
+        }
+    }
+}

@@ -6,14 +6,18 @@
 # Modes: chunks (four-direction recycling, exact snapshots, straggler rule, save/load and perf),
 #        seam (neighbour systems on x/z seams, pathing/rooms/walking on x/z/corner, corner drawing FPS),
 #        player (caravan/edge-exit controls absent; follow camera across x/z seams and toggle off),
+#        catchup (ten-day stored-chunk growth, rot, deterioration, fuel, batteries, age and temperature),
+#        recycle (six forced recycles in place: fast perf check of the 1 s recycle budget),
 #        gen (our 750x750 start window: tile lookup, biomes, determinism, continuity, poles, wrap walls, idle perf).
 #   powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode gen -OutDir maintenance\2026-12-09\m1-gen\run
+# -Biome <BiomeDef> (e.g. TemperateForest) starts on that biome, for comparable perf runs.
 # Build first: dotnet build -c Release (in Source\), which deploys to the game's Mods\OpenWorld.
 param(
     [Parameter(Mandatory = $true)][string]$Mode,
     [int]$Size = 750,
     [string]$OutDir = "",
-    [int]$TimeoutSeconds = 1200
+    [int]$TimeoutSeconds = 1200,
+    [string]$Biome = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -40,7 +44,9 @@ try {
     foreach ($id in $wanted) { $li = $cfg.CreateElement("li"); $li.InnerText = $id; [void]$active.AppendChild($li) }
     $cfg.Save($modsConfig)
 
-    $p = Start-Process -FilePath (Join-Path $game "RimWorld.exe") -ArgumentList @("-quicktest", "-openWorldSelfTest=$Mode", "-openWorldSize=$Size") -PassThru
+    $gameArgs = @("-quicktest", "-openWorldSelfTest=$Mode", "-openWorldSize=$Size")
+    if ($Biome) { $gameArgs += "-openWorldBiome=$Biome" }
+    $p = Start-Process -FilePath (Join-Path $game "RimWorld.exe") -ArgumentList $gameArgs -PassThru
     $done = $false
     while (((Get-Date) - $started).TotalSeconds -lt $TimeoutSeconds) {
         Start-Sleep -Seconds 3

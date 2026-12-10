@@ -38,7 +38,21 @@ namespace OpenWorld
     {
         public static void Postfix()
         {
-            if (SelfTest.Enabled) Find.GameInitData.mapSize = SelfTest.Size;
+            if (!SelfTest.Enabled) return;
+            Find.GameInitData.mapSize = SelfTest.Size;
+            // -openWorldBiome=<BiomeDef> makes perf runs comparable: start on the first settleable tile of that biome.
+            if (GenCommandLine.TryGetCommandLineArg("openWorldBiome", out var biome))
+            {
+                var grid = Find.WorldGrid;
+                for (int i = 0; i < grid.TilesCount; i++)
+                    if (grid[i].PrimaryBiome?.defName == biome && RimWorld.Planet.TileFinder.IsValidTileForNewSettlement(i))
+                    {
+                        Find.GameInitData.startingTile = i;
+                        SelfTest.Info($"start tile {i} forced to biome {biome}");
+                        return;
+                    }
+                SelfTest.Info($"no settleable {biome} tile; keeping the random start");
+            }
         }
     }
 
@@ -83,6 +97,8 @@ namespace OpenWorld
                     "gen" => SelfTestScripts.Gen(),
                     "player" => SelfTestPlayer.Run(),
                     "chunks" => SelfTestScripts.Chunks(),
+                    "recycle" => SelfTestScripts.RecyclePerf(),
+                    "catchup" => SelfTestScripts.Catchup(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
@@ -228,7 +244,14 @@ namespace OpenWorld
             int open = 0, openFogged = 0;
             foreach (var c in map.AllCells)
                 if (c.Standable(map) && !c.Roofed(map)) { open++; if (map.fogGrid.IsFogged(c)) openFogged++; }
-            SelfTest.Check(openFogged <= open / 100, $"gen: start reveals open ground across the map seams (fogged {openFogged}/{open} open unroofed cells)");
+            // Pockets walled off by rock legitimately stay fogged; ground the fog flood can reach from the start must not.
+            int reachable = 0, reachableFogged = 0;
+            map.floodFiller.FloodFill(window.StartCell, c => !(c.GetEdifice(map)?.def.MakeFog ?? false), c =>
+            {
+                if (!c.Standable(map) || c.Roofed(map)) return;
+                reachable++; if (map.fogGrid.IsFogged(c)) reachableFogged++;
+            });
+            SelfTest.Check(reachableFogged == 0 && reachable > open / 2, $"gen: start reveals all open ground reachable across the map seams (fogged {reachableFogged}/{reachable} reachable; {openFogged}/{open} open unroofed cells fogged in all)");
             foreach (var w in Screenshot("gen_overview", window.StartCell, 200)) yield return w;
             foreach (var w in Screenshot("gen_tile_border", tileBorder, 45)) yield return w;
 
@@ -524,6 +547,7 @@ namespace OpenWorld
 
         public static IEnumerable<Func<bool>> Chunks()
         {
+            CatchUp.Enabled = false;
             foreach (var wait in WaitForGame()) yield return wait;
             var map = Find.CurrentMap; var window = map.GetComponent<Window>();
             if (!SelfTest.Check(window.Initialized && Cylinder.On(map) && map.Size.x == 750, "chunks: normal 750x750 start window")) yield break;
@@ -664,6 +688,150 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf chunks tps={(Find.TickManager.TicksGame - ticks) / timer.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} recycleMeanMs={average:F1}");
             SelfTest.Check(SelfTest.Errors == 0, $"chunks: zero red errors ({SelfTest.Errors})");
+            CatchUp.Enabled = true;
+        }
+        public static IEnumerable<Func<bool>> Catchup()
+        {
+            foreach (var wait in WaitForGame()) yield return wait;
+            var map = Find.CurrentMap; var window = map.GetComponent<Window>();
+            if (!SelfTest.Check(window.Initialized && window.Group.Count > 0, "catchup: start window and group")) yield break;
+            window.AutoMove = false; CatchUp.Enabled = true;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            var group = window.Group.ToList();
+            var positions = group.Select(p => p.Position).ToList();
+            var global = window.GlobalCell(group[0].Position);
+            int x = GlobalGrid.FloorDiv(global.x, 50) + 2, z = GlobalGrid.FloorDiv(global.z, 50);
+            var rect = GlobalGrid.SlotRect(x, z); var center = rect.CenterCell;
+            ClearFixture(map, CellRect.CenteredOn(center, 8));
+            foreach (var c in rect) map.fogGrid.Unfog(c);
+            Thing Spawn(string def, int dx, int dz) => GenSpawn.Spawn(ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed(def)), center + new IntVec3(dx, 0, dz), map);
+            Plant Crop(int dx, int dz)
+            {
+                var p = (Plant)Spawn("Plant_Potato", dx, dz); p.Growth = .01f; p.Age = 2000; return p;
+            }
+            var crops = Enumerable.Range(0, 5).Select(i => Crop(-6 + i, -6)).ToList();
+            var roofed = Crop(4, 3);
+            BuildWalls(map, CellRect.CenteredOn(roofed.Position, 2), true);
+            var oldPlant = (Plant)Spawn("Plant_Grass", 0, -6);
+            oldPlant.Growth = .5f; oldPlant.Age = oldPlant.def.plant.LifespanTicks - 1;
+            var meat = Spawn("Meat_Cow", -6, -3); meat.stackCount = 20;
+            var rot = meat.TryGetComp<CompRottable>();
+            if (!SelfTest.Check(rot != null && rot.PropsRot.rotDestroys, "catchup: raw meat destroys on rot")) yield break;
+            // Make even a partially thawed seasonal gap exercise destruction.
+            rot.RotProgress = rot.PropsRot.TicksToRotStart - 1;
+            float rot0 = rot.RotProgress;
+            var wood = Spawn("WoodLog", -3, -3); wood.stackCount = 20; int hp0 = wood.HitPoints;
+            var torch = Spawn("TorchLamp", 0, -3).TryGetComp<CompRefuelable>();
+            torch.Refuel(torch.Props.fuelCapacity); float fuel0 = torch.Fuel;
+            var battery = Spawn("Battery", 3, -3).TryGetComp<CompPowerBattery>();
+            battery.SetStoredEnergyPct(1); float energy0 = battery.StoredEnergy;
+            var animal = PawnGenerator.GeneratePawn(DefDatabase<PawnKindDef>.GetNamed("Deer"));
+            GenSpawn.Spawn(animal, center + new IntVec3(-4, 0, 3), map);
+            BuildWalls(map, CellRect.CenteredOn(animal.Position, 2), false);
+            long age0 = animal.ageTracker.AgeBiologicalTicks;
+            map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            roofed.Position.GetRoom(map).Temperature = -100f;
+            var fertility = crops.Select(p => p.GrowthRateFactor_Fertility).ToArray();
+            const int elapsed = 10 * 60000;
+            SelfTest.Check(crops[0].def.plant.LimitedLifespan && crops[0].Age + elapsed < crops[0].def.plant.LifespanTicks,
+                "catchup: potato lifespan exceeds ten-day fixture gap");
+
+            // A second chunk proves the actual catch-up entry is an exact no-op at zero elapsed.
+            var immediateRect = GlobalGrid.SlotRect(x, z + 1);
+            var immediate = ChunkSnapshot.Capture(map, immediateRect.Cells);
+            immediate.X = GlobalGrid.Mod(x, GlobalGrid.Current.CircumferenceChunks); immediate.Z = z + 1;
+            ulong hash = immediate.ContentHash();
+            immediate.Unload(map); immediate.Restore(map);
+            map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            CatchUp.Apply(map, immediate, Find.TickManager.TicksGame - immediate.UnloadTick);
+            SelfTest.Check(hash == ChunkSnapshot.Capture(map, immediateRect.Cells).ContentHash(), "catchup: zero-elapsed exact round trip");
+
+            // Move the group ahead once so direct east recycles can unload the fixture without the straggler guard.
+            var ahead = GlobalGrid.SlotRect(x + 3, z).CenterCell;
+            for (int i = 0; i < group.Count; i++) Teleport(group[i], ahead + new IntVec3(i, 0, 0));
+            ChunkSnapshot stored = null; int steps = 0;
+            while (stored == null && steps < 15)
+            {
+                if (!SelfTest.Check(window.Recycle(1, 0) != null, "catchup: forced east recycle")) yield break;
+                steps++;
+                stored = ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == GlobalGrid.Mod(x, GlobalGrid.Current.CircumferenceChunks) && s.Z == z);
+            }
+            if (!SelfTest.Check(stored != null, "catchup: fixture unloaded into ChunkStore")) yield break;
+            stored.UnloadTick -= elapsed;
+            int unloadTick = stored.UnloadTick, things = stored.Things.Count;
+            double catchupMs = 0;
+            for (int i = 0; i < steps; i++)
+            {
+                var info = window.Recycle(-1, 0);
+                if (!SelfTest.Check(info != null, "catchup: forced west recycle")) yield break;
+                catchupMs += info.CatchUpMs;
+            }
+            SelfTest.Check(Find.TickManager.TicksGame - unloadTick == elapsed, "catchup: paused clock preserves exact ten-day elapsed");
+            int tile = GlobalGrid.Current.TileAtChunk(x, z);
+            float tempFactor = 0, rotFactor = 0;
+            int samples = Math.Min(24, Math.Max(1, elapsed / 60000));
+            for (int i = 0; i < samples; i++)
+            {
+                int tick = unloadTick + (samples == 1 ? elapsed / 2 : (int)((long)elapsed * i / (samples - 1))) + Find.TickManager.gameStartAbsTick;
+                float temp = GenTemperature.GetTemperatureFromSeasonAtTile(tick, tile);
+                tempFactor += PlantUtility.GrowthRateFactorFor_Temperature(crops[0].def, temp) / samples;
+                rotFactor += GenTemperature.RotRateAtTemperature(temp) / samples;
+            }
+            for (int i = 0; i < crops.Count; i++)
+            {
+                float expected = Mathf.Clamp01(.01f + elapsed / (60000f * crops[i].def.plant.growDays) * .55f * fertility[i] * tempFactor);
+                SelfTest.Check(Math.Abs(crops[i].Growth - expected) < .001f && (tempFactor <= 0 || crops[i].Growth > .01f) && expected < .999f,
+                    $"catchup: outdoor crop {i} growth={crops[i].Growth:F4} expected={expected:F4} temperatureFactor={tempFactor:F4}");
+            }
+            SelfTest.Check(Math.Abs(roofed.Growth - .01f) < .001f, "catchup: roofed crop growth unchanged");
+            SelfTest.Check(crops.Append(roofed).All(p => p.Age == 2000 + elapsed), "catchup: plant ages advanced by elapsed");
+            SelfTest.Check(rotFactor > 0 ? meat.Destroyed : rot.RotProgress == rot0,
+                $"catchup: meat {(rotFactor > 0 ? "rotted away" : "rot progress stayed frozen")} meanRotRate={rotFactor:F4}");
+            float rate = SteadyEnvironmentEffects.FinalDeteriorationRate(wood) / Mathf.Lerp(1f, 5f, map.weatherManager.RainRate);
+            int expectedHp = hp0 - Mathf.FloorToInt(rate * elapsed / 60000f);
+            SelfTest.Check(!wood.Destroyed && Math.Abs(wood.HitPoints - expectedHp) <= 1, $"catchup: wood HP={wood.HitPoints} expected={expectedHp} rate={rate:F3}");
+            float expectedFuel = Math.Max(0, fuel0 - torch.Props.fuelConsumptionRate * 10);
+            SelfTest.Check(Math.Abs(torch.Fuel - expectedFuel) < .001f, $"catchup: torch fuel={torch.Fuel:F3} expected={expectedFuel:F3}");
+            SelfTest.Check(Math.Abs(battery.StoredEnergy - Math.Max(0, energy0 - 50)) < .001f, $"catchup: battery energy={battery.StoredEnergy:F3} expected={Math.Max(0, energy0 - 50):F3}");
+            SelfTest.Check(animal.Spawned && animal.ageTracker.AgeBiologicalTicks == age0 + elapsed, "catchup: deer biological age advanced by elapsed");
+            SelfTest.Check(oldPlant.Destroyed, "catchup: near-lifespan wild plant died");
+            float outdoor = GenTemperature.GetTemperatureFromSeasonAtTile(Find.TickManager.TicksAbs, tile);
+            var room = roofed.Position.GetRoom(map);
+            SelfTest.Check(room != null && !room.UsesOutdoorTemperature && Math.Abs(room.Temperature - outdoor) < 1,
+                $"catchup: recycled room temperature={room?.Temperature:F2} seasonal outdoor={outdoor:F2}");
+            SelfTest.Check(rect.Cells.Where(c => c.Walkable(map)).All(c => map.regionGrid.GetValidRegionAt(c) != null), "catchup: walkable restored cells have valid regions");
+            SelfTest.Check(Reach(map, center + new IntVec3(-6, 0, -5), center + new IntVec3(0, 0, -5)), "catchup: restored outdoor path remains reachable");
+            SelfTest.Check(!map.fogGrid.IsFogged(center), "catchup: restored fixture remains unfogged");
+            for (int i = 0; i < group.Count; i++) Teleport(group[i], positions[i]);
+            SelfTest.Info($"perf catchup ms={catchupMs:F2} things={things} gcMB={GC.GetTotalMemory(false) / 1048576}");
+            SelfTest.Check(SelfTest.Errors == 0, $"catchup: zero red errors ({SelfTest.Errors})");
+        }
+
+        // Fast perf check: six forced recycles in place (no walking): three onto new ground, three back onto snapshots.
+        public static IEnumerable<Func<bool>> RecyclePerf()
+        {
+            foreach (var wait in WaitForGame()) yield return wait;
+            var map = Find.CurrentMap; var window = map.GetComponent<Window>();
+            if (!SelfTest.Check(window.Initialized, "recycle: start window")) yield break;
+            window.AutoMove = false;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            SelfTest.Info($"recycle: biome={map.Biome.defName} thingsPerChunk={map.listerThings.AllThings.Count / 225f:F1}");
+            var all = new List<Window.RecycleInfo>();
+            foreach (int dx in new[] { 1, 1, 1, -1, -1, -1 })
+            {
+                Array.Clear(BatchRemoval.PhaseMs, 0, BatchRemoval.PhaseMs.Length);
+                var info = window.Recycle(dx, 0);
+                if (!SelfTest.Check(info != null, $"recycle: forced dx={dx}")) yield break;
+                SelfTest.Info($"perf recyclePerf dx={dx} totalMs={info.TotalMs:F0} unloadMs={info.UnloadMs:F0} unloaded={info.Unloaded.Count} listScanMs={BatchRemoval.PhaseMs[0]:F0} despawnMs={BatchRemoval.PhaseMs[1]:F0}");
+                all.Add(info);
+                yield return Frames(5);
+            }
+            double average = all.Average(r => r.TotalMs);
+            SelfTest.Info($"perf recyclePerf meanMs={average:F1} meanUnloadMs={all.Average(r => r.UnloadMs):F1} meanUnloaded={all.Average(r => r.Unloaded.Count):F0} maxMs={all.Max(r => r.TotalMs):F0}");
+            SelfTest.Check(average <= 1000, $"recycle: average recycle budget {average:F1} ms <= 1000 ms");
+            var seamRooms = map.regionGrid.AllRooms.Where(r => r.Cells.Any(c => c.x == 0 || c.z == 0 || c.x == map.Size.x - 1 || c.z == map.Size.z - 1)).ToList();
+            SelfTest.Check(seamRooms.All(r => r.BorderCells.All(c => c.InBounds(map))), $"recycle: border cells of {seamRooms.Count} seam rooms are wrapped in bounds");
+            SelfTest.Check(SelfTest.Errors == 0, $"recycle: zero red errors ({SelfTest.Errors})");
         }
         static void Teleport(Pawn pawn, IntVec3 cell)
         {

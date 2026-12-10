@@ -150,42 +150,18 @@ namespace OpenWorld
         /// <summary>Cumulative Unload phase times (ms): metadata, jobs+reservations, despawn, clear cells. For perf lines.</summary>
         public static readonly double[] UnloadPhaseMs = new double[4];
 
-        public void Unload(Map map, bool metadata = true)
+        public void Unload(Map map, bool metadata = true) => UnloadMany(map, new[] { this }, metadata);
+
+        /// <summary>Unloads several snapshots with one batched removal: each BatchRemoval pass scans whole-map lists.</summary>
+        public static void UnloadMany(Map map, IList<ChunkSnapshot> snapshots, bool metadata = true)
         {
             var phase = System.Diagnostics.Stopwatch.StartNew();
-            if (metadata)
-            {
-                foreach (var d in Designations) map.designationManager.RemoveDesignation(d);
-                // Keep even empty zones registered: vanilla saves their identity and settings exactly once.
-                foreach (var m in Zones)
-                {
-                    var zone = map.zoneManager.AllZones.First(z => z.ID == m.Id);
-                    foreach (int n in m.Cells)
-                    {
-                        var c = Cells[n]; zone.cells.Remove(c); zoneGrid(map.zoneManager)[map.cellIndices.CellToIndex(c)] = null;
-                        if (zone is Zone_Stockpile stockpile) stockpile.slotGroup.Notify_LostCell(c);
-                        map.mapDrawer.MapMeshDirty(c, MapMeshFlagDefOf.Zone);
-                    }
-                }
-                foreach (var m in Areas)
-                {
-                    var area = map.areaManager.AllAreas.First(a => a.ID == m.Id);
-                    foreach (int n in m.Cells) area[Cells[n]] = false;
-                }
-            }
-            foreach (var m in Plans)
-            {
-                var plan = map.planManager.AllPlans.First(p => planId(p) == m.Id);
-                foreach (int n in m.Cells)
-                {
-                    var c = Cells[n]; planCells(plan).Remove(c); planGrid(map.planManager)[map.cellIndices.CellToIndex(c)] = null;
-                    map.mapDrawer.MapMeshDirty(c, MapMeshFlagDefOf.Plan);
-                }
-            }
+            if (metadata) foreach (var s in snapshots) s.UnloadMetadata(map);
+            foreach (var s in snapshots) s.UnloadPlans(map);
             UnloadPhaseMs[0] += phase.Elapsed.TotalMilliseconds; phase.Restart();
-            var set = new HashSet<Thing>(Things);
+            var set = new HashSet<Thing>(snapshots.SelectMany(s => s.Things));
             // Stop active jobs before releasing reservations; no pawn may keep a job on frozen things/cells.
-            var cells = new HashSet<IntVec3>(Cells);
+            var cells = new HashSet<IntVec3>(snapshots.SelectMany(s => s.Cells));
             foreach (var pawn in map.mapPawns.AllPawnsSpawned.ToList())
             {
                 var job = pawn.CurJob;
@@ -198,8 +174,8 @@ namespace OpenWorld
             RemovePendingTerrain(map, cells);
             map.roofCollapseBuffer.CellsMarkedToCollapse.RemoveAll(cells.Contains);
             UnloadPhaseMs[1] += phase.Elapsed.TotalMilliseconds; phase.Restart();
-            var all = new HashSet<Thing>(Things);
-            foreach (var c in Cells) foreach (var t in c.GetThingList(map))
+            var all = new HashSet<Thing>(set);
+            foreach (var c in cells) foreach (var t in c.GetThingList(map))
                 if (cells.Contains(t.Position) && !Window.PlayerPawn(t)) all.Add(t);
             using (new SnapshotScope())
                 BatchRemoval.Run(map, all, () =>
@@ -214,12 +190,47 @@ namespace OpenWorld
                     }
                 });
             UnloadPhaseMs[2] += phase.Elapsed.TotalMilliseconds; phase.Restart();
-            foreach (var c in Cells) ClearCell(map, c);
+            foreach (var c in cells) ClearCell(map, c);
             UnloadPhaseMs[3] += phase.Elapsed.TotalMilliseconds;
+        }
+
+        void UnloadMetadata(Map map)
+        {
+            foreach (var d in Designations) map.designationManager.RemoveDesignation(d);
+            // Keep even empty zones registered: vanilla saves their identity and settings exactly once.
+            foreach (var m in Zones)
+            {
+                var zone = map.zoneManager.AllZones.First(z => z.ID == m.Id);
+                foreach (int n in m.Cells)
+                {
+                    var c = Cells[n]; zone.cells.Remove(c); zoneGrid(map.zoneManager)[map.cellIndices.CellToIndex(c)] = null;
+                    if (zone is Zone_Stockpile stockpile) stockpile.slotGroup.Notify_LostCell(c);
+                    map.mapDrawer.MapMeshDirty(c, MapMeshFlagDefOf.Zone);
+                }
+            }
+            foreach (var m in Areas)
+            {
+                var area = map.areaManager.AllAreas.First(a => a.ID == m.Id);
+                foreach (int n in m.Cells) area[Cells[n]] = false;
+            }
+        }
+
+        void UnloadPlans(Map map)
+        {
+            foreach (var m in Plans)
+            {
+                var plan = map.planManager.AllPlans.First(p => planId(p) == m.Id);
+                foreach (int n in m.Cells)
+                {
+                    var c = Cells[n]; planCells(plan).Remove(c); planGrid(map.planManager)[map.cellIndices.CellToIndex(c)] = null;
+                    map.mapDrawer.MapMeshDirty(c, MapMeshFlagDefOf.Plan);
+                }
+            }
         }
 
         public static void ClearCell(Map map, IntVec3 c)
         {
+            map.TemperatureVacuumCache.ResetCachedCellInfo(c);
             int i = map.cellIndices.CellToIndex(c); var tg = map.terrainGrid;
             under(tg)[i] = null; temp(tg)[i] = null; tg.foundationGrid[i] = null; tg.colorGrid[i] = null;
             tg.SetTerrain(c, TerrainDefOf.Soil);
