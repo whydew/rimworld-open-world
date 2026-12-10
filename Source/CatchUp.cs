@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using HarmonyLib;
 using RimWorld;
 using UnityEngine;
@@ -19,23 +20,27 @@ namespace OpenWorld
             if (!Enabled || elapsed <= 0) return;
             var timer = Stopwatch.StartNew();
             int tile = GlobalGrid.Current.TileAtChunk(snapshot.X, snapshot.Z);
-            int samples = Mathf.Clamp(elapsed / 60000, 1, 24);
+            // A gap of a year or more samples one whole year (the annual mean); shorter gaps sample the gap itself.
+            // Sampling a multi-year gap directly could land every sample in the same season.
+            int span = Math.Min(elapsed, GenDate.TicksPerYear);
+            int samples = Mathf.Clamp(span / 60000, 1, 24);
             var temperatures = new float[samples];
             float meanTemp = 0, meanRot = 0;
             for (int i = 0; i < samples; i++)
             {
                 // Include both endpoints; a one-sample gap uses its midpoint.
-                int offset = samples == 1 ? elapsed / 2 : (int)((long)elapsed * i / (samples - 1));
+                int offset = samples == 1 ? span / 2 : (int)((long)span * i / (samples - 1));
                 float temp = GenTemperature.GetTemperatureFromSeasonAtTile(snapshot.UnloadTick + offset + Find.TickManager.gameStartAbsTick, tile);
                 temperatures[i] = temp; meanTemp += temp / samples;
                 meanRot += GenTemperature.RotRateAtTemperature(temp) / samples;
             }
             float outdoor = GenTemperature.GetTemperatureFromSeasonAtTile(Find.TickManager.TicksAbs, tile);
-            var rooms = new HashSet<Room>();
+            // Only rooms wholly inside this chunk: a room reaching into loaded chunks kept running (coolers, heaters).
+            var rooms = new HashSet<Room>(); var cellSet = new HashSet<IntVec3>(snapshot.Cells);
             foreach (var c in snapshot.Cells)
             {
                 var room = c.GetRoom(map);
-                if (room != null && rooms.Add(room) && !room.UsesOutdoorTemperature)
+                if (room != null && rooms.Add(room) && !room.UsesOutdoorTemperature && room.Cells.All(cellSet.Contains))
                     room.Temperature = Mathf.Lerp(room.Temperature, outdoor, 1f - (float)Math.Exp(-elapsed / 30000.0));
             }
             int plants = 0, grown = 0, rotted = 0, deteriorated = 0, fuel = 0, batteries = 0, animals = 0;
@@ -64,9 +69,9 @@ namespace OpenWorld
                 if (!thing.Spawned) continue;
                 if (thing is Plant plant)
                 {
-                    if (plant.Blighted || plant.LifeStage == PlantLifeStage.Sowing) continue;
+                    if (plant.LifeStage == PlantLifeStage.Sowing) continue;
                     plants++; plant.Age += elapsed;
-                    if (!plant.Position.Roofed(map) && plant.LifeStage == PlantLifeStage.Growing)
+                    if (!plant.Blighted && !plant.Position.Roofed(map) && plant.LifeStage == PlantLifeStage.Growing)
                     {
                         if (!growthFactors.TryGetValue(plant.def, out float factor))
                         {
@@ -77,8 +82,11 @@ namespace OpenWorld
                         plant.Growth += elapsed / (60000f * plant.def.plant.growDays) * .55f * plant.GrowthRateFactor_Fertility * factor;
                         if (plant.Growth > before) grown++;
                     }
-                    if (plant.def.plant.LimitedLifespan && plant.Age > plant.def.plant.LifespanTicks) plant.Destroy(DestroyMode.Vanish);
-                    else checkMakeLeafless(plant);
+                    // Vanilla: past its lifespan a plant takes 0.005 HP of rot per tick until it dies.
+                    int overshoot = plant.def.plant.LimitedLifespan ? Math.Min(elapsed, plant.Age - plant.def.plant.LifespanTicks) : 0;
+                    int dying = overshoot > 0 ? Mathf.CeilToInt(overshoot * .005f) : 0;
+                    if (dying >= plant.HitPoints) plant.Destroy(DestroyMode.Vanish);
+                    else { if (dying > 0) plant.HitPoints -= dying; checkMakeLeafless(plant); }
                     continue;
                 }
                 if (thing is Pawn pawn)
@@ -86,13 +94,20 @@ namespace OpenWorld
                     if (!pawn.RaceProps.Humanlike) { pawn.ageTracker.AgeTickMothballed(elapsed); animals++; }
                     continue;
                 }
-                if (thing.def.CanEverDeteriorate)
+                // As vanilla SteadyEnvironmentEffects.TryDoDeteriorate: the thing itself, plus a corpse's worn apparel.
+                bool roofed = thing.Position.Roofed(map), outdoors = thing.GetRoom()?.UsesOutdoorTemperature ?? false;
+                var terrain = thing.Position.GetTerrain(map);
+                // The current rain multiplies the rate by up to 5; weather while away is unknown, so divide it out.
+                float rain = roofed ? 1f : Mathf.Lerp(1f, 5f, map.weatherManager.RainRate);
+                bool Deteriorate(Thing t)
                 {
-                    float rate = SteadyEnvironmentEffects.FinalDeteriorationRate(thing);
-                    if (!thing.Position.Roofed(map)) rate /= Mathf.Lerp(1f, 5f, map.weatherManager.RainRate);
-                    int damage = Mathf.FloorToInt(rate * elapsed / 60000f);
-                    if (damage > 0) { thing.TakeDamage(new DamageInfo(DamageDefOf.Deterioration, damage)); deteriorated++; }
+                    int damage = Mathf.FloorToInt(SteadyEnvironmentEffects.FinalDeteriorationRate(t, roofed, outdoors, terrain) / rain * elapsed / 60000f);
+                    if (damage > 0) t.TakeDamage(new DamageInfo(DamageDefOf.Deterioration, damage));
+                    return damage > 0;
                 }
+                if (thing is Corpse corpse && corpse.InnerPawn.apparel != null)
+                    foreach (var apparel in corpse.InnerPawn.apparel.WornApparel.ToList()) Deteriorate(apparel);
+                if (thing.def.CanEverDeteriorate && Deteriorate(thing)) deteriorated++;
                 if (!thing.Spawned) continue;
                 var refuelable = thing.TryGetComp<CompRefuelable>();
                 if (refuelable != null && !refuelable.Props.consumeFuelOnlyWhenUsed && !refuelable.Props.consumeFuelOnlyWhenPowered && !refuelable.Props.externalTicking
