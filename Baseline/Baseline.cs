@@ -33,7 +33,11 @@ namespace OpenWorldBaseline
             if (Startup.Enabled) Runner.Update();
         }
         public override void StartedNewGame() => DisableIncidents();
-        public override void LoadedGame() => DisableIncidents();
+        public override void LoadedGame()
+        {
+            if (Startup.Enabled) Log.Message("[OWTEST] INFO: baseline LoadedGame (load finished, before first frame)");
+            DisableIncidents();
+        }
         static void DisableIncidents()
         {
             if (!Startup.Enabled) return;

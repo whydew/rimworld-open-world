@@ -38,6 +38,9 @@ function Compare-PerfSummary([string]$Line, [string]$BaselineLine) {
     $current = ConvertFrom-PerfSummary $Line
     $baseline = ConvertFrom-PerfSummary $BaselineLine
     $culture = [System.Globalization.CultureInfo]::InvariantCulture
+    foreach ($key in @('biome', 'seed', 'size')) {
+        if ($current[$key] -ne $baseline[$key]) { throw "Baseline $key is $($baseline[$key]) but this run's is $($current[$key]); not comparable." }
+    }
     foreach ($key in @('fps', 'worstFrameMs', 'runWorstFrameMs', 'tps', 'msPerTick',
                        'gcMB', 'privateMB', 'workingSetMB', 'saveMB', 'saveS', 'loadS')) {
         if (-not $current.ContainsKey($key) -or -not $baseline.ContainsKey($key)) {
@@ -105,8 +108,13 @@ Select-String -Path $log -Pattern " ERROR |Exception" -Context 0, 6 | Select-Obj
 $comparison = @()
 $summary = Select-String -Path $log -Pattern '\[OWTEST\] perf summary ' | Select-Object -Last 1
 $baselineFile = Join-Path $PSScriptRoot "perf-baseline-$Biome.txt"
+$clean = $done -and (Get-Item $log).LastWriteTime -gt $started -and
+    (Select-String -Path $log -Pattern '\[OWTEST\] DONE .*failed=0 errors=0' -Quiet)
 if ($summary) {
-    if ($Mode -eq 'baseline') { Set-Content -Path $baselineFile -Value $summary.Line -Encoding UTF8 }
+    if ($Mode -eq 'baseline') {
+        if ($clean) { Set-Content -Path $baselineFile -Value $summary.Line -Encoding UTF8 }
+        else { Write-Output "[OWTEST] baseline run not clean; $baselineFile left unchanged" }
+    }
     elseif (Test-Path $baselineFile) {
         $comparison = @(Compare-PerfSummary $summary.Line (Get-Content $baselineFile -Raw))
         $comparison | Write-Output

@@ -18,6 +18,7 @@ namespace OpenWorld.Perf
         static bool previousPlaying, sampleFrames;
         static int frames;
         static double worstFrameMs;
+        const float CameraZoom = 30f;
         public static double RunWorstFrameMs { get; private set; }
         public static bool Ready => Current.ProgramState == ProgramState.Playing &&
             Find.CurrentMap != null && !LongEventHandler.AnyEventNowOrWaiting;
@@ -44,7 +45,11 @@ namespace OpenWorld.Perf
         public static IEnumerable<Func<bool>> Summary(string mode)
         {
             yield return () => Ready;
+            // Same view in every host: map centre at a fixed zoom, then let the camera and meshes settle.
+            Find.CameraDriver.SetRootPosAndSize(Find.CurrentMap.Center.ToVector3Shifted(), CameraZoom);
             Find.TickManager.CurTimeSpeed = TimeSpeed.Normal;
+            var settle = Stopwatch.StartNew();
+            yield return () => settle.Elapsed.TotalSeconds >= 2;
             frames = 0;
             worstFrameMs = 0;
             sampleFrames = true;
