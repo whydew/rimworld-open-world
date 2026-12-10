@@ -52,13 +52,17 @@ namespace OpenWorld
         public Windows(Game game) { }
         public static List<Window> All => Find.Maps.Select(m => m.GetComponent<Window>()).Where(w => w.Initialized).OrderBy(w => w.map.uniqueID).ToList();
         public static List<IntVec3> Addresses(Window w) => Enumerable.Range(0, w.ChunkX.Count).Select(i => new IntVec3(w.ChunkX[i], 0, w.ChunkZ[i])).ToList();
-        public static IntVec3 Chunk(Window w, Pawn p) { var c = w.GlobalCell(p.Position); return new IntVec3(GlobalGrid.FloorDiv(c.x, 50), 0, GlobalGrid.FloorDiv(c.z, 50)); }
+        public static IntVec3 Chunk(Window w, Thing p) { var c = w.GlobalCell(p.Position); return new IntVec3(GlobalGrid.FloorDiv(c.x, 50), 0, GlobalGrid.FloorDiv(c.z, 50)); }
         public static int Distance(IntVec3 a, IntVec3 b)
         {
             int circumference = GlobalGrid.Current.CircumferenceChunks, dx = GlobalGrid.Mod(a.x - b.x, circumference);
             return Math.Max(Math.Min(dx, circumference - dx), Math.Abs(a.z - b.z));
         }
-        public static int Near(Window w, IntVec3 c) => w.Group.Select(p => Distance(c, Chunk(w, p))).DefaultIfEmpty(int.MaxValue / 2).Min();
+        public static List<Thing> Loaders(Window w) => w.map.listerThings.ThingsOfDef(DefDatabase<ThingDef>.GetNamed("OpenWorld_ChunkLoader"))
+            .Where(t => t.Spawned && t.Faction == Faction.OfPlayer && Owns(w, t)).ToList();
+        static bool Owns(Window w, Thing t) { var c = Chunk(w, t); return w.Owns(c.x, c.z); }
+        public static List<Thing> Anchors(Window w) => w.Group.Cast<Thing>().Concat(Loaders(w)).ToList();
+        public static int Near(Window w, IntVec3 c) => Anchors(w).Select(p => Distance(c, Chunk(w, p))).DefaultIfEmpty(int.MaxValue / 2).Min();
         public override void GameComponentTick()
         {
             if (Find.TickManager.TicksGame % 30 != 0) return;
@@ -68,8 +72,10 @@ namespace OpenWorld
                 foreach (var w in All)
                 {
                     var clusters = Clusters(w);
-                    if (clusters.Count > 1) { Split(w, clusters.OrderBy(c => c.Count).ThenByDescending(c => Distance(Center(c.Select(p => Chunk(w, p))), new IntVec3(w.OriginX + 7, 0, w.OriginZ + 7))).First()); break; }
+                    if (clusters.Count > 1) { Split(w, clusters.OrderBy(c => c.Any(t => t is Pawn) ? 1 : 0).ThenBy(c => c.Count).ThenByDescending(c => Distance(Center(c.Select(p => Chunk(w, p))), new IntVec3(w.OriginX + 7, 0, w.OriginZ + 7))).First()); break; }
                 }
+            var windows = All;
+            foreach (var w in windows.Skip(1)) if (Anchors(w).Count == 0) Merge(w, windows[0]);
             Rebalance();
             if (AutoMerge)
                 foreach (var newer in All.AsEnumerable().Reverse())
@@ -78,12 +84,12 @@ namespace OpenWorld
                     if (older != null) { Merge(newer, older); break; }
                 }
         }
-        static List<List<Pawn>> Clusters(Window w)
+        static List<List<Thing>> Clusters(Window w)
         {
-            var remaining = w.Group; var result = new List<List<Pawn>>();
+            var remaining = Anchors(w); var result = new List<List<Thing>>();
             while (remaining.Count > 0)
             {
-                var cluster = new List<Pawn> { remaining[0] }; remaining.RemoveAt(0);
+                var cluster = new List<Thing> { remaining[0] }; remaining.RemoveAt(0);
                 for (int i = 0; i < cluster.Count; i++)
                     foreach (var p in remaining.Where(p => Distance(Chunk(w, p), Chunk(w, cluster[i])) <= LinkDistance).ToList()) { cluster.Add(p); remaining.Remove(p); }
                 result.Add(cluster);
@@ -116,13 +122,16 @@ namespace OpenWorld
                 GlobalGrid.FloorDiv(cells.Min(c => c.z) + cells.Max(c => c.z), 2));
         }
         public static Window Split(Window from, List<Pawn> group)
+            => Split(from, group.Cast<Thing>().ToList());
+        static Window Split(Window from, List<Thing> anchors)
         {
-            if (group.Count == 0 || group.Count == from.Group.Count) return null;
+            var group = anchors.OfType<Pawn>().ToList();
+            if (anchors.Count == 0 || anchors.Count == Anchors(from).Count) return null;
             // Stopping a rescue would drop the carried pawn on the old map; wait until it is put down.
             if (group.Any(p => p.carryTracker?.CarriedThing is Pawn)) return null;
             var timer = Stopwatch.StartNew(); var current = Find.CurrentMap;
-            var chunks = group.Select(p => Chunk(from, p)).ToList();
-            if (from.Group.Except(group).Any(p => chunks.Contains(Chunk(from, p))))
+            var chunks = anchors.Select(p => Chunk(from, p)).Distinct().ToList();
+            if (group.Count > 0 && from.Group.Except(group).Any(p => chunks.Contains(Chunk(from, p))))
             { Log.Warning("[OpenWorld] Split needs player pawns in separate chunks"); return null; }
             var center = Center(chunks);
             int east = GlobalGrid.Mod((center.x + 8) * 50 - 1, 750), north = GlobalGrid.Mod((center.z + 8) * 50 - 1, 750);
@@ -138,9 +147,11 @@ namespace OpenWorld
             foreach (var p in group) Despawn(p);
             foreach (var owner in All.Where(w => w != to))
             {
+                var points = Anchors(owner).Except(anchors).Select(a => Chunk(owner, a)).ToList();
                 var moves = Addresses(owner).Where(c => owner.Owns(c.x, c.z) && to.InRange(c.x, c.z) &&
                     !owner.Group.Any(p => GlobalGrid.SlotRect(c.x, c.z).Contains(p.Position)) &&
-                    (chunks.Min(a => Distance(a, c)) + Hysteresis <= Near(owner, c) || positions.Any(p => GlobalGrid.SlotRect(c.x, c.z).Contains(p.cell)))).ToList();
+                    (chunks.Contains(c) || chunks.Min(a => Distance(a, c)) + Hysteresis <=
+                        points.Select(a => Distance(c, a)).DefaultIfEmpty(int.MaxValue / 2).Min())).ToList();
                 Handover.Move(owner, to, moves);
             }
             Spawn(positions, to); to.PlaceWrapEdge(); map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Current.Game.CurrentMap = current;
@@ -180,7 +191,7 @@ namespace OpenWorld
         public static void Rebalance()
         {
             var windows = All; if (windows.Count < 2) return;
-            var points = windows.ToDictionary(w => w, w => w.Group.Select(p => Chunk(w, p)).ToList());
+            var points = windows.ToDictionary(w => w, w => Anchors(w).Select(p => Chunk(w, p)).ToList());
             int Nearest(Window w, IntVec3 c) => points[w].Select(p => Distance(p, c)).DefaultIfEmpty(int.MaxValue / 2).Min();
             var moves = new Dictionary<(Window from, Window to), List<IntVec3>>();
             foreach (var owner in windows)
@@ -193,9 +204,9 @@ namespace OpenWorld
                 }
             foreach (var pair in moves) Handover.Move(pair.Key.from, pair.Key.to, pair.Value);
         }
-        static bool CanMerge(Window from, Window to) => from.Group.Count > 0 && to.Group.Count > 0 &&
-            from.Group.All(p => { var c = Chunk(from, p); return c.x >= to.OriginX + 1 && c.x < to.OriginX + 14 && c.z >= to.OriginZ + 1 && c.z < to.OriginZ + 14; }) &&
-            from.Group.Any(p => to.Group.Any(q => Distance(Chunk(from, p), Chunk(to, q)) <= MergeDistance));
+        static bool CanMerge(Window from, Window to) => Anchors(from).Count > 0 && Anchors(to).Count > 0 &&
+            Anchors(from).All(p => { var c = Chunk(from, p); return c.x >= to.OriginX + 1 && c.x < to.OriginX + 14 && c.z >= to.OriginZ + 1 && c.z < to.OriginZ + 14; }) &&
+            Anchors(from).Any(p => Anchors(to).Any(q => Distance(Chunk(from, p), Chunk(to, q)) <= MergeDistance));
         public static void Merge(Window from, Window to)
         {
             if (from.Group.Concat(to.Group).Any(p => p.carryTracker?.CarriedThing is Pawn)) return;
@@ -232,6 +243,9 @@ namespace OpenWorld
         public static void Relocate(Window w, IntVec3 arrivalChunk)
         {
             if (Travellers(w).Any(p => p.carryTracker?.CarriedThing is Pawn)) throw new InvalidOperationException("A traveller is carrying a pawn");
+            var loaders = Loaders(w);
+            // Even loaders beside travellers stay behind: evacuation will give their chunk to this new window.
+            if (loaders.Count > 0 && Split(w, loaders) == null) throw new InvalidOperationException("Could not keep chunk loaders loaded");
             var timer = Stopwatch.StartNew(); bool viewed = Find.CurrentMap == w.map;
             var receivers = All.Where(other => other != w).ToList();
             // Lift the wrap edge first: it can stash an animal of the group.
