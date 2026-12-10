@@ -58,6 +58,13 @@ namespace OpenWorld
 
         public static void Disable(Map map) => maps = maps.Where(m => m != map).ToArray();
 
+        /// <summary>Loading or leaving a game drops every map without deiniting it; forget them so nothing reads a dead map.</summary>
+        [HarmonyPatch(typeof(Verse.Profile.MemoryUtility), nameof(Verse.Profile.MemoryUtility.ClearAllMapsAndWorld))]
+        static class Patch_ForgetMaps
+        {
+            static void Postfix() => maps = Array.Empty<Map>();
+        }
+
         static class Patches
         {
             static readonly AccessTools.FieldRef<PathFinderMapData, ConnectivitySource> pfConnectivity =
