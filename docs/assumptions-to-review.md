@@ -22,3 +22,4 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | 2026-12-10 | 3 | Zones and areas crossing into another window join a twin with the same type and label (settings copied); plans don't cross windows. Bills pointing at an absorbed map's zone lose that zone. | `Source/ChunkStore.cs` |
 | 2026-12-10 | 3 | No hard cap on the number of windows; each one costs a full 750² map. | `Source/Windows.cs` |
 | 2026-12-10 | 3 | The `chunks` self-test turns auto-split off so it still checks the "too far apart" straggler rule. | `Source/SelfTest.cs` |
+| 2026-12-10 | 3 | A split runs in one frame: ~8.5 s on dense forest, mostly generating the new window's unexplored chunks (the same cost as starting a map). Not spread over frames yet. | `Source/Windows.cs` `Split` |
