@@ -342,6 +342,7 @@ namespace OpenWorld
             {
                 var created = new Zone_Growing(map.zoneManager); created.SetPlantDefToGrow(growing.GetPlantDefToGrow()); created.allowSow = growing.allowSow; created.allowCut = growing.allowCut; twin = created;
             }
+            else if (source is Zone_Fishing) twin = new Zone_Fishing(map.zoneManager);
             else throw new InvalidOperationException("Unsupported zone twin: " + source.GetType());
             twin.label = source.RenamableLabel; twin.color = source.color; map.zoneManager.RegisterZone(twin); return twin;
         }
