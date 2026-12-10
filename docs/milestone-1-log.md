@@ -43,3 +43,5 @@ Each stage ends with a self-test run in the game (`Tools/selftest.ps1`), zero ne
 ## Progress
 
 - 2026-12-09: Grilled scope and wrote this plan. Waiting for the user's OK.
+
+- 2026-12-09: Implemented stage 1 torus coverage in `Source/Cylinder*.cs`, with x/z/corner movement, room and dirtying probes plus twin neighbour-system tests in `Source/SelfTest.cs`. Deployment-disabled Release build is clean and all 27 Harmony targets install against local vanilla; in-game `seam`/`walk` acceptance remains with the orchestrator (scratch evidence: `maintenance/2026-12-09/m1-torus/`).

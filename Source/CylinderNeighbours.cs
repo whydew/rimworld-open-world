@@ -2,21 +2,18 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using RimWorld;
 using Verse;
 
 namespace OpenWorld
 {
-    /// <summary>
-    /// Option C stage 3: systems that read neighbouring cells. Most compute <c>cell + direction</c> and then drop it
-    /// with <c>InBounds</c>; in the listed methods that arithmetic wraps x instead, so the neighbour across the map
-    /// seam is found. Spike limit: wrapping is global (<see cref="Cylinder.Width"/>), so with a cylinder enabled
-    /// these methods would also wrap on any other map wider than it.
-    /// </summary>
+    /// <summary>Neighbour arithmetic wraps both axes, scoped to each method's map.</summary>
     public static class CylinderNeighbours
     {
-        public static IntVec3 SubWrap(IntVec3 a, IntVec3 b) => Cylinder.Wrap(new IntVec3(a.x - b.x, a.y - b.y, a.z - b.z));
+        public static IntVec3 AddWrap(IntVec3 a, IntVec3 b, Map map) => Cylinder.On(map) ? Cylinder.Wrap(a + b) : a + b;
+        public static IntVec3 SubWrap(IntVec3 a, IntVec3 b, Map map) => Cylinder.On(map) ? Cylinder.Wrap(a - b) : a - b;
 
         [HarmonyPatch]
         static class Patch_WrapCellArithmetic
@@ -39,8 +36,28 @@ namespace OpenWorld
                 int n = 0;
                 foreach (var ins in code)
                 {
-                    if (ins.Calls(add)) { ins.operand = AccessTools.Method(typeof(Cylinder), nameof(Cylinder.Add)); n++; }
-                    else if (ins.Calls(sub)) { ins.operand = AccessTools.Method(typeof(CylinderNeighbours), nameof(SubWrap)); n++; }
+                    if (ins.Calls(add) || ins.Calls(sub))
+                    {
+                        // Append the owning map as the third wrapper argument. Preserve branch targets.
+                        bool plus = ins.Calls(add);
+                        CodeInstruction load;
+                        var type = original.DeclaringType;
+                        if (type == typeof(GenTemperature) && original.Name == nameof(GenTemperature.PushHeat))
+                            load = new CodeInstruction(OpCodes.Ldarg_1);
+                        else if (type == typeof(RoomTempTracker) && original.Name == "RegenerateEqualizeCells")
+                            load = new CodeInstruction(OpCodes.Ldarg_1);
+                        else load = new CodeInstruction(OpCodes.Ldarg_0);
+                        load.MoveLabelsFrom(ins).MoveBlocksFrom(ins);
+                        yield return load;
+                        if (type == typeof(GasGrid) || type == typeof(MapDrawer))
+                            yield return new CodeInstruction(OpCodes.Ldfld, AccessTools.Field(type, "map"));
+                        else if (type == typeof(Fire) || (type == typeof(GenTemperature) && original.Name != nameof(GenTemperature.PushHeat)))
+                            yield return new CodeInstruction(OpCodes.Call, AccessTools.PropertyGetter(typeof(Thing), nameof(Thing.Map)));
+                        else if (type == typeof(RoomTempTracker) && original.Name != "RegenerateEqualizeCells")
+                            yield return new CodeInstruction(OpCodes.Call, AccessTools.PropertyGetter(typeof(RoomTempTracker), "Map"));
+                        ins.operand = AccessTools.Method(typeof(CylinderNeighbours), plus ? nameof(AddWrap) : nameof(SubWrap));
+                        n++;
+                    }
                     yield return ins;
                 }
                 if (n == 0) Log.Error($"[OpenWorld] no IntVec3 arithmetic found to wrap in {original.DeclaringType.Name}.{original.Name}");
@@ -75,7 +92,7 @@ namespace OpenWorld
 
         /// <summary>
         /// Blight spreads through <c>GenRadial.ProcessEquidistantCells</c>, which drops out-of-bounds cells. On the
-        /// cylinder the cells are wrapped instead; distance comes from the radial offset, not the wrapped cell.
+        /// torus the cells are wrapped instead; distance comes from the radial offset, not the wrapped cell.
         /// </summary>
         [HarmonyPatch(typeof(GenRadial), nameof(GenRadial.ProcessEquidistantCells))]
         static class Patch_ProcessEquidistantCells
