@@ -36,3 +36,4 @@ Branch `t3/milestone-4`, stacked on `t3/milestone-3` (PR #5). Design: [open-worl
 ## Progress
 
 - 2026-12-10: Plan written.
+- 2026-12-10: Research delegated to Gemini (`docs/research/settlements-travel.md`), implementation (all of stage 2) to Codex Sol medium. Suite runner copied to `maintenance/2026-12-10/run-all.sh` with `travel` added; M4 assumptions logged.
