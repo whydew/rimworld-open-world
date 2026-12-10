@@ -1,0 +1,118 @@
+# Open World Mod — Design Doc
+
+Status: brainstorm locked (2026-12-09), pre-prototype. Working title TBD. Standalone mod; not part of Rimlike.
+
+A RimWorld 1.7 mod that turns the planet into one continuous, walkable world, like Minecraft. The planet is split into small square chunks. Your pawns walk anywhere, build anywhere (including across chunk borders), and the world only runs where your pawns are.
+
+## Pillars
+
+1. **The walk is the game.** You can see the horizon and walk to it. There are no caravans and no world-map hops.
+2. **Build without seams.** Walls, rooms, power and fights cross chunk borders like they aren't there.
+3. **The world keeps its shape.** Places you leave are saved as you left them. When you come back, time has passed.
+
+## Dependencies
+
+- **Requires:** RimWorld 1.7 and Harmony.
+- **Optional:** none planned for v1.
+- **Disabled:** caravans and world-map travel between tiles.
+
+## Glossary
+
+| Term | Meaning |
+|---|---|
+| **Tile** | A vanilla world tile (hex). Still the source of biome, elevation, rivers, roads and settlements. |
+| **Chunk** | A 50×50-cell square on the global grid. The unit for generating, loading and saving the world. |
+| **Global grid** | Integer chunk coordinates covering the whole planet. Defined at world creation. |
+| **Window** | A real RimWorld `Map` that holds the loaded chunks around one pawn group. |
+| **Snapshot** | The saved state of a chunk outside every window. |
+| **Wrap edge** | The single place inside a window where local coordinates wrap from the end back to 0. |
+
+## World model
+
+### Topology
+
+- The planet uses 100% coverage.
+- Underneath, the global grid is a **cylinder**: east–west wraps around, north and south end at impassable polar ice.
+- The world screen still shows the vanilla **globe**. Window and pawn positions project back onto it.
+- A cube-sphere was rejected because it brings back seams at the cube's edges.
+
+### Chunks
+
+- Chunks are 50×50 cells (tunable).
+- Every chunk has a permanent global address from world creation, but its **content is generated the first time it enters a window**.
+- Generation samples the vanilla tile under each part of the chunk (biome, elevation, rivers, roads, hilliness). Chunks that straddle two tiles blend them.
+- The save file stores only chunks that have been generated. An unexplored planet costs nothing.
+
+### Settlements and landmarks
+
+- Vanilla settlements and landmarks are placed into the chunks that cover their tile, when those chunks first generate.
+- Discovering a town, city or landmark unlocks it as a fast-travel destination.
+
+## Simulation model
+
+### Windows (ring buffer)
+
+- Each pawn group has one window: a fixed-size `Map` (start at 750×750 and tune from the test results).
+- Addressing is a ring buffer: **local cell = global cell mod window size**.
+- When the group moves a chunk east, the column of chunks that leaves range in the west is saved as a snapshot, and its slot is reused for the new chunk in the east. **Nothing else is re-indexed**, so there's no hitch and no fade.
+- The wrap edge always sits on the side of the window farthest from the group. Pathing, regions, rooms, fog and rendering treat it as an impassable, invisible boundary.
+- Raids and visitors that arrive "from the map edge" arrive at the wrap edge.
+
+### Snapshots and catch-up
+
+- A chunk outside every window doesn't tick.
+- When a chunk is loaded again, elapsed time is applied in two phases:
+  1. **v1, catch-up math:** plant growth, rot, deterioration, battery drain, temperature reset.
+  2. **Later, summarized events:** for example "while you were away, raiders hit the east mine", resolved on paper, so leaving an outpost carries risk.
+
+### Multiple groups and merging
+
+- Each chunk belongs to **exactly one window** at any time.
+- Distant groups each get their own window.
+- When two windows get close enough to overlap, the trailing window is absorbed: its chunks hand over to the other window, its pawns transfer across (despawn/spawn), and its `Map` is deleted.
+- The handover happens a few chunks before the groups can see each other, so to the player they just walk up to each other.
+- A group that splits off spawns a new window once it gets far enough from the main group.
+
+### What you can see vs. what runs
+
+- **Render distance:** the area inside the window that's drawn. It must stay under half the window size, so the wrap edge is never on screen.
+- **Simulation distance:** the whole window.
+- **Parked:** chunk loaders, which are buildings that keep a far-off chunk running at a performance cost.
+
+## Player-facing features (v1)
+
+- **Walking only.** Caravans are disabled, and pawns cross chunk borders with no transition.
+- **Follow-cam:** a toggle that keeps the camera on a chosen pawn while travelling.
+- **Fast travel** to discovered settlements and landmarks. This is needed at launch, because walking the whole planet takes hours of real time. Cost and rules are still open (see below).
+- **World screen:** the globe, showing explored area, windows, groups and discovered locations.
+
+## Risks
+
+| Risk | Why it matters | How we find out |
+|---|---|---|
+| **Pathing, regions, fog or rendering can't handle the wrap edge** | The whole architecture depends on it. | Milestone 0 test |
+| **A large window is too slow on 1.7** | That limits window size, and window size limits render distance. | Milestone 0 measurements |
+| **Recycling slots leaves stale state** | Reused cells could keep old region links, caches, reservations or designations. | Milestone 0 test, then fuzz testing |
+| **Merging windows misses something** | Jobs, reservations, lords, zones and storage spanning the handover could be lost. | Milestone 3 |
+| **Vanilla systems assume edges are real** | Edge-based spawning, map exits, weather and incidents all assume a fixed map. | An audit during milestone 1 |
+| **Mod compatibility** | Any mod that caches cell positions or assumes a fixed map breaks. | Accept this; publish a known-incompatible list. |
+
+## Milestones
+
+Each milestone ends in something checkable in game.
+
+0. **Wrap-edge test (throwaway).** One 750² map with ring-buffer addressing. Two pawns walk east through several slot recycles. Check that pathing, regions, rooms and fog stay consistent and that nothing references a stale cell. Measure TPS and memory at 500², 750², 1000² and 1500². **Go/no-go for the architecture.**
+1. **One window, one group.** Global grid, cylinder topology, first-visit chunk generation from tile data, saving and loading snapshots, caravans disabled, follow-cam.
+2. **Catch-up math.** Snapshot timestamps and v1 catch-up when a chunk is loaded again.
+3. **Many windows.** A group splitting off into a new window, the one-window-per-chunk rule, and merging.
+4. **Settlements and fast travel.** Placing settlements and landmarks in chunks, discovery, fast travel, and the world-screen overlay.
+5. **Later:** summarized events while away, chunk loaders.
+
+## Open questions
+
+- What does fast travel cost: time, items, a skill, a building? Can it leave stragglers behind?
+- How do faction settlements behave at chunk scale: do they stay frozen, grow, or send people out?
+- Where does a new colony start, and how much of the planet is generated before the first tick?
+- How do world-level events (quests, raids, traders) choose a location when there are no tile-based maps?
+- Does weather run per window or per region of the globe?
+- Should there be a hard cap on the number of windows (performance) or a soft one (warnings)?
