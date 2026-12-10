@@ -30,3 +30,4 @@ Branch `t3/milestone-3`, stacked on `t3/milestone-2` (PR #4). Design: [open-worl
 
 - 2026-12-10: Plan written.
 - 2026-12-10: Research delegated to Gemini (`docs/research/many-windows.md`); stages 1 and 3 delegated together to Codex Sol (medium) since the handover can't be proven in game without a second window. Suite runner: `maintenance/2026-12-10/run-all.sh`.
+- 2026-12-10: Research landed (`docs/research/many-windows.md`): clear lords/job queues when moving pawns, one MapParent per distinct tile, switch current map before removing one; forwarded to the Codex delegate.
