@@ -224,7 +224,11 @@ namespace OpenWorld
             }
             foreach (var w in windows)
                 foreach (var c in Addresses(w).Where(c => !w.Owns(c.x, c.z)))
-                    if (GlobalGrid.SlotRect(c.x, c.z).Cells.Any(cell => cell.Walkable(w.map) || cell.GetThingList(w.map).Any(t => !w.EdgeWalls.Contains(t)))) errors.Add($"map {w.map.uniqueID} foreign {c}: occupied/walkable");
+                {
+                    var bad = GlobalGrid.SlotRect(c.x, c.z).Cells.Where(cell => cell.Walkable(w.map) || cell.GetThingList(w.map).Any(t => !w.EdgeWalls.Contains(t))).DefaultIfEmpty(IntVec3.Invalid).First();
+                    if (bad.IsValid)
+                        errors.Add($"map {w.map.uniqueID} foreign {c}: cell {bad} {bad.GetTerrain(w.map).defName} holds [{string.Join(",", bad.GetThingList(w.map).Select(t => $"{t.ThingID}@{t.Position}"))}]");
+                }
             return string.Join("; ", errors);
         }
         [DebugAction("Open World", "Check ownership invariant", allowedGameStates = AllowedGameStates.PlayingOnMap)]
