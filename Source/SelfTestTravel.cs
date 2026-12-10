@@ -1,0 +1,138 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using RimWorld;
+using RimWorld.Planet;
+using Verse;
+using Verse.AI;
+using Verse.AI.Group;
+
+namespace OpenWorld
+{
+    public static partial class SelfTestScripts
+    {
+        static void TravelInvariant(string step)
+        {
+            string errors = Windows.CheckOwnership();
+            SelfTest.Check(errors.Length == 0, "travel: " + step + " ownership " + (errors.Length == 0 ? "OK" : errors));
+            foreach (var w in Windows.All)
+            {
+                SelfTest.Check(w.EdgeWalls.Count == 1499 && w.EdgeWalls.All(t => t.Spawned && !t.Position.Walkable(w.map)), "travel: " + step + " wrap edge intact");
+                SelfTest.Check(w.Group.All(p => !w.map.fogGrid.IsFogged(p.Position) && p.Position.GetRegion(w.map) != null && p.Position.GetRoom(w.map) != null), "travel: " + step + " travellers have fog, regions and rooms");
+                SelfTest.Check(w.map.mapPawns.AllPawnsSpawned.All(p => p.CurJob == null || new[] { p.CurJob.targetA, p.CurJob.targetB, p.CurJob.targetC }.All(t => !t.HasThing || !t.Thing.Spawned || t.Thing.Map == w.map)), "travel: " + step + " jobs have no foreign spawned targets");
+            }
+        }
+        static List<string> SettlementLines(Map map, IntVec3 chunk)
+        {
+            var rect = GlobalGrid.SlotRect(chunk.x, chunk.z);
+            return rect.Cells.Select(c => $"{c}:{c.GetTerrain(map).defName}:{c.GetRoof(map)?.defName}")
+                .Concat(map.listerThings.AllThings.OfType<Building>().Where(b => rect.Contains(b.Position)).OrderBy(b => b.thingIDNumber)
+                    .Select(b => $"{b.ThingID}:{b.def.defName}:{b.Stuff?.defName}:{b.Position}:{b.Rotation.AsInt}:{b.HitPoints}")).ToList();
+        }
+        static bool Defended(Window w, Destination d, bool defend = true)
+        {
+            var rect = GlobalGrid.SlotRect(d.Chunk.x, d.Chunk.z); var faction = d.Settlement.Faction;
+            var pawns = w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == faction && p.RaceProps.Humanlike && rect.Contains(p.Position)).ToList();
+            return pawns.Count > 0 && pawns.All(p => p.GetLord() != null && (!defend || p.GetLord().LordJob is LordJob_DefendBase));
+        }
+        public static IEnumerable<Func<bool>> Travel()
+        {
+            foreach (var wait in WaitForGame()) yield return wait;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; CatchUp.Enabled = false;
+            Windows.AutoSplit = Windows.AutoMerge = false;
+            var w = Find.CurrentMap.GetComponent<Window>(); w.AutoMove = false;
+            var group = w.Group.Where(p => p.IsColonistPlayerControlled).ToList();
+            if (!SelfTest.Check(group.Count >= 2, "travel: at least two colonists")) yield break;
+            var destinations = Destinations.Current; destinations.Ensure(); var home = destinations.Entries.Single(d => d.Landing);
+            SelfTest.Check(home.Discovered && Windows.Distance(home.Chunk, Windows.Chunk(w, group[0])) <= 1, "travel: Landing site discovered at start chunk");
+            var settlements = Find.WorldObjects.Settlements.Where(s => s.Faction != null && s.Faction != Faction.OfPlayer && s.Tile.Layer == Find.WorldGrid.Surface && !GlobalGrid.Current.IsPolar(Destinations.Address(s.Tile).z)).ToList();
+            var landmarks = Find.World.landmarks.landmarks.Where(p => p.Key.Layer == Find.WorldGrid.Surface && !GlobalGrid.Current.IsPolar(Destinations.Address(p.Key).z)).ToList();
+            SelfTest.Check(settlements.All(s => destinations.Entries.Any(d => d.Settlement == s)) && landmarks.All(p => destinations.Entries.Any(d => d.Settlement == null && !d.Landing && d.Tile == p.Key.tileId)) && destinations.Entries.Count == settlements.Count + landmarks.Count + 1,
+                "travel: every surface non-player settlement and landmark has a destination");
+            SelfTest.Check(FastTravel.Offered.SequenceEqual(destinations.Entries.Where(d => d.Discovered)), "travel: menu offers exactly discovered destinations");
+            SelfTest.Check(FastTravel.Refusal(w, home) != null, "travel: refuses a destination already within one chunk");
+            // Pick a peaceful town far enough away to unload home; hostile towns correctly prevent the trip home.
+            var town = destinations.Entries.Where(d => d.Settlement != null && !d.Settlement.Faction.HostileTo(Faction.OfPlayer) && !d.Discovered && Windows.Distance(d.Chunk, home.Chunk) > 20 && !GlobalGrid.Current.IsPolar(d.Chunk.z - 3))
+                .OrderBy(d => Windows.Distance(d.Chunk, home.Chunk)).FirstOrDefault();
+            foreach (var p in group) WindowTeleport(p, home.Chunk);
+            var marked = home.Chunk + new IntVec3(2, 0, 0); var rect = GlobalGrid.SlotRect(marked.x, marked.z); var steelCell = rect.CenterCell;
+            ClearFixture(w.map, rect);
+            foreach (var c in rect) w.map.terrainGrid.SetTerrain(c, TerrainDefOf.Concrete);
+            var steel = ThingMaker.MakeThing(ThingDefOf.Steel); steel.stackCount = 37; GenSpawn.Spawn(steel, steelCell, w.map);
+            var stockpile = new Zone_Stockpile(StorageSettingsPreset.DefaultStockpile, w.map.zoneManager) { label = "OW travel marked" };
+            w.map.zoneManager.RegisterZone(stockpile); stockpile.AddCell(steelCell);
+            w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); var markedLines = MarkedLines(w.map, steelCell);
+            var animal = PawnGenerator.GeneratePawn(DefDatabase<PawnKindDef>.GetNamed("Deer")); animal.SetFaction(Faction.OfPlayer);
+            GenSpawn.Spawn(animal, group[0].Position, w.map); int animalId = animal.thingIDNumber;
+            group[0].drafter.Drafted = true;
+            int homeMapId = w.map.uniqueID, groupCount = group.Count;
+            if (town == null) SelfTest.Info("travel: no reachable peaceful undiscovered settlement far enough from home; skipping settlement trip steps 2-5");
+            else
+            {
+                SelfTest.Check(FastTravel.Refusal(w, town) != null, "travel: undiscovered town is refused");
+                Windows.Relocate(w, town.Chunk + new IntVec3(0, 0, -3));
+                SelfTest.Check(w.Owns(town.Chunk.x, town.Chunk.z) && !town.Discovered, "travel: settlement generated three chunks north, still undiscovered");
+                SelfTest.Check(w.map.listerThings.AllThings.OfType<Building>().Any(b => b.Faction == town.Settlement.Faction && GlobalGrid.SlotRect(town.Chunk.x, town.Chunk.z).Contains(b.Position)), "travel: settlement has faction buildings");
+                SelfTest.Check(Defended(w, town, false), "travel: settlement has faction pawns with lords");
+                var townLines = SettlementLines(w.map, town.Chunk);
+                SelfTest.Info($"travel: town chunk {town.Chunk} slot centre {GlobalGrid.SlotRect(town.Chunk.x, town.Chunk.z).CenterCell}; travellers at {string.Join(" ", group.Select(p => p.Position))}");
+                // The base is still fogged (undiscovered); draw it without fog for the evidence shot.
+                DebugViewSettings.drawFog = false;
+                foreach (var wait in Screenshot("travel_town", GlobalGrid.SlotRect(town.Chunk.x, town.Chunk.z).CenterCell, 45)) yield return wait;
+                DebugViewSettings.drawFog = true;
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                WindowTeleport(group[0], town.Arrival); yield return WindowTicks(30); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                SelfTest.Check(town.Discovered && FastTravel.Offered.Contains(town), "travel: approach discovers town and unlocks fast travel");
+                SelfTest.Check(FastTravel.Go(w, home), "travel: fast travel home accepted");
+                SelfTest.Check(Windows.All.Count == 1 && group.All(p => p.Map == w.map && Windows.Distance(Windows.Chunk(w, p), home.Chunk) <= 1), "travel: one window and every colonist home");
+                SelfTest.Check(SameMarked(markedLines, w.map, steelCell) && stockpile.ContainsCell(steelCell), "travel: home marked chunk and stockpile restored identically");
+                SelfTest.Check(ChunkStore.Current.Snapshots.Any(s => s.X == town.Chunk.x && s.Z == town.Chunk.z), "travel: settlement chunk stored after departure");
+                SelfTest.Check(animal.Spawned && animal.Map == w.map && Windows.Distance(Windows.Chunk(w, animal), home.Chunk) <= 1 && group[0].Drafted, "travel: player animal travels with group and drafted state survives");
+                TravelInvariant("home");
+                SelfTest.Check(FastTravel.Go(w, town), "travel: fast travel to discovered town accepted");
+                SelfTest.Check(group.All(p => Windows.Chunk(w, p) == town.Arrival), "travel: travellers arrive in chunk south of settlement");
+                SelfTest.Check(townLines.SequenceEqual(SettlementLines(w.map, town.Chunk)), "travel: settlement buildings and terrain identical after restore");
+                SelfTest.Check(Defended(w, town), "travel: restored settlement pawns regain defend lord");
+                TravelInvariant("town restored");
+            }
+            var savedDestinations = destinations.Entries.Select(d => $"{d.Name}:{d.Tile}:{d.Chunk}:{d.Discovered}:{d.Settlement?.ID}").ToList();
+            var loadedHashes = LoadedHashes(w.map); var storedHashes = StoreHashes();
+            var game = Current.Game; GameDataSaveLoader.SaveGame("OpenWorld_travel_selftest"); GameDataSaveLoader.LoadGame("OpenWorld_travel_selftest");
+            yield return () => Current.Game != game && Current.ProgramState == ProgramState.Playing && Find.CurrentMap?.GetComponent<Window>().Initialized == true;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            w = Windows.All.Single(); w.AutoMove = false; destinations = Destinations.Current; destinations.Ensure(); home = destinations.Entries.Single(d => d.Landing);
+            SelfTest.Check(savedDestinations.SequenceEqual(destinations.Entries.Select(d => $"{d.Name}:{d.Tile}:{d.Chunk}:{d.Discovered}:{d.Settlement?.ID}")), "travel: destinations, settlement references and discovery survive save/load");
+            SelfTest.Check(loadedHashes.SequenceEqual(LoadedHashes(w.map)) && storedHashes.SequenceEqual(StoreHashes()), "travel: every loaded and stored chunk hash survives save/load");
+            TravelInvariant("loaded");
+            SelfTest.Check(w.map.mapPawns.AllPawnsSpawned.Any(p => p.thingIDNumber == animalId && p.Faction == Faction.OfPlayer), "travel: travelling player animal survives save/load");
+            Windows.Relocate(w, home.Chunk); group = w.Group.Where(p => p.IsColonistPlayerControlled).ToList();
+            foreach (var p in group) WindowTeleport(p, home.Chunk);
+            Windows.AutoSplit = true; Windows.AutoMerge = true;
+            var b = group.Last(); WindowTeleport(b, home.Chunk + new IntVec3(6, 0, 0));
+            yield return WindowTicks(90); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            if (SelfTest.Check(Windows.All.Count == 2 && b.Map != w.map, "travel: colonist six chunks away splits into second window"))
+            {
+                var split = b.Map.GetComponent<Window>();
+                SelfTest.Check(FastTravel.Go(split, home), "travel: split group fast travels home");
+                yield return WindowTicks(90); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                SelfTest.Check(Windows.All.Count == 1 && b.Map.uniqueID == homeMapId && b.Map.mapPawns.FreeColonistsSpawned.Count == groupCount, "travel: split group merges into original start map");
+            }
+            w = Windows.All.First(); TravelInvariant("merged");
+            SelfTest.Check(w.Group.All(p => p.CanReach(w.Group[0], PathEndMode.Touch, Danger.Deadly)), "travel: reunited group can path after relocation and merge");
+            Current.Game.CurrentMap = w.map;
+            Find.World.renderer.wantedMode = WorldRenderMode.Planet; PlanetLayer.Selected = Find.WorldGrid.Surface; Find.WorldCameraDriver.JumpTo(home.Tile);
+            WorldOverlay.Invalidate(); WorldOverlay.Current.RegenerateNow();
+            var overlay = WorldOverlay.Current;
+            SelfTest.Check(overlay.ExploredTiles > 0 && overlay.WindowCount == Windows.All.Count && overlay.DiscoveredCount == destinations.Entries.Count(d => d.Discovered), "travel: overlay reports explored tiles, windows and discovered destinations");
+            SelfTest.Info($"travel: overlay exploredTiles={overlay.ExploredTiles} windows={overlay.WindowCount} discoveredDestinations={overlay.DiscoveredCount}");
+            foreach (var wait in Screenshot("travel_world", w.Group[0].Position, 70)) yield return wait;
+            Find.World.renderer.wantedMode = WorldRenderMode.None;
+            int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
+            yield return Until(() => { KeepAlive(w.Group); return timer.Elapsed.TotalSeconds >= 10; });
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            SelfTest.Info($"perf travel tps={(Find.TickManager.TicksGame - ticks) / timer.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576}");
+            SelfTest.Check(SelfTest.Errors == 0, $"travel: zero red errors ({SelfTest.Errors})"); CatchUp.Enabled = true;
+        }
+    }
+}

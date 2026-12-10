@@ -1,0 +1,70 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using HarmonyLib;
+using LudeonTK;
+using RimWorld;
+using UnityEngine;
+using Verse;
+
+namespace OpenWorld
+{
+    public static class FastTravel
+    {
+        public const int ThreatRadius = 100;
+        public static List<Destination> Offered { get { Destinations.Current.Ensure(); return Destinations.Current.Entries.Where(d => d.Discovered).ToList(); } }
+        public static string Refusal(Window w, Destination d)
+        {
+            if (!d.Discovered) return "This destination has not been discovered.";
+            if (d.Settlement != null && d.Settlement.Destroyed) return "This settlement no longer exists.";
+            // A colonist in a cryptosleep casket or similar would stay behind with the building.
+            if (w.map.mapPawns.AllPawnsUnspawned.Any(p => (p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony) && p.ParentHolder is not Pawn_CarryTracker && p.ParentHolder is not Pawn_InventoryTracker)) return "A colonist is inside a building.";
+            // A window holds whole settlements; only an active threat near the group blocks travel, not a distant hostile base.
+            var travellers = Windows.Travellers(w);
+            if (w.map.attackTargetsCache.TargetsHostileToFaction(Faction.OfPlayer).Any(t => GenHostility.IsActiveThreatToPlayer(t) &&
+                travellers.Any(p => p.Position.DistanceToSquared(t.Thing.Position) <= ThreatRadius * ThreatRadius))) return "Hostiles threaten this group.";
+            if (Windows.Travellers(w).Any(p => p.carryTracker?.CarriedThing is Pawn)) return "A traveller is carrying a pawn.";
+            if (w.Group.Any(p => Windows.Distance(Windows.Chunk(w, p), d.Chunk) <= 1)) return "The group is already near this destination.";
+            return null;
+        }
+        public static bool Go(Window w, Destination d)
+        {
+            string refusal = Refusal(w, d);
+            if (refusal != null) { Messages.Message(refusal, MessageTypeDefOf.RejectInput, false); return false; }
+            Windows.Relocate(w, d.Arrival); return true;
+        }
+        public static void Menu(Window w)
+        {
+            var options = Offered.Select(d =>
+            {
+                string refusal = Refusal(w, d);
+                return new FloatMenuOption(d.Name + (refusal == null ? "" : " (" + refusal + ")"), refusal == null ? () => Go(w, d) : (Action)null);
+            }).ToList();
+            if (options.Count == 0) options.Add(new FloatMenuOption("No discovered destinations", null));
+            Find.WindowStack.Add(new FloatMenu(options));
+        }
+        [DebugAction("Open World", "Relocate window N chunks", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        public static void DebugOffset()
+        {
+            var w = Find.CurrentMap.GetComponent<Window>();
+            Find.WindowStack.Add(new FloatMenu(new[] { -30, -15, -6, 6, 15, 30 }.Select(n => new FloatMenuOption(n + " chunks east", () => Windows.Relocate(w, new IntVec3(w.OriginX + 7 + n, 0, w.OriginZ + 7)))).ToList()));
+        }
+        [DebugAction("Open World", "Relocate to destination", allowedGameStates = AllowedGameStates.PlayingOnMap)]
+        public static void DebugDestination()
+        {
+            var w = Find.CurrentMap.GetComponent<Window>(); Destinations.Current.Ensure();
+            Find.WindowStack.Add(new FloatMenu(Destinations.Current.Entries.Select(d => new FloatMenuOption(d.Name, () => Windows.Relocate(w, d.Arrival))).ToList()));
+        }
+    }
+    [HarmonyPatch(typeof(Pawn), nameof(Pawn.GetGizmos))]
+    static class Patch_FastTravelGizmo
+    {
+        static IEnumerable<Gizmo> Postfix(IEnumerable<Gizmo> values, Pawn __instance)
+        {
+            foreach (var value in values) yield return value;
+            var w = __instance.Map?.GetComponent<Window>();
+            if (__instance.IsColonistPlayerControlled && w?.Initialized == true)
+                yield return new Command_Action { defaultLabel = "Fast travel", defaultDesc = "Move this window's whole group to a discovered destination.", icon = BaseContent.WhiteTex, action = () => FastTravel.Menu(w) };
+        }
+    }
+}

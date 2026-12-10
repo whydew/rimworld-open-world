@@ -141,7 +141,7 @@ namespace OpenWorld
                 if (arriving != null)
                 {
                     restored.Add((arriving, Find.TickManager.TicksGame - arriving.UnloadTick));
-                    arriving.Rebase(rect); arriving.Restore(map); info.ThingsMoved += arriving.Things.Count;
+                    arriving.Rebase(rect); arriving.Restore(map); Settlements.Defend(map, new IntVec3(nx, 0, nz)); info.ThingsMoved += arriving.Things.Count;
                     info.LoadMs += timer.Elapsed.TotalMilliseconds - t;
                 }
                 else
@@ -224,6 +224,7 @@ namespace OpenWorld
             if (Windows.SplitCenter.HasValue) { Windows.Generate(this, Windows.SplitCenter.Value); return; }
             var center = grid.CellOfTile(map.Tile);
             int cx = (int)center.x / GlobalGrid.ChunkSize, cz = (int)center.y / GlobalGrid.ChunkSize;
+            Destinations.Current.Landing(new IntVec3(cx, 0, cz), map.Tile.tileId);
             OriginX = cx - 7; OriginZ = cz - 7;
             ChunkX = Enumerable.Repeat(0, 225).ToList(); ChunkZ = Enumerable.Repeat(0, 225).ToList();
             Generator = new ChunkGenerator(grid);
