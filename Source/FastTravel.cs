@@ -11,6 +11,7 @@ namespace OpenWorld
 {
     public static class FastTravel
     {
+        public const int ThreatRadius = 100;
         public static List<Destination> Offered { get { Destinations.Current.Ensure(); return Destinations.Current.Entries.Where(d => d.Discovered).ToList(); } }
         public static string Refusal(Window w, Destination d)
         {
@@ -18,7 +19,10 @@ namespace OpenWorld
             if (d.Settlement != null && d.Settlement.Destroyed) return "This settlement no longer exists.";
             // A colonist in a cryptosleep casket or similar would stay behind with the building.
             if (w.map.mapPawns.AllPawnsUnspawned.Any(p => (p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony) && p.ParentHolder is not Pawn_CarryTracker && p.ParentHolder is not Pawn_InventoryTracker)) return "A colonist is inside a building.";
-            if (GenHostility.AnyHostileActiveThreatToPlayer(w.map)) return "Hostiles threaten this group.";
+            // A window holds whole settlements; only an active threat near the group blocks travel, not a distant hostile base.
+            var travellers = Windows.Travellers(w);
+            if (w.map.attackTargetsCache.TargetsHostileToFaction(Faction.OfPlayer).Any(t => GenHostility.IsActiveThreatToPlayer(t) &&
+                travellers.Any(p => p.Position.DistanceToSquared(t.Thing.Position) <= ThreatRadius * ThreatRadius))) return "Hostiles threaten this group.";
             if (Windows.Travellers(w).Any(p => p.carryTracker?.CarriedThing is Pawn)) return "A traveller is carrying a pawn.";
             if (w.Group.Any(p => Windows.Distance(Windows.Chunk(w, p), d.Chunk) <= 1)) return "The group is already near this destination.";
             return null;

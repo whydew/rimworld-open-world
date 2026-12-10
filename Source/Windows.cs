@@ -258,8 +258,11 @@ namespace OpenWorld
             var center = GlobalGrid.SlotRect(arrivalChunk.x, arrivalChunk.z).CenterCell;
             // An occupied foreign arrival slot stays with its group until the normal merge; land on the nearest owned open ground,
             // all in one outdoor district (not a sealed pocket or a building), so the group can reach each other.
+            // PsychologicallyOutdoors walks a roofed room's cells; judge each district once.
+            var outdoors = new Dictionary<District, bool>();
+            bool Open(District d) => d != null && (outdoors.TryGetValue(d, out bool ok) ? ok : outdoors[d] = d.CellCount >= 100 && d.Room.PsychologicallyOutdoors);
             var open = Addresses(w).Where(c => w.Owns(c.x, c.z)).SelectMany(c => GlobalGrid.SlotRect(c.x, c.z).Cells)
-                .Where(c => c.Standable(w.map) && c.GetEdifice(w.map) == null && c.GetDistrict(w.map) is District d && d.CellCount >= 100 && d.Room.PsychologicallyOutdoors)
+                .Where(c => c.Standable(w.map) && c.GetEdifice(w.map) == null && Open(c.GetDistrict(w.map)))
                 .OrderBy(c => c.DistanceToSquared(center)).ToList();
             var district = open.FirstOrDefault().GetDistrict(w.map);
             var cells = open.Count == 0 ? new List<IntVec3>() : open.Where(c => c.GetDistrict(w.map) == district).Take(Math.Max(1, pawns.Count)).ToList();
