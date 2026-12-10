@@ -38,3 +38,7 @@ Branch `t3/milestone-4`, stacked on `t3/milestone-3` (PR #5). Design: [open-worl
 - 2026-12-10: Plan written.
 - 2026-12-10: Research delegated to Gemini (`docs/research/settlements-travel.md`), implementation (all of stage 2) to Codex Sol medium. Suite runner copied to `maintenance/2026-12-10/run-all.sh` with `travel` added; M4 assumptions logged.
 - 2026-12-10: Research landed (`docs/research/settlements-travel.md`): clear MapGenerator "UsedRects" around runtime BaseGen, avoid roof collapse/fog letters from despawned rock, flush regions and power nets, register the overlay on the Surface planet layer; forwarded to Codex.
+
+- 2026-12-10: Implemented saved destinations/discovery, scoped runtime BaseGen settlements and defend-lord restoration, shared evacuation/relocation, fast-travel commands and a surface world draw layer. Vanilla decompiles are under `maintenance/2026-12-10/m4-implementation/`; travel harness and final build checks follow.
+
+- 2026-12-10: Added `travel` mode (nine milestone steps, ownership/fog/regions/jobs, exact saved hashes, player-animal and drafted-state checks). Incorporated researched runtime hazards: isolate `UsedRects`, suppress collapse/reveal side effects, clear natural base roofs, refresh power, and exclude Empire shuttle pads; `dotnet build -c Release -p:DeployDir=none` passes with 0 warnings/errors. In-game execution is reserved for the orchestrator.

@@ -35,11 +35,11 @@ namespace OpenWorld
             ChunkSnapshot.UnloadMany(from.map, snapshots);
             for (int i = 0; i < chunks.Count; i++)
             {
-                var c = chunks[i]; from.MakeForeign(c.x, c.z); snapshots[i].Restore(to.map); to.SetOwned(c.x, c.z, true);
+                var c = chunks[i]; from.MakeForeign(c.x, c.z); snapshots[i].Restore(to.map); Settlements.Defend(to.map, c); to.SetOwned(c.x, c.z, true);
             }
             if (liftFrom) from.PlaceWrapEdge(); if (liftTo) to.PlaceWrapEdge();
             from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); to.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-            Reveal(to, chunks);
+            Reveal(to, chunks); WorldOverlay.Invalidate();
             Log.Message($"[OWTEST] perf handover chunks={chunks.Count} ms={timer.Elapsed.TotalMilliseconds:F1}");
         }
     }
@@ -62,6 +62,7 @@ namespace OpenWorld
         public override void GameComponentTick()
         {
             if (Find.TickManager.TicksGame % 30 != 0) return;
+            Destinations.Current.DiscoverNearby(); WorldOverlay.Refresh();
             foreach (var w in All) if (w.AutoMove) w.UpdateWindow();
             if (AutoSplit)
                 foreach (var w in All)
@@ -98,9 +99,9 @@ namespace OpenWorld
                 for (int x = w.OriginX; x < w.OriginX + 15; x++)
                 {
                     int i = w.SlotIndex(x, z); w.ChunkX[i] = x; w.ChunkZ[i] = z;
-                    if (All.Any(other => other.Owns(x, z))) { w.MakeForeign(x, z); continue; }
+                    if (All.Any(other => other != w && other.Owns(x, z))) { w.MakeForeign(x, z); continue; }
                     var snapshot = ChunkStore.Current.Take(x, z);
-                    if (snapshot != null) { snapshot.Rebase(GlobalGrid.SlotRect(x, z)); snapshot.Restore(w.map); restored.Add(snapshot); }
+                    if (snapshot != null) { snapshot.Rebase(GlobalGrid.SlotRect(x, z)); snapshot.Restore(w.map); Settlements.Defend(w.map, new IntVec3(x, 0, z)); restored.Add(snapshot); }
                     else w.Generator.Generate(w.map, x, z, GlobalGrid.SlotRect(x, z));
                 }
             w.StartCell = GlobalGrid.SlotRect(center.x, center.z).CenterCell; w.Initialized = true;
@@ -203,6 +204,17 @@ namespace OpenWorld
             foreach (var w in receivers.Prepend(from)) w.RemoveWrapEdge();
             var pawns = from.Group.Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
             foreach (var p in pawns) Despawn(p.pawn);
+            var addresses = Evacuate(from, receivers);
+            ChunkSnapshot.RewriteStore(from.map, to.map); Spawn(pawns, to);
+            foreach (var w in receivers) { w.PlaceWrapEdge(); w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Handover.Reveal(w, addresses.Where(c => w.InRange(c.x, c.z))); }
+            var parent = from.map.Parent; if (viewed) Current.Game.CurrentMap = to.map;
+            Cylinder.Disable(from.map); Current.Game.DeinitAndRemoveMap(from.map, false); if (!parent.Destroyed) parent.Destroy();
+            if (viewed) { Current.Game.CurrentMap = to.map; if (pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn); }
+            Log.Message($"[OWTEST] perf merge ms={timer.Elapsed.TotalMilliseconds:F1}");
+        }
+        // Call with travellers despawned and every receiver's wrap edge lifted.
+        static List<IntVec3> Evacuate(Window from, List<Window> receivers)
+        {
             var addresses = Addresses(from).Where(c => from.Owns(c.x, c.z)).ToList();
             var snapshots = addresses.Select(c => ChunkSnapshot.Capture(from.map, GlobalGrid.SlotRect(c.x, c.z).Cells)).ToList();
             ChunkSnapshot.UnloadMany(from.map, snapshots);
@@ -211,15 +223,56 @@ namespace OpenWorld
                 var c = addresses[i]; var s = snapshots[i]; from.SetOwned(c.x, c.z, false);
                 // The survivor first; another window still covering the chunk keeps it owned.
                 var receiver = receivers.FirstOrDefault(w => w.InRange(c.x, c.z));
-                if (receiver != null) { s.Restore(receiver.map); receiver.SetOwned(c.x, c.z, true); }
+                if (receiver != null) { s.Restore(receiver.map); Settlements.Defend(receiver.map, c); receiver.SetOwned(c.x, c.z, true); }
                 else ChunkStore.Current.Put(c.x, c.z, s);
             }
-            ChunkSnapshot.RewriteStore(from.map, to.map); Spawn(pawns, to);
-            foreach (var w in receivers) { w.PlaceWrapEdge(); w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Handover.Reveal(w, addresses.Where(c => w.InRange(c.x, c.z))); }
-            var parent = from.map.Parent; if (viewed) Current.Game.CurrentMap = to.map;
-            Cylinder.Disable(from.map); Current.Game.DeinitAndRemoveMap(from.map, false); if (!parent.Destroyed) parent.Destroy();
-            if (viewed) { Current.Game.CurrentMap = to.map; if (pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn); }
-            Log.Message($"[OWTEST] perf merge ms={timer.Elapsed.TotalMilliseconds:F1}");
+            return addresses;
+        }
+        public static List<Pawn> Travellers(Window w) => w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony).ToList();
+        public static void Relocate(Window w, IntVec3 arrivalChunk)
+        {
+            if (Travellers(w).Any(p => p.carryTracker?.CarriedThing is Pawn)) throw new InvalidOperationException("A traveller is carrying a pawn");
+            var timer = Stopwatch.StartNew(); bool viewed = Find.CurrentMap == w.map;
+            var receivers = All.Where(other => other != w).ToList();
+            var pawns = Travellers(w).Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
+            foreach (var p in pawns) Despawn(p.pawn);
+            w.RemoveWrapEdge(); foreach (var other in receivers) other.RemoveWrapEdge();
+            var addresses = Evacuate(w, receivers);
+            w.map.fogGrid.Refog(new CellRect(0, 0, 750, 750));
+            Generate(w, arrivalChunk);
+            var owner = receivers.FirstOrDefault(other => other.Owns(arrivalChunk.x, arrivalChunk.z));
+            if (owner != null && !Travellers(owner).Any(p => GlobalGrid.SlotRect(arrivalChunk.x, arrivalChunk.z).Contains(p.Position)))
+                Handover.Move(owner, w, new List<IntVec3> { arrivalChunk });
+            if (!Addresses(w).Any(c => w.Owns(c.x, c.z)))
+            {
+                // The arrival slot contains another group. Take its nearest empty neighbour and let the normal merge join them.
+                var neighbour = receivers.SelectMany(other => Addresses(other).Where(c => other.Owns(c.x, c.z) && w.InRange(c.x, c.z) &&
+                    !Travellers(other).Any(p => GlobalGrid.SlotRect(c.x, c.z).Contains(p.Position))).Select(c => (owner: other, chunk: c)))
+                    .OrderBy(p => Distance(p.chunk, arrivalChunk)).First();
+                Handover.Move(neighbour.owner, w, new List<IntVec3> { neighbour.chunk });
+            }
+            w.PlaceWrapEdge();
+            foreach (var other in receivers) { other.PlaceWrapEdge(); other.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Handover.Reveal(other, addresses.Where(c => other.InRange(c.x, c.z))); }
+            w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            var center = GlobalGrid.SlotRect(arrivalChunk.x, arrivalChunk.z).CenterCell;
+            // An occupied foreign arrival slot stays with its group until the normal merge; land on the nearest owned ground.
+            var cells = Addresses(w).Where(c => w.Owns(c.x, c.z)).SelectMany(c => GlobalGrid.SlotRect(c.x, c.z).Cells)
+                .Where(c => c.Standable(w.map)).OrderBy(c => c.DistanceToSquared(center)).Take(Math.Max(1, pawns.Count)).ToList();
+            if (cells.Count == 0)
+            {
+                var owned = Addresses(w).Where(c => w.Owns(c.x, c.z)).OrderBy(c => Distance(c, arrivalChunk)).First();
+                var cell = GlobalGrid.SlotRect(owned.x, owned.z).CenterCell;
+                foreach (var c in CellRect.CenteredOn(cell, 3))
+                {
+                    foreach (var t in c.GetThingList(w.map).ToList()) t.Destroy(DestroyMode.Vanish);
+                    w.map.roofGrid.SetRoof(c, null); w.map.terrainGrid.SetTerrain(c, TerrainDefOf.Soil);
+                }
+                w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); cells.Add(cell);
+            }
+            for (int i = 0; i < pawns.Count; i++) { var p = pawns[i]; pawns[i] = (p.pawn, cells[i % cells.Count], p.drafted, p.area); }
+            Spawn(pawns, w); Destinations.Current.DiscoverNearby(); WorldOverlay.Invalidate();
+            if (viewed && pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn);
+            Log.Message($"[OWTEST] perf relocate ms={timer.Elapsed.TotalMilliseconds:F1}");
         }
         public static string CheckOwnership()
         {
