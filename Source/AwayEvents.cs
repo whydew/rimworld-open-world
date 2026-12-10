@@ -11,13 +11,20 @@ namespace OpenWorld
     {
         public static bool Enabled = true;
         public static float ChancePerDay = .04f;
-        public sealed class Report
+        public sealed class Report : IExposable
         {
-            public int X, Z, Days, BuildingsDamaged, BuildingsDestroyed, StacksStolen, ItemsStolen;
+            public int X, Z, Days, BuildingsDamaged, BuildingsDestroyed, StacksStolen, ItemsStolen, MapId;
             public IntVec3 Cell;
-            public Map Map;
+            public Map Map => Find.Maps.FirstOrDefault(m => m.uniqueID == MapId);
+            public void ExposeData()
+            {
+                Scribe_Values.Look(ref X, "x"); Scribe_Values.Look(ref Z, "z"); Scribe_Values.Look(ref Days, "days"); Scribe_Values.Look(ref MapId, "map");
+                Scribe_Values.Look(ref BuildingsDamaged, "damaged"); Scribe_Values.Look(ref BuildingsDestroyed, "destroyed");
+                Scribe_Values.Look(ref StacksStolen, "stacks"); Scribe_Values.Look(ref ItemsStolen, "items"); Scribe_Values.Look(ref Cell, "cell");
+            }
         }
-        public static readonly List<Report> Pending = new List<Report>();
+        // Saved: a raid already applied must still be reported after a load.
+        public static List<Report> Pending = new List<Report>();
         public static Report Last;
 
         public static void Resolve(Map map, ChunkSnapshot snapshot, int elapsed)
@@ -29,7 +36,7 @@ namespace OpenWorld
             var timer = Stopwatch.StartNew();
             int days = elapsed / 60000;
             float chance = 1f - (float)Math.Pow(1f - ChancePerDay, days), roll;
-            var report = new Report { X = snapshot.X, Z = snapshot.Z, Days = days, Cell = buildings[0].Position, Map = map };
+            var report = new Report { X = snapshot.X, Z = snapshot.Z, Days = days, Cell = buildings[0].Position, MapId = map.uniqueID };
             bool raided, popped = false;
             Rand.PushState(Gen.HashCombineInt(Gen.HashCombineInt(snapshot.X, snapshot.Z), snapshot.UnloadTick));
             try
@@ -48,6 +55,8 @@ namespace OpenWorld
                         var building = buildings[i];
                         if (hits[i] <= 0 || !building.Spawned) continue;
                         int hp = building.HitPoints - (int)(hits[i] * building.MaxHitPoints);
+                        // A casket's destruction would injure its occupant; pawns are never touched, so it keeps 1 HP.
+                        if (hp <= 0 && building is IThingHolder holder && holder.GetDirectlyHeldThings()?.Any(t => t is Pawn) == true) hp = 1;
                         if (hp <= 0) { building.Destroy(DestroyMode.KillFinalize); report.BuildingsDestroyed++; }
                         else { building.HitPoints = hp; report.BuildingsDamaged++; }
                     }
@@ -69,7 +78,7 @@ namespace OpenWorld
             if (Pending.Count == 0) return;
             string text = $"While you were away, raiders hit {Pending.Count} outpost(s):\n" + string.Join("\n", Pending.Select(r =>
                 $"Chunk ({r.X},{r.Z}), {r.Days} days: {r.BuildingsDamaged} buildings damaged, {r.BuildingsDestroyed} destroyed; {r.ItemsStolen} items stolen in {r.StacksStolen} stacks."));
-            var targets = new LookTargets(Pending.Where(r => Find.Maps.Contains(r.Map)).Select(r => new TargetInfo(r.Cell, r.Map)));
+            var targets = new LookTargets(Pending.Where(r => r.Map != null).Select(r => new TargetInfo(r.Cell, r.Map)));
             Find.LetterStack.ReceiveLetter("Raided while away", text, LetterDefOf.NegativeEvent, targets);
             Pending.Clear();
         }
@@ -77,7 +86,12 @@ namespace OpenWorld
 
     public sealed class AwayEventManager : GameComponent
     {
-        public AwayEventManager(Game game) { AwayEvents.Pending.Clear(); AwayEvents.Last = null; }
+        public AwayEventManager(Game game) { AwayEvents.Pending = new List<AwayEvents.Report>(); AwayEvents.Last = null; }
+        public override void ExposeData()
+        {
+            Scribe_Collections.Look(ref AwayEvents.Pending, "awayReports", LookMode.Deep);
+            AwayEvents.Pending ??= new List<AwayEvents.Report>();
+        }
         public override void GameComponentTick()
         {
             if (Find.TickManager.TicksGame % 30 == 0) AwayEvents.Flush();

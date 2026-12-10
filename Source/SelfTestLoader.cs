@@ -85,7 +85,11 @@ namespace OpenWorld
                 yield return WindowTicks(120); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 if (!SelfTest.Check(Windows.All.Count == 1 && main.Owns(home.x, home.z) && loader.Map == main.map, "loader: colonists return next to loader and windows merge")) yield break;
                 LoaderInvariant("merged");
+                // A player animal beside the loader, in a chunk without colonists, still travels with the group.
+                var pet = PawnGenerator.GeneratePawn(PawnKindDefOf.Muffalo, Faction.OfPlayer);
+                GenSpawn.Spawn(pet, CellFinder.StandableCellNear(loader.Position, main.map, 3), main.map);
                 Windows.Relocate(main, home + new IntVec3(20, 0, 0));
+                SelfTest.Check(pet.Spawned && pet.Map == main.map, "loader: a player animal beside the loader travels with the group");
                 SelfTest.Check(Windows.All.Count == 2 && loader.Spawned && loader.Map != main.map && loader.Map.GetComponent<Window>().Owns(home.x, home.z) && !ChunkStore.Current.Snapshots.Any(s => s.X == GlobalGrid.Mod(home.x, GlobalGrid.Current.CircumferenceChunks) && s.Z == home.z), "loader: fast travel splits off loader and keeps its chunk loaded"); LoaderInvariant("relocated");
                 var closed = loader.Map; Current.Game.CurrentMap = closed; loader.Destroy(DestroyMode.Vanish);
                 yield return WindowTicks(120); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;

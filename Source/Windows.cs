@@ -243,14 +243,15 @@ namespace OpenWorld
         public static void Relocate(Window w, IntVec3 arrivalChunk)
         {
             if (Travellers(w).Any(p => p.carryTracker?.CarriedThing is Pawn)) throw new InvalidOperationException("A traveller is carrying a pawn");
-            var loaders = Loaders(w);
-            // Even loaders beside travellers stay behind: evacuation will give their chunk to this new window.
-            if (loaders.Count > 0 && Split(w, loaders) == null) throw new InvalidOperationException("Could not keep chunk loaders loaded");
             var timer = Stopwatch.StartNew(); bool viewed = Find.CurrentMap == w.map;
-            var receivers = All.Where(other => other != w).ToList();
             // Lift the wrap edge first: it can stash an animal of the group.
+            w.RemoveWrapEdge(); var travellers = Travellers(w); var loaders = Loaders(w);
+            // Even loaders beside travellers stay behind: evacuation will give their chunk to this new window.
+            // The split can hand a traveller's animal to the loader window; it still travels.
+            if (loaders.Count > 0 && Split(w, loaders) == null) throw new InvalidOperationException("Could not keep chunk loaders loaded");
+            var receivers = All.Where(other => other != w).ToList();
             w.RemoveWrapEdge(); foreach (var other in receivers) other.RemoveWrapEdge();
-            var pawns = Travellers(w).Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
+            var pawns = travellers.Where(p => p.Spawned).Union(Travellers(w)).Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
             foreach (var p in pawns) Despawn(p.pawn);
             var addresses = Evacuate(w, receivers);
             w.map.fogGrid.Refog(new CellRect(0, 0, 750, 750));
