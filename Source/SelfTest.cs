@@ -83,6 +83,7 @@ namespace OpenWorld
                     "perf" => SelfTestScripts.Perf(),
                     "seam" => SelfTestScripts.Seam(),
                     "gen" => SelfTestScripts.Gen(),
+                    "player" => SelfTestPlayer.Run(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }

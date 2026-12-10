@@ -42,6 +42,8 @@ Each stage ends with a self-test run in the game (`Tools/selftest.ps1`), zero ne
 
 ## Progress
 
+- 2026-12-09: Implemented stage 6 in `Caravans.cs`, `FollowCam.cs` and `SelfTestPlayer.cs`: caravan/form/reform/travel controls and window exits blocked; wrapped selected-pawn follow toggle and x/z seam checks added. Deployment-disabled Release build passes; game acceptance remains with the orchestrator (`player`, scratch: `maintenance/2026-12-09/m1-player/`).
+
 - 2026-12-09: Implemented stages 2–3: cached global tile lookup, deterministic chunk terrain/content, saved window ownership, the four-step start generator and additive `gen` self-tests. Release build (`-p:DeployDir=none`) and XML checks pass; orchestrator must deploy root `Defs/` alongside the assembly and run `gen` (evidence: `maintenance/2026-12-09/m1-gen/`).
 
 - 2026-12-09: Grilled scope and wrote this plan. Waiting for the user's OK.
