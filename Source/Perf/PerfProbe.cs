@@ -31,18 +31,20 @@ namespace OpenWorld.Perf
             if (!hitchFrames.TryGetValue(Time.frameCount, out var ops)) hitchFrames.Add(Time.frameCount, ops = new HashSet<string>());
             ops.Add(op);
         }
+        static int lastScriptFrame = -10;
+        /// <summary>The self-test script did work this frame (fixtures, forced saves): the next frame is not a loading hitch.</summary>
+        public static void ScriptWork() => lastScriptFrame = Time.frameCount;
         public static bool Ready => Current.ProgramState == ProgramState.Playing &&
             Find.CurrentMap != null && !LongEventHandler.AnyEventNowOrWaiting;
 
         public static void OnFrame()
         {
-            // Wait one update so marks made after this hook in either spanned frame are included.
+            // Root.Update runs job steps before this hook, so the frame that just ended is attributed to marks made in it.
+            // A test-script step runs after this hook; the next frame then also holds script work and isn't a loading hitch.
             if (pendingFrame >= 0)
             {
-                var ops = new HashSet<string>();
-                if (hitchFrames.TryGetValue(pendingFrame - 1, out var before)) ops.UnionWith(before);
-                if (hitchFrames.TryGetValue(pendingFrame, out var after)) ops.UnionWith(after);
-                foreach (string op in ops) { var stats = hitches[op]; stats.Frames++; stats.Worst = Math.Max(stats.Worst, pendingDelta); }
+                if (hitchFrames.TryGetValue(pendingFrame, out var ops) && lastScriptFrame != pendingFrame - 1)
+                    foreach (string op in ops) { var stats = hitches[op]; stats.Frames++; stats.Worst = Math.Max(stats.Worst, pendingDelta); }
                 pendingFrame = -1;
             }
             foreach (int frame in hitchFrames.Keys.Where(f => f < Time.frameCount - 1).ToList()) hitchFrames.Remove(frame);

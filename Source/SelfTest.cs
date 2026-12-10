@@ -109,6 +109,7 @@ namespace OpenWorld
                     if (LongEventHandler.ShouldWaitForEvent || !waiting()) return;
                     waiting = null;
                 }
+                PerfProbe.ScriptWork();
                 if (!script.MoveNext())
                 {
                     if (!summarizing && Current.ProgramState == ProgramState.Playing)
