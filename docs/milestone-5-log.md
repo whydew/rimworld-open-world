@@ -1,0 +1,48 @@
+# Milestone 5: summarized events while away, and chunk loaders — task log
+
+Branch `t3/milestone-5`, stacked on `t3/milestone-4` (PR #6). Design: [open-world-design.md](open-world-design.md). Previous: [milestone-4-results.md](milestone-4-results.md). Running unattended; open decisions go to [assumptions-to-review.md](assumptions-to-review.md).
+
+## Decisions (self-grilled 2026-12-10)
+
+| # | Decision |
+|---|---|
+| Away raids: who | A stored chunk is an "outpost" when it holds at least one building of the player faction. Only outposts roll. Chunks that stayed loaded (in any window) never roll. |
+| Away raids: when | Resolved on paper inside catch-up, right after `CatchUp.Apply` on a restored chunk, using the same `elapsed`. Whole days only: `days = elapsed / 60000`; raid chance `1 - (1 - 0.04)^days` (4% per day, ~33% after 10 days, ~70% after 30). One raid at most per reload. The roll is seeded from the chunk address and `UnloadTick`, so a reload is deterministic. |
+| Away raids: outcome | Each player building in the chunk: 50% chance to lose 20–120% of its max HP; at 0 HP it is destroyed with `DestroyMode.KillFinalize` (vanilla rubble/leavings). Each haulable item stack (not pawns, not buildings, not corpses): 50% chance to be stolen (destroyed). Pawns are untouched (player pawns are never stored; animals and visitors skip). |
+| Away raids: report | One `NegativeEvent` letter per reload batch (a recycle, a window generate, a fast travel): "While you were away, raiders hit N outposts", listing chunk, faction-free summary, buildings damaged/destroyed, items stolen. Pending reports flush on the next window-manager pass (≤30 ticks). |
+| Loaders: thing | `OpenWorld_ChunkLoader`, a 1×1 buildable (Misc tab, 100 steel + 4 components, no power, research-free). Player-owned and spawned = active. |
+| Loaders: mechanism | A loader is an **anchor** of its window, like a colonist. The window manager's clustering, split, rebalance, merge and `Near` use anchors (colonists' chunks + loader chunks) instead of colonists only. So a loader 6+ chunks from every colonist splits off into its own **groupless window** (the existing `Split`, with no pawns to move), which keeps its 15×15 chunks loaded and ticking. Colonists walking back merge it again (existing merge rule, anchors on both sides). A window with no anchors (loader destroyed or deconstructed) closes: its chunks evacuate to a covering window or the store, and its map is removed. The start map never closes. |
+| Loaders: fast travel | Before `Relocate`, loader anchors in the travelling window split off into their own window first, so fast travel doesn't store a loaded loader. |
+| Loaders: cost | A loader window is a whole 750² map (the design's "at a performance cost"). Measure TPS and memory with and without one. No cap. |
+| Tests | New modes `away` and `loader` (below). Existing suite must stay green. Self-tests other than `away` keep away raids on; only `catchup` turns them off, since it asserts exact catch-up numbers. |
+
+### `away` self-test
+
+1. An outpost chunk 2 chunks east: walls, a battery and a few other player buildings, 10 steel stacks. A control chunk with only unowned buildings and items.
+2. Recycle east until both are stored; push their `UnloadTick` back 30 days; force the raid chance to 1.
+3. Recycle back: exactly one letter listing the outpost (not the control); some buildings damaged or destroyed and some steel gone, matching the letter's numbers; the control chunk's contents unchanged by the raid (catch-up only).
+4. Same seed → same outcome: a second identical fixture reloaded with the same address/tick gives the same counts (or re-run on a captured copy).
+5. Zero elapsed and under one day: no raid, no letter.
+6. Chance at default 4%/day: the report is deterministic per seed (log the roll).
+7. Perf: raid resolution ms per chunk.
+
+### `loader` self-test
+
+1. Build a loader at the start chunk centre. Colonists stay near: still one window.
+2. Teleport the colonists 6 chunks east: the loader splits into a groupless window owning the loader chunk; invariant holds; the main window recycles away.
+3. Time passes: a rotting meat stack next to the loader advances (the chunk ticks); the loader chunk is not in the store.
+4. Perf: TPS and memory with 2 windows vs 1.
+5. Save/load: both windows, the loader and ownership survive.
+6. Teleport colonists back next to the loader: the loader window merges into the main one.
+7. Debug-relocate the main window 20 chunks east: the loader splits off first and stays loaded.
+8. Destroy the loader: its window closes, the loader chunk is stored, invariant holds, one window.
+
+## Stages
+
+1. **Implementation, in parallel** (Codex Sol, worktrees). A: away raids + `away` mode. B: loaders + `loader` mode. *Check:* each builds; each mode passes in game (orchestrator).
+2. **Integration**: merge both, build, run `away` and `loader` on several worlds.
+3. **Acceptance**: full suite on TemperateForest, Codex review delegate on the milestone diff, results doc, stacked PR, final summary.
+
+## Progress
+
+- 2026-12-10: Plan written; M5 assumptions logged.
