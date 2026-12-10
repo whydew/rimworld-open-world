@@ -12,6 +12,9 @@ namespace OpenWorld
     {
         public int ExploredTiles, WindowCount, DiscoveredCount;
         string state;
+        // Vanilla tile layers (pollution, debug noise) tint with vertex colours on this material.
+        static Material material;
+        static Material Material => material ??= new Material(WorldMaterials.VertexColorTransparent);
         public override bool VisibleInBackground => false;
         public override bool VisibleWhenLayerNotSelected => false;
         public static WorldOverlay Current => Find.WorldGrid.Surface.GetLayer<WorldOverlay>();
@@ -31,35 +34,32 @@ namespace OpenWorld
             var explored = loaded.Concat(ChunkStore.Current.Snapshots.Select(s => new IntVec3(s.X, 0, s.Z))).Select(c => grid.TileAtChunk(c.x, c.z)).ToHashSet();
             var ranges = windows.SelectMany(Windows.Addresses).Select(c => grid.TileAtChunk(c.x, c.z)).ToHashSet();
             ExploredTiles = explored.Count; WindowCount = windows.Count; DiscoveredCount = Destinations.Current.Entries.Count(d => d.Discovered);
-            var exploredMat = MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.WorldOverlayTransparent, new Color(0.15f, 0.65f, 0.75f, 0.22f));
-            var windowMat = MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.WorldOverlayTransparent, new Color(0.25f, 0.95f, 0.4f, 0.32f));
-            var groupMat = MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.WorldOverlayTransparent, new Color(1f, 0.85f, 0.15f));
-            var destinationMat = MaterialPool.MatFrom(BaseContent.WhiteTex, ShaderDatabase.WorldOverlayTransparent, new Color(1f, 0.75f, 0.15f));
-            foreach (int tile in explored) Tile(tile, exploredMat, 0.04f);
-            foreach (int tile in ranges) Tile(tile, windowMat, 0.06f);
+            Color exploredColor = new Color(0.15f, 0.65f, 0.75f, 0.3f), windowColor = new Color(0.25f, 0.95f, 0.4f, 0.4f), groupColor = new Color(1f, 0.85f, 0.15f, 1f), destinationColor = new Color(1f, 0.6f, 0.1f, 1f);
+            foreach (int tile in explored) Tile(tile, exploredColor, 0.04f);
+            foreach (int tile in ranges) Tile(tile, windowColor, 0.06f);
             foreach (var w in windows)
-                foreach (var c in w.Group.Take(1).Select(p => Windows.Chunk(w, p))) Marker(grid.TileAtChunk(c.x, c.z), groupMat, false);
-            foreach (var d in Destinations.Current.Entries.Where(d => d.Discovered)) Marker(d.Tile, destinationMat, true);
+                foreach (var c in w.Group.Take(1).Select(p => Windows.Chunk(w, p))) Marker(grid.TileAtChunk(c.x, c.z), groupColor, false);
+            foreach (var d in Destinations.Current.Entries.Where(d => d.Discovered)) Marker(d.Tile, destinationColor, true);
             FinalizeMesh(MeshParts.All);
         }
-        void Tile(int tile, Material material, float altitude)
+        void Tile(int tile, Color color, float altitude)
         {
-            var vertices = new List<Vector3>(); Find.WorldGrid.GetTileVertices(tile, vertices); var mesh = GetSubMesh(material); int start = mesh.verts.Count;
+            var vertices = new List<Vector3>(); Find.WorldGrid.GetTileVertices(tile, vertices); var mesh = GetSubMesh(Material); int start = mesh.verts.Count;
             for (int i = 0; i < vertices.Count; i++)
             {
-                mesh.verts.Add(vertices[i] + vertices[i].normalized * altitude); mesh.uvs.Add(Vector2.zero);
+                mesh.verts.Add(vertices[i] + vertices[i].normalized * altitude); mesh.uvs.Add(Vector2.zero); mesh.colors.Add(color);
                 if (i < vertices.Count - 2) { mesh.tris.Add(start + i + 2); mesh.tris.Add(start + i + 1); mesh.tris.Add(start); }
             }
         }
-        void Marker(int tile, Material material, bool ring)
+        void Marker(int tile, Color color, bool ring)
         {
             var vertices = new List<Vector3>(); Find.WorldGrid.GetTileVertices(tile, vertices);
-            var center = Find.WorldGrid.GetTileCenter(tile); var mesh = GetSubMesh(material);
+            var center = Find.WorldGrid.GetTileCenter(tile); var mesh = GetSubMesh(Material);
             for (int i = 0; i < vertices.Count; i++)
             {
                 int start = mesh.verts.Count; var a = vertices[i]; var b = vertices[(i + 1) % vertices.Count];
                 foreach (var v in new[] { Vector3.Lerp(center, a, ring ? .85f : .22f), Vector3.Lerp(center, b, ring ? .85f : .22f), Vector3.Lerp(center, b, ring ? .7f : 0), Vector3.Lerp(center, a, ring ? .7f : 0) })
-                { mesh.verts.Add(v.normalized * (center.magnitude + .09f)); mesh.uvs.Add(Vector2.zero); }
+                { mesh.verts.Add(v.normalized * (center.magnitude + .09f)); mesh.uvs.Add(Vector2.zero); mesh.colors.Add(color); }
                 mesh.tris.AddRange(new[] { start + 2, start + 1, start, start + 3, start + 2, start });
             }
         }

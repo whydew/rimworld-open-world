@@ -209,7 +209,7 @@ namespace OpenWorld
             foreach (var w in receivers) { w.PlaceWrapEdge(); w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Handover.Reveal(w, addresses.Where(c => w.InRange(c.x, c.z))); }
             var parent = from.map.Parent; if (viewed) Current.Game.CurrentMap = to.map;
             Cylinder.Disable(from.map); Current.Game.DeinitAndRemoveMap(from.map, false); if (!parent.Destroyed) parent.Destroy();
-            if (viewed) { Current.Game.CurrentMap = to.map; if (pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn); }
+            if (viewed) { Current.Game.CurrentMap = to.map; if (pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn, CameraJumper.MovementMode.Cut); }
             Log.Message($"[OWTEST] perf merge ms={timer.Elapsed.TotalMilliseconds:F1}");
         }
         // Call with travellers despawned and every receiver's wrap edge lifted.
@@ -271,7 +271,7 @@ namespace OpenWorld
             }
             for (int i = 0; i < pawns.Count; i++) { var p = pawns[i]; pawns[i] = (p.pawn, cells[i % cells.Count], p.drafted, p.area); }
             Spawn(pawns, w); Destinations.Current.DiscoverNearby(); WorldOverlay.Invalidate();
-            if (viewed && pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn);
+            if (viewed && pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn, CameraJumper.MovementMode.Cut);
             Log.Message($"[OWTEST] perf relocate ms={timer.Elapsed.TotalMilliseconds:F1}");
         }
         public static string CheckOwnership()

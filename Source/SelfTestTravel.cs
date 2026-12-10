@@ -76,7 +76,11 @@ namespace OpenWorld
                 SelfTest.Check(w.map.listerThings.AllThings.OfType<Building>().Any(b => b.Faction == town.Settlement.Faction && GlobalGrid.SlotRect(town.Chunk.x, town.Chunk.z).Contains(b.Position)), "travel: settlement has faction buildings");
                 SelfTest.Check(Defended(w, town, false), "travel: settlement has faction pawns with lords");
                 var townLines = SettlementLines(w.map, town.Chunk);
+                SelfTest.Info($"travel: town chunk {town.Chunk} slot centre {GlobalGrid.SlotRect(town.Chunk.x, town.Chunk.z).CenterCell}; travellers at {string.Join(" ", group.Select(p => p.Position))}");
+                // The base is still fogged (undiscovered); draw it without fog for the evidence shot.
+                DebugViewSettings.drawFog = false;
                 foreach (var wait in Screenshot("travel_town", GlobalGrid.SlotRect(town.Chunk.x, town.Chunk.z).CenterCell, 45)) yield return wait;
+                DebugViewSettings.drawFog = true;
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 WindowTeleport(group[0], town.Arrival); yield return WindowTicks(30); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 SelfTest.Check(town.Discovered && FastTravel.Offered.Contains(town), "travel: approach discovers town and unlocks fast travel");
