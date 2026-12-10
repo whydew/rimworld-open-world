@@ -496,4 +496,20 @@ namespace OpenWorld
         [HarmonyReversePatch, HarmonyPatch(typeof(Building), nameof(Building.DeSpawn))]
         static void BaseDespawn(Building instance, DestroyMode mode) => throw new NotImplementedException("Harmony reverse patch");
     }
+
+    // Odyssey's tracker can keep a body whose cell count outlived its cells (a cell remapped to another body without
+    // decrementing the old one). Removing that body's last root cell then throws in First(); treat such a body as empty.
+    [HarmonyLib.HarmonyPatch(typeof(RimWorld.WaterBodyTracker), "RemoveCellFromExistingBody")]
+    static class Patch_StaleWaterBody
+    {
+        static void Prefix(IntVec3 c, Map ___map, Dictionary<IntVec3, WaterBody> ___bodiesByCell)
+        {
+            if (!Cylinder.On(___map) || c.GetWaterBodyType(___map) != WaterBodyType.None || !___bodiesByCell.TryGetValue(c, out var body)) return;
+            if (body.rootCell == c && body.CellCount > 1 && !___bodiesByCell.Any(kv => kv.Value == body && kv.Key != c))
+            {
+                Log.Message($"[OpenWorld] stale water body at {c} (count {body.CellCount}); dropping it");
+                body.CellCount = 1;
+            }
+        }
+    }
 }

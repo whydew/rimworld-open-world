@@ -8,6 +8,7 @@ using Verse;
 
 namespace OpenWorld
 {
+    [StaticConstructorOnStartup]
     public sealed class WorldOverlay : WorldDrawLayer
     {
         public int ExploredTiles, WindowCount, DiscoveredCount;
