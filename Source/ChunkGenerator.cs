@@ -1,0 +1,311 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using RimWorld;
+using RimWorld.Planet;
+using UnityEngine;
+using Verse;
+
+namespace OpenWorld
+{
+    public sealed class ChunkGenerator
+    {
+        readonly GlobalGrid grid;
+        readonly Dictionary<int, ThingDef[]> rocks = new Dictionary<int, ThingDef[]>();
+        readonly Dictionary<int, List<Link>> links = new Dictionary<int, List<Link>>();
+        readonly Dictionary<IntVec3, float> hillFactors = new Dictionary<IntVec3, float>();
+        readonly Dictionary<int, HashSet<TerrainDef>> tileTerrains = new Dictionary<int, HashSet<TerrainDef>>();
+        readonly ThingDef[] ores;
+        public double TotalMilliseconds, MaxMilliseconds;
+        public int GeneratedChunks, GeneratedThings;
+        public readonly Dictionary<IntVec3, ulong> InitialHashes = new Dictionary<IntVec3, ulong>();
+        public readonly Dictionary<IntVec3, HashSet<TerrainDef>> AllowedTerrains = new Dictionary<IntVec3, HashSet<TerrainDef>>();
+        struct Link { public Vector2 a, b; public float width; public RiverDef river; public RoadDef road; }
+
+        public ChunkGenerator(GlobalGrid grid)
+        {
+            this.grid = grid;
+            ores = DefDatabase<ThingDef>.AllDefsListForReading.Where(d => d.building != null && d.building.mineableScatterCommonality > 0).OrderBy(d => d.defName).ToArray();
+        }
+
+        static uint Hash(int x, int z, int seed)
+        {
+            unchecked
+            {
+                uint h = (uint)seed ^ (uint)x * 374761393u ^ (uint)z * 668265263u;
+                h = (h ^ (h >> 13)) * 1274126177u;
+                return h ^ (h >> 16);
+            }
+        }
+        float RandomAt(int x, int z, int salt) => (Hash(GlobalGrid.Mod(x, grid.CircumferenceCells), z, grid.Seed ^ salt) & 0xffffff) / 16777216f;
+        // Periodic in longitude, smooth in both axes, independent of slot address and generation order.
+        public float Noise(float x, float z, float scale, int salt)
+        {
+            int period = Math.Max(1, Mathf.RoundToInt(grid.CircumferenceCells / scale));
+            float px = Mathf.Repeat(x, grid.CircumferenceCells) / grid.CircumferenceCells * period, pz = z / scale;
+            int ix = Mathf.FloorToInt(px), iz = Mathf.FloorToInt(pz);
+            float fx = px - ix, fz = pz - iz;
+            fx = fx * fx * (3 - 2 * fx); fz = fz * fz * (3 - 2 * fz);
+            float H(int a, int b) => (Hash(GlobalGrid.Mod(a, period), b, grid.Seed ^ salt) & 0xffffff) / 16777216f;
+            return Mathf.Lerp(Mathf.Lerp(H(ix, iz), H(ix + 1, iz), fx), Mathf.Lerp(H(ix, iz + 1), H(ix + 1, iz + 1), fx), fz);
+        }
+        public float Fertility(float x, float z) => Mathf.Clamp01(Noise(x, z, 48, 11) * 0.75f + Noise(x, z, 23, 12) * 0.25f);
+        float HillAt(int x, int z)
+        {
+            var key = new IntVec3(GlobalGrid.Mod(x, grid.CircumferenceCells), 0, z);
+            if (hillFactors.TryGetValue(key, out float value)) return value;
+            var tile = Find.WorldGrid[grid.TileAtCell(x, z)];
+            value = tile.WaterCovered ? 0 : tile.hilliness switch { Hilliness.SmallHills => 0.9f, Hilliness.LargeHills => 1f, Hilliness.Mountainous => 1.1f, Hilliness.Impassable => 1.2f, _ => 0.8f };
+            hillFactors[key] = value;
+            return value;
+        }
+        public float Elevation(float x, float z)
+        {
+            const int spacing = 50;
+            int ix = Mathf.FloorToInt(x / spacing) * spacing, iz = Mathf.FloorToInt(z / spacing) * spacing;
+            float fx = (x - ix) / spacing, fz = (z - iz) / spacing;
+            float factor = Mathf.Lerp(Mathf.Lerp(HillAt(ix, iz), HillAt(ix + spacing, iz), fx), Mathf.Lerp(HillAt(ix, iz + spacing), HillAt(ix + spacing, iz + spacing), fx), fz);
+            return (Noise(x, z, 65, 1) * 0.75f + Noise(x, z, 27, 2) * 0.25f) * factor;
+        }
+        ThingDef RockAt(int tile, int x, int z)
+        {
+            if (!rocks.TryGetValue(tile, out var types))
+                rocks[tile] = types = Find.World.NaturalRockTypesIn(tile).OrderBy(d => d.defName).ToArray();
+            ThingDef best = ThingDefOf.Granite; float max = -1;
+            foreach (var def in types)
+            {
+                float value = Noise(x, z, 200, GenText.StableStringHash(def.defName));
+                if (value > max) { best = def; max = value; }
+            }
+            return best;
+        }
+
+        HashSet<TerrainDef> TerrainsFor(int tile)
+        {
+            if (tileTerrains.TryGetValue(tile, out var allowed)) return allowed;
+            var b = Find.WorldGrid[tile].PrimaryBiome;
+            allowed = new HashSet<TerrainDef>(b.terrainsByFertility.Select(t => t.terrain));
+            foreach (var patch in b.terrainPatchMakers) foreach (var threshold in patch.thresholds) allowed.Add(threshold.terrain);
+            allowed.UnionWith(new[] { b.coastalBeachTerrain, b.riverbankTerrain, b.mudTerrain, b.gravelTerrain, b.oceanDeepTerrain, b.oceanShallowTerrain, b.waterDeepTerrain, b.waterShallowTerrain, b.waterMovingShallowTerrain,
+                TerrainDefOf.Sand, TerrainDefOf.Gravel, TerrainDefOf.WaterOceanDeep, TerrainDefOf.WaterOceanShallow, TerrainDefOf.WaterMovingShallow });
+            foreach (var rock in Find.World.NaturalRockTypesIn(tile)) allowed.Add(rock.building.naturalTerrain);
+            foreach (var link in LinksAt(tile))
+                if (link.road?.roadGenSteps != null)
+                    foreach (var place in link.road.roadGenSteps.OfType<RoadDefGenStep_Place>())
+                        if (place.place is TerrainDef terrain) allowed.Add(terrain);
+            tileTerrains[tile] = allowed;
+            return allowed;
+        }
+
+        List<Link> LinksAt(int tile)
+        {
+            if (links.TryGetValue(tile, out var result)) return result;
+            result = new List<Link>();
+            var nearby = new List<PlanetTile>();
+            Find.WorldGrid.GetTileNeighbors(tile, nearby);
+            nearby.Add(tile);
+            var seen = new HashSet<string>();
+            foreach (var t in nearby)
+            {
+                var data = Find.WorldGrid[t.tileId];
+                if (data.Rivers != null)
+                    foreach (var r in data.Rivers) Add(t.tileId, r.neighbor.tileId, r.river.widthOnMap, r.river, null);
+                if (data.Roads != null)
+                    foreach (var r in data.Roads) Add(t.tileId, r.neighbor.tileId, 8, null, r.road);
+            }
+            links[tile] = result;
+            return result;
+            void Add(int from, int to, float width, RiverDef river, RoadDef road)
+            {
+                int lo = Math.Min(from, to), hi = Math.Max(from, to);
+                if (!seen.Add(lo + ":" + hi + ":" + (river != null ? "r" : "d"))) return;
+                var a = grid.CellOfTile(lo); var b = grid.CellOfTile(hi);
+                b.x = a.x + Mathf.Repeat(b.x - a.x + grid.CircumferenceCells / 2f, grid.CircumferenceCells) - grid.CircumferenceCells / 2f;
+                result.Add(new Link { a = a, b = b, width = width, river = river, road = road });
+            }
+        }
+        float LinkDistance(Link link, int x, int z)
+        {
+            float px = link.a.x + Mathf.Repeat(x - link.a.x + grid.CircumferenceCells / 2f, grid.CircumferenceCells) - grid.CircumferenceCells / 2f;
+            Vector2 point = new Vector2(px, z), delta = link.b - link.a;
+            float t = Mathf.Clamp01(Vector2.Dot(point - link.a, delta) / Math.Max(1, delta.sqrMagnitude));
+            return Vector2.Distance(point, link.a + t * delta);
+        }
+
+        TerrainDef TerrainAt(int x, int z, int tile, ThingDef rock, float elevation, out bool clearRock)
+        {
+            var data = Find.WorldGrid[tile]; var biome = data.PrimaryBiome;
+            float fertility = Fertility(x, z);
+            clearRock = data.WaterCovered;
+            TerrainDef terrain = TerrainThreshold.TerrainAtValue(biome.terrainsByFertility, fertility) ?? TerrainDefOf.Sand;
+            foreach (var patch in biome.terrainPatchMakers)
+            {
+                if (fertility < patch.minFertility || fertility > patch.maxFertility) continue;
+                float value = 0, weight = 1, total = 0, scale = 1f / Math.Max(0.0001f, patch.perlinFrequency);
+                for (int i = 0; i < patch.perlinOctaves; i++)
+                { value += (Noise(x, z, scale, 100 + i) * 2 - 1) * weight; total += weight; weight *= patch.perlinPersistence; scale /= patch.perlinLacunarity; }
+                var candidate = TerrainThreshold.TerrainAtValue(patch.thresholds, value / Math.Max(0.001f, total));
+                if (candidate != null) { terrain = candidate; break; }
+            }
+            if (data.WaterCovered)
+            {
+                bool shore = false;
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dz = -1; dz <= 1; dz++)
+                        if (!Find.WorldGrid[grid.TileAtCell(x + dx * 25, z + dz * 25)].WaterCovered) shore = true;
+                terrain = shore ? biome.oceanShallowTerrain ?? biome.waterShallowTerrain ?? TerrainDefOf.WaterOceanShallow : biome.oceanDeepTerrain ?? biome.waterDeepTerrain ?? TerrainDefOf.WaterOceanDeep;
+            }
+            else
+            {
+                // Signed shore distance from nearby water tiles, including globally sampled displacement.
+                float shore = 10000;
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dz = -1; dz <= 1; dz++)
+                        if ((dx != 0 || dz != 0) && Find.WorldGrid[grid.TileAtCell(x + dx * 25, z + dz * 25)].WaterCovered)
+                            shore = Math.Min(shore, Mathf.Sqrt(dx * dx + dz * dz) * 25);
+                if (shore < 40 && shore + (Noise(x, z, 40, 55) - 0.5f) * 20 < 32)
+                    terrain = biome.coastalBeachTerrain ?? TerrainDefOf.Sand;
+                else if (elevation > 0.61f) terrain = rock.building.naturalTerrain;
+                else if (elevation > 0.55f && !biome.noGravel) terrain = biome.gravelTerrain ?? TerrainDefOf.Gravel;
+                else if (data.swampiness > 0.3f && Noise(x, z, 38, 77) < data.swampiness * 0.25f)
+                    terrain = biome.mudTerrain ?? terrain;
+            }
+            foreach (var link in LinksAt(tile))
+            {
+                float distance = LinkDistance(link, x, z);
+                if (link.river != null)
+                {
+                    float half = link.width / 2f;
+                    if (distance < half) { terrain = biome.waterMovingShallowTerrain ?? TerrainDefOf.WaterMovingShallow; clearRock = true; }
+                    else if (distance < half + 3) { terrain = biome.riverbankTerrain ?? TerrainDefOf.Sand; clearRock = true; }
+                }
+                else if (distance < link.width / 2 && !data.WaterCovered)
+                {
+                    foreach (var step in link.road.roadGenSteps ?? new List<RoadDefGenStep>())
+                        if (step is RoadDefGenStep_Place place && place.place is TerrainDef roadTerrain &&
+                            (roadTerrain.bridge ? terrain.IsWater : !terrain.IsWater && !terrain.bridge) &&
+                            (step.chancePerPositionCurve == null || RandomAt(x, z, 88) < step.chancePerPositionCurve.Evaluate(distance)))
+                            terrain = roadTerrain;
+                    clearRock = true;
+                }
+            }
+            return terrain;
+        }
+
+        // Caller owns removing old contents. No global map state or generation buffers are required here.
+        public void Generate(Map map, int cx, int cz, CellRect rect)
+        {
+            if (rect.Width != GlobalGrid.ChunkSize || rect.Height != GlobalGrid.ChunkSize) throw new ArgumentException("Chunk rect must be 50x50");
+            var timer = Stopwatch.StartNew();
+            int canonicalX = GlobalGrid.Mod(cx, grid.CircumferenceChunks);
+            Rand.PushState(unchecked((int)Hash(canonicalX, cz, grid.Seed)));
+            int countBefore = map.listerThings.AllThings.Count;
+            var allowed = new HashSet<TerrainDef>();
+            var sampledTiles = new HashSet<int>();
+            try
+            {
+                foreach (var cell in rect)
+                {
+                    int x = canonicalX * 50 + cell.x - rect.minX, z = cz * 50 + cell.z - rect.minZ;
+                    // Dither the tile selection in a narrow band; all samples are global, including at chunk boundaries.
+                    int tile = grid.TileAtCell(x + (RandomAt(x, z, 30) - 0.5f) * 8, z + (RandomAt(x, z, 31) - 0.5f) * 8);
+                    var data = Find.WorldGrid[tile]; var biome = data.PrimaryBiome;
+                    var rock = RockAt(tile, x, z);
+                    float elevation = Elevation(x, z);
+                    bool polar = grid.IsPolar(cz), clearRock;
+                    TerrainDef terrain = TerrainAt(x, z, tile, rock, elevation, out clearRock);
+                    if (polar) terrain = TerrainDefOf.Ice;
+                    if (sampledTiles.Add(tile)) allowed.UnionWith(TerrainsFor(tile));
+                    if (polar) allowed.Add(TerrainDefOf.Ice);
+                    // A recycled rect can still have a foundation or temporary terrain over its old floor.
+                    if (map.terrainGrid.TempTerrainAt(cell) != null) map.terrainGrid.RemoveTempTerrain(cell, false, true);
+                    if (map.terrainGrid.FoundationAt(cell) != null) map.terrainGrid.RemoveFoundation(cell, false);
+                    if (terrain.layerable || terrain.isFoundation) map.terrainGrid.SetTerrain(cell, TerrainDefOf.Sand);
+                    map.terrainGrid.SetTerrain(cell, terrain);
+                    map.roofGrid.SetRoof(cell, polar ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.798f ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.728f ? RoofDefOf.RoofRockThin : null);
+                    map.snowGrid.SetDepth(cell, polar ? 1f : 0f);
+                    if (polar || (!clearRock && elevation > 0.7f)) { GenSpawn.Spawn(rock, cell, map); continue; }
+                    if (!terrain.passability.Equals(Traversability.Impassable) && terrain.fertility > 0 && !cell.Roofed(map) && Rand.Value < biome.plantDensity * data.PlantDensityFactor * terrain.fertility)
+                    {
+                        var plants = biome.AllWildPlants.Where(p => p.plant.fertilityMin <= terrain.fertility && !p.plant.cavePlant).ToList();
+                        if (plants.Count > 0)
+                        {
+                            var def = plants.RandomElementByWeight(p => biome.CommonalityOfPlant(p));
+                            var plant = (Plant)ThingMaker.MakeThing(def);
+                            plant.Growth = Rand.Range(0.15f, 1f);
+                            GenSpawn.Spawn(plant, cell, map);
+                        }
+                    }
+                }
+                if (!grid.IsPolar(cz)) { GenerateOre(map, rect, canonicalX, cz); GenerateAnimals(map, rect, canonicalX, cz); }
+            }
+            finally { Rand.PopState(); }
+            timer.Stop();
+            GeneratedChunks++; TotalMilliseconds += timer.Elapsed.TotalMilliseconds; MaxMilliseconds = Math.Max(MaxMilliseconds, timer.Elapsed.TotalMilliseconds);
+            GeneratedThings += map.listerThings.AllThings.Count - countBefore;
+            var address = new IntVec3(cx, 0, cz);
+            InitialHashes[address] = ContentHash(map, rect);
+            AllowedTerrains[address] = allowed;
+        }
+
+        void GenerateOre(Map map, CellRect rect, int cx, int cz)
+        {
+            if (ores.Length == 0) return;
+            var hill = Find.WorldGrid[grid.TileAtChunk(cx, cz)].hilliness;
+            float density = hill switch { Hilliness.SmallHills => 8, Hilliness.LargeHills => 11, Hilliness.Mountainous => 15, Hilliness.Impassable => 16, _ => 4 };
+            int count = Mathf.FloorToInt(density / 4) + (Rand.Value < density / 4 % 1 ? 1 : 0);
+            for (int i = 0; i < count; i++)
+            {
+                var ore = ores.RandomElementByWeight(d => d.building.mineableScatterCommonality);
+                int size = ore.building.mineableScatterLumpSizeRange.RandomInRange;
+                var at = new IntVec3(Rand.RangeInclusive(rect.minX, rect.maxX), 0, Rand.RangeInclusive(rect.minZ, rect.maxZ));
+                for (int j = 0; j < size; j++)
+                {
+                    var old = at.GetEdifice(map);
+                    if (old != null && old.def.IsNonResourceNaturalRock) { old.Destroy(DestroyMode.Vanish); GenSpawn.Spawn(ore, at, map); }
+                    var next = at + GenAdj.CardinalDirections[Rand.Range(0, 4)];
+                    if (rect.Contains(next)) at = next;
+                }
+            }
+        }
+        void GenerateAnimals(Map map, CellRect rect, int cx, int cz)
+        {
+            var tile = Find.WorldGrid[grid.TileAtChunk(cx, cz)];
+            var kinds = tile.PrimaryBiome.AllWildAnimals.Where(a => tile.PrimaryBiome.CommonalityOfAnimal(a) > 0 && tile.temperature >= a.race.GetStatValueAbstract(StatDefOf.ComfyTemperatureMin) && tile.temperature <= a.race.GetStatValueAbstract(StatDefOf.ComfyTemperatureMax)).OrderBy(a => a.defName).ToList();
+            if (kinds.Count == 0) return;
+            float budget = tile.AnimalDensity * 0.25f;
+            for (int groups = 0; budget > 0 && groups < 50; groups++)
+            {
+                var kind = kinds.RandomElementByWeight(k => tile.PrimaryBiome.CommonalityOfAnimal(k) / Math.Max(1, k.wildGroupSize.Average));
+                float weight = Math.Max(0.1f, kind.ecoSystemWeight);
+                int herd = kind.wildGroupSize.RandomInRange;
+                float herdWeight = weight * herd;
+                if (budget < herdWeight && Rand.Value > budget / herdWeight) break;
+                for (int n = 0; n < herd; n++)
+                {
+                    for (int attempt = 0; attempt < 30; attempt++)
+                    {
+                        var cell = new IntVec3(Rand.RangeInclusive(rect.minX, rect.maxX), 0, Rand.RangeInclusive(rect.minZ, rect.maxZ));
+                        if (!cell.Standable(map) || cell.Roofed(map)) continue;
+                        GenSpawn.Spawn(PawnGenerator.GeneratePawn(kind), cell, map);
+                        break;
+                    }
+                    budget -= weight;
+                }
+            }
+        }
+        public static ulong ContentHash(Map map, CellRect rect)
+        {
+            ulong hash = 14695981039346656037ul;
+            void Add(string s) { unchecked { foreach (char c in s) hash = (hash ^ c) * 1099511628211ul; hash = (hash ^ 255) * 1099511628211ul; } }
+            foreach (var c in rect)
+            {
+                Add(c.GetTerrain(map).defName); Add(c.GetRoof(map)?.defName ?? "-");
+                foreach (var t in c.GetThingList(map).Where(t => t.Position == c).OrderBy(t => t.def.defName))
+                    Add(t.def.defName + ":" + (c.x - rect.minX) + ":" + (c.z - rect.minZ));
+            }
+            return hash;
+        }
+    }
+}

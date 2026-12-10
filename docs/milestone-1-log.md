@@ -42,6 +42,8 @@ Each stage ends with a self-test run in the game (`Tools/selftest.ps1`), zero ne
 
 ## Progress
 
+- 2026-12-09: Implemented stages 2–3: cached global tile lookup, deterministic chunk terrain/content, saved window ownership, the four-step start generator and additive `gen` self-tests. Release build (`-p:DeployDir=none`) and XML checks pass; orchestrator must deploy root `Defs/` alongside the assembly and run `gen` (evidence: `maintenance/2026-12-09/m1-gen/`).
+
 - 2026-12-09: Grilled scope and wrote this plan. Waiting for the user's OK.
 - 2026-12-09: Plan approved. Delegated research (Gemini, `docs/research/`) and stage 1 torus (Codex Sol, `Cylinder*.cs` + self-tests), each in its own worktree; stages 2–3 start once the generation research lands.
 - 2026-12-09: Implemented stage 1 torus coverage in `Source/Cylinder*.cs`, with x/z/corner movement, room and dirtying probes plus twin neighbour-system tests in `Source/SelfTest.cs`. Deployment-disabled Release build is clean and all 27 Harmony targets install against local vanilla; in-game `seam`/`walk` acceptance remains with the orchestrator (scratch evidence: `maintenance/2026-12-09/m1-torus/`).
