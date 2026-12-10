@@ -822,6 +822,8 @@ namespace OpenWorld
             double average = all.Average(r => r.TotalMs);
             SelfTest.Info($"perf recyclePerf meanMs={average:F1} meanUnloadMs={all.Average(r => r.UnloadMs):F1} meanUnloaded={all.Average(r => r.Unloaded.Count):F0} maxMs={all.Max(r => r.TotalMs):F0}");
             SelfTest.Check(average <= 1000, $"recycle: average recycle budget {average:F1} ms <= 1000 ms");
+            var seamRooms = map.regionGrid.AllRooms.Where(r => r.Cells.Any(c => c.x == 0 || c.z == 0 || c.x == map.Size.x - 1 || c.z == map.Size.z - 1)).ToList();
+            SelfTest.Check(seamRooms.All(r => r.BorderCells.All(c => c.InBounds(map))), $"recycle: border cells of {seamRooms.Count} seam rooms are wrapped in bounds");
             SelfTest.Check(SelfTest.Errors == 0, $"recycle: zero red errors ({SelfTest.Errors})");
         }
         static void Teleport(Pawn pawn, IntVec3 cell)
