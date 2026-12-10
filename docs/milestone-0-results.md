@@ -2,7 +2,19 @@
 
 Date: 2026-12-09. RimWorld 1.7.5028 (Waylith), all five DLCs, Harmony. Spike code: `Source/Ring.cs`, `Source/BatchRemoval.cs`, `Source/SelfTest.cs`, `Tools/selftest.ps1`.
 
-## Verdict
+## Final status: Milestone 0 passed (2026-12-09)
+
+The first spike (below) was a go for the moving wrap edge and slot recycling, and a no-go for the fixed map seam. Option C fixed the map seam in three stages, each proven by a self-test run in the game:
+
+| Stage | What crosses the map seam | Self-test | Result |
+|---|---|---|---|
+| 1 | Pathing, regions, rooms, walking pawns | `walk` | 72/0, 0 errors |
+| 2 | Drawing: map meshes, things, camera, mouse | `walk` screenshots 04b/04c | visible |
+| 3 | Gas, fire, power, linked walls, map mesh updates, temperature, blight | `seam` | 8/0, 0 errors |
+
+Carry forward: the cylinder patches (`Cylinder.cs`, `CylinderRender.cs`, `CylinderNeighbours.cs`) and `BatchRemoval.cs`. `Ring.cs` (the window driver, plain-soil regeneration, the cleared lane) is spike scaffolding: Milestone 1 replaces regeneration with snapshots. Known gaps are listed under [stage 3](#option-c-stage-3-neighbour-systems-across-the-map-seam).
+
+## Verdict (first spike, before option C)
 
 **Go for the moving wrap edge and slot recycling, using plain vanilla systems. No-go for "local cell = global cell mod window size" as written,** because that rule puts a second, fixed seam on the real map edge (local x = W-1 | 0), and vanilla can't make that edge passable.
 
@@ -90,7 +102,99 @@ Recycles at 750² are still a visible hitch. Spreading one recycle over several 
 ```powershell
 cd Source; dotnet build -c Release      # deploys to <RimWorld>\Mods\OpenWorld
 powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode walk -Size 750 -OutDir maintenance\<date>\walk
+powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode seam -OutDir maintenance\<date>\seam
 powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode perf -Size 1000 -OutDir maintenance\<date>\perf
 ```
 
 Dev-mode debug actions live under **Open World**: start a ring window (the first 2 colonists), walk the group east 5 chunks, force a slot recycle, and dump chunk ownership.
+
+## Option C, stage 1: the map as a cylinder (pathing, regions, rooms)
+
+Decision (2026-12-09): make the map seam invisible by patching vanilla (option C). Stage 1 is in `Source/Cylinder.cs`. The walk test no longer teleports pawns.
+
+Final 750² walk run: `[OWTEST] DONE mode=walk size=750 passed=71 failed=0 errors=0`.
+
+| Check | Milestone 0 (no patches) | Stage 1 |
+|---|---|---|
+| Map seam pathing | FAIL: no path | PASS: `x=748 -> x=1 … path nodes=6 (straight line is 6)` |
+| Map seam regions | FAIL: not linked | PASS: `regions at x=749 and x=0 are linked=True` |
+| Map seam rooms | FAIL: two rooms, both touching the map edge | PASS: `one enclosed room (same room=True, touchesMapEdge west=False east=False)` |
+| Walking across the map seam | teleport | PASS: `both pawns walked from x=W-1 to x=0 on an ordinary path (no teleport)` |
+| Wrap edge | blocked | PASS: `shortest path from x=248 to x=250 is 749 nodes … regions linked=False` |
+| Recycle checks (all 9) | pass | pass; avg 511 ms, max 788 ms |
+
+On a cylinder, the two sides of the wrap edge are still joined the long way round, because the window is one continuous strip of the world. So the wrap-edge check now asserts that nothing steps *through* it: the shortest path goes around the window, and the regions either side are not linked.
+
+What stage 1 patches:
+
+| Vanilla code | Patch | Fragility |
+|---|---|---|
+| `ConnectivitySource.ComputeAll`, `ComputeCellConnectivity`, `UpdateIncrementally` | Keep the x-edge neighbour bits; compute neighbours with x wrapped; refresh the cells across the seam when an edge cell changes. | Medium: copies vanilla's walkability rule. |
+| `PathFinderJob.Execute` | Transpiler: swaps its two `IntVec3 +`/`-` calls for wrapping versions, covering both the neighbour step and the heuristic. It logs an error if it doesn't find exactly 2. This only works because this build runs the "Burst" job as managed code. | Medium-high: breaks if the job's IL changes or real Burst returns. |
+| `RegionMaker.CreateLinks`, `TryGenerateRegionFrom` | Add seam links that both sides key identically (root x=0, running north), so `RegionLinkDatabase` shares one link. Only z edges count as map edges. | Medium: relies on the 12-cell region grid making both sides break at the same z. |
+| `RegionDirtyer.Notify_WalkabilityChanged`, `DirtyRegionForThing` | Also dirty the regions across the seam. | Low. |
+| `PawnTweener.TweenedPosRoot` | A pawn mid-step across the seam is drawn just off the edge, not sliding across the whole map. | Low. |
+
+Spike limit: only one map can be a cylinder at a time (static state).
+
+## Option C, stage 2: drawing across the map seam
+
+The rendering code is in `Source/CylinderRender.cs`. When the camera's view crosses x=W-1 or x=0, the map meshes and dynamic things are drawn a second time (a "ghost pass"). During that pass, vanilla culling runs with the cached view rect shifted by -W, and every mesh queued meanwhile is moved by +W. The camera can leave the map in x, and it wraps back into [0, W) once it is past the edge.
+
+Final 750² walk run: `[OWTEST] DONE mode=walk size=750 passed=72 failed=0 errors=0`.
+
+| Camera at x=749 | Camera past the edge, wrapped to x≈3 |
+|---|---|
+| ![seam centred](milestone-0/owtest_04b_map_seam_centered.jpg) | ![past the edge](milestone-0/owtest_04c_map_seam_centered_past_edge.jpg) |
+
+In the left image, the cleared lane runs straight across the seam (centre). The terrain edge above and below the lane is real: vanilla generated the two map borders independently. In the right image, the two pawns at x≈742 are drawn on the left, beyond the seam.
+
+What stage 2 patches:
+
+| Code | Patch | Fragility |
+|---|---|---|
+| `MapDrawer.DrawMapMesh`, `DynamicDrawManager.DrawDynamicThings` | Postfix: run again with `CameraDriver.lastViewRect` (static cache) shifted, for a ghost pass. | Medium: relies on the view-rect cache. |
+| Waylith `MeshDrawSubmission.Enqueue` / `EnqueueInstanced` | During a ghost pass, add the offset to the matrix translation (`M14`). | Medium-high: Waylith engine internals. |
+| `CameraDriver.Update` | Transpiler: the x clamp wraps instead of clamping. | Medium. |
+| `MapEdgeClipDrawer.DrawClippers` | Draw only the north/south clippers. Vanilla's east/west ones are opaque quads above everything, and they hid the ghost strip on the first two attempts. | Low. |
+| `UI.MouseCell` | Clicks on the ghost strip hit the real, wrapped cell. | Low. |
+
+Known gaps:
+- Name labels and other on-screen interface overlays aren't drawn on the ghost copy. The pawns in the right image have no labels.
+- The `map seam rendering` self-test check only counts queued ghost meshes. It passed while the clippers still covered the strip, so the screenshots are the real evidence.
+- There is no FPS measurement yet for the ghost pass. It only runs while the view crosses the seam, and there it roughly doubles the section draws in view.
+
+## Option C, stage 3: neighbour systems across the map seam
+
+`Source/CylinderNeighbours.cs`. Most neighbour code computes `cell + direction` and then drops the result with `InBounds`. In the listed methods, that arithmetic now wraps x, so the cell across the seam is found instead.
+
+The `seam` self-test builds each case in its own row band at x = W-1 | 0. Every check **failed on the stage 2 build** (`passed=1 failed=7`; the one pass is "no errors") and passes with stage 3:
+
+```
+PASS: gas: toxic gas released at x=749 spreads across the seam (density x=0: 12, x=748: 11)
+PASS: fire: a fire at x=749 spreads across the seam (fires at x=0..2: 3)
+PASS: power: conduits either side of the seam share one power net (same net=True)
+PASS: linked walls: a wall at x=0 links west to a wall at x=749 (True) but not to an empty cell (False)
+PASS: map mesh: a building change at x=0 dirties the section at x=749
+PASS: temperature: heat pushed into the seam wall at x=0 warms the room at x=747..749 (enclosed=True, 20 -> 75.6 C)
+PASS: blight: blight at x=749 spreads to the crop at x=0 (blightable=True, blighted=True)
+DONE mode=seam size=750 passed=8 failed=0 errors=0
+```
+
+The temperature check's room setup was fixed after the baseline run (it had a wall at x=W-1), so its baseline failure is by reasoning: unpatched, `PushHeat` never looks past x=0. The `walk` test still passes 72/0 with stage 3 in place.
+
+![seam systems](milestone-0/owtest_seam_systems.jpg)
+
+The room at the top spans the seam, and its walls join into one closed box. Below it are the linked wall pair, the lone wall, the conduit run, the burnt grass and the gas tint.
+
+| Vanilla code | Patch | Fragility |
+|---|---|---|
+| `GasGrid.TryDiffuseGases`, `Fire.TrySpread`, `MapDrawer.MapMeshDirty`, `RoomTempTracker.RegenerateEqualizeCells` / `EqualizeTemperature`, `GenTemperature.PushHeat(IntVec3…)` / `EqualizeTemperaturesThroughBuilding` | Transpiler: `IntVec3 +`/`-` become wrapping versions. It logs an error if a method has none. | Medium: per-method list. |
+| `GenAdj.CellsAdjacentCardinal(Thing)` | Wrap the cells (power nets). | Low. |
+| `Graphic_Linked` / `Graphic_LinkedAsymmetric.ShouldLinkWith` | Wrap the cell, so the seam is no longer a map edge for linking. | Low. |
+| `GenRadial.ProcessEquidistantCells` | On the cylinder, wrap cells instead of dropping them (blight). | Low: a reimplementation of ~20 lines. |
+
+Known gaps, carried into Milestone 1:
+- **Not exhaustive.** 444 files call `InBounds`. Stage 3 covers the named systems only. Not audited: power *connectors* (a building finding a conduit across the seam), `GenAdjFast` users (e.g. `TryGetAirTemperatureAroundThing`), flood fills (gas overflow, fog), explosions/radius effects, sparks flying the long way, AI cell searches. Fix each as a feature hits it; the transpiler list makes that a one-line addition.
+- **One map.** Wrapping uses a global width, so with a cylinder enabled, the stage 1 and stage 3 arithmetic would also wrap on any other map wider than it. That needs per-map state before a second map (caravans, quest sites) coexists.
+- From stage 2: no labels on the ghost strip, and no FPS number for the ghost pass.

@@ -81,6 +81,7 @@ namespace OpenWorld
                 {
                     "walk" => SelfTestScripts.Walk(),
                     "perf" => SelfTestScripts.Perf(),
+                    "seam" => SelfTestScripts.Seam(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
@@ -191,6 +192,7 @@ namespace OpenWorld
             var group = colonists.Take(2).ToList();
             foreach (var p in colonists.Skip(2)) p.Destroy(DestroyMode.Vanish);
 
+            Cylinder.Enable(map);
             RingWindow.ClearLane(map, lane);
             int startX = W - 150;
             for (int i = 0; i < group.Count; i++)
@@ -250,8 +252,8 @@ namespace OpenWorld
             var seamB = new IntVec3(1, 0, lane);
             bool seamReach = Reach(map, seamA, seamB);
             using (var path = map.pathFinder.FindPathNow(new IntVec3(W - 3, 0, lane), new IntVec3(2, 0, lane), TraverseParms.For(TraverseMode.PassDoors)))
-                SelfTest.Check(seamReach && path.Found,
-                    $"map seam pathing: x={W - 2} -> x=1 (5 cells apart globally) reachable={seamReach}, path found={path.Found}");
+                SelfTest.Check(seamReach && path.Found && path.NodesLeftCount <= 7,
+                    $"map seam pathing: x={W - 2} -> x=1 (5 cells apart globally) reachable={seamReach}, path found={path.Found}, path nodes={path.NodesLeftCount} (straight line is 6)");
             var rsA = new IntVec3(W - 2, 0, lane + 33).GetRoom(map);
             var rsB = new IntVec3(1, 0, lane + 33).GetRoom(map);
             SelfTest.Check(rsA != null && rsA == rsB && !rsA.TouchesMapEdge,
@@ -294,7 +296,7 @@ namespace OpenWorld
             int t0 = Find.TickManager.TicksGame;
             var sw = Stopwatch.StartNew();
             var tickTimes = new List<float>();
-            bool shotFirstRecycle = false, shotSeam = false, shotHop = false, walkedRecycled = false;
+            bool shotFirstRecycle = false, shotSeam = false, shotCross = false, walkedRecycled = false;
 
             while (window.group.Min(window.GlobalX) < target - 2)
             {
@@ -303,7 +305,7 @@ namespace OpenWorld
                     tickTimes.Add(Find.TickManager.MeanTickTime);
                     return (!shotFirstRecycle && recycles.Count >= 1)
                         || (!shotSeam && window.group.Max(p => p.Position.x) >= W - 12)
-                        || (!shotHop && window.hops >= 2)
+                        || (!shotCross && window.seamCrossings >= 2)
                         || (!walkedRecycled && WalkedIntoRecycled(window, recycles))
                         || window.group.Min(window.GlobalX) >= target - 2
                         || window.group.Any(p => p.Dead)
@@ -319,13 +321,17 @@ namespace OpenWorld
                 if (!shotSeam && window.group.Max(p => p.Position.x) >= W - 12)
                 {
                     shotSeam = true;
+                    int ghostBefore = CylinderRender.GhostDraws;
                     foreach (var w in Screenshot("04_map_seam_approach", new IntVec3(W - 8, 0, lane + 15))) yield return w;
+                    SelfTest.Check(CylinderRender.GhostDraws > ghostBefore, $"map seam rendering: with the camera at x={W - 8} the far side was drawn past x={W - 1} ({CylinderRender.GhostDraws - ghostBefore} ghost meshes queued)");
+                    foreach (var w in Screenshot("04b_map_seam_centered", new IntVec3(W - 1, 0, lane + 5), 25f)) yield return w;
+                    foreach (var w in Screenshot("04c_map_seam_centered_past_edge", new IntVec3(W + 3, 0, lane + 5), 25f)) yield return w;
                 }
-                if (!shotHop && window.hops >= 2)
+                if (!shotCross && window.seamCrossings >= 2)
                 {
-                    shotHop = true;
-                    SelfTest.Check(window.group.All(p => window.laps[p] == 1 && p.Position.x < W / 2 && window.GlobalX(p) >= W), "map seam hop: both pawns teleported from x=W-1 to x=0 and kept their global position");
-                    foreach (var w in Screenshot("05_after_hop", new IntVec3(8, 0, lane + 15))) yield return w;
+                    shotCross = true;
+                    SelfTest.Check(window.group.All(p => window.laps[p] == 1 && p.Position.x < W / 2 && window.GlobalX(p) >= W), "map seam walk: both pawns walked from x=W-1 to x=0 on an ordinary path (no teleport) and kept their global position");
+                    foreach (var w in Screenshot("05_after_seam_crossing", new IntVec3(8, 0, lane + 15))) yield return w;
                 }
                 if (!walkedRecycled && WalkedIntoRecycled(window, recycles))
                 {
@@ -341,7 +347,7 @@ namespace OpenWorld
             SelfTest.Check(window.group.Min(window.GlobalX) >= target - 2, $"walk: group walked {window.GroupGlobalX - startGlobal} cells east in {ticks} ticks ({sw.Elapsed.TotalSeconds:F0} s real)");
             int expected = RingWindow.FloorDiv(window.GroupGlobalX, RingWindow.ChunkSize) - RingWindow.FloorDiv(startGlobal, RingWindow.ChunkSize);
             SelfTest.Check(window.recycles == expected && window.recycles >= 5, $"walk: {window.recycles} slot recycles (expected {expected})");
-            SelfTest.Check(window.hops == 2, $"walk: {window.hops} map-seam hops (expected 2)");
+            SelfTest.Check(window.seamCrossings == 2, $"walk: {window.seamCrossings} map-seam crossings on foot (expected 2)");
             SelfTest.Check(r1Gone, "walk: the chunk-border room's slot was recycled");
             WrapEdgeChecks(map, window, "end");
             if (recycles.Count > 0)
@@ -365,13 +371,18 @@ namespace OpenWorld
             int W = map.Size.x, s = w.SeamX, z = w.laneZ;
             var west = new IntVec3(RingWindow.Mod(s - 1, W), 0, z);
             var east = new IntVec3(RingWindow.Mod(s + 1, W), 0, z);
-            bool across = Reach(map, west, east);
+            // On the cylinder both sides are still joined the long way round (the window is one continuous strip),
+            // so "blocked" means the shortest path goes all the way around instead of stepping through the edge.
+            int nodes;
+            using (var path = map.pathFinder.FindPathNow(west, east, TraverseParms.For(TraverseMode.PassDoors)))
+                nodes = path.Found ? path.NodesLeftCount : -1;
             bool westOk = Reach(map, west, new IntVec3(RingWindow.Mod(s - 20, W), 0, z));
             bool eastOk = Reach(map, east, new IntVec3(RingWindow.Mod(s + 20, W), 0, z));
             var rw = map.regionGrid.GetValidRegionAt(west);
             var re = map.regionGrid.GetValidRegionAt(east);
-            SelfTest.Check(!across && westOk && eastOk && rw != null && re != null && rw != re && west.GetRoom(map) != east.GetRoom(map),
-                $"wrap edge ({when}, x={s}): pathing blocked across={!across}, open on west side={westOk}, open on east side={eastOk}, regions differ={rw != re}, rooms differ={west.GetRoom(map) != east.GetRoom(map)}");
+            bool linked = rw != null && re != null && rw.links.Any(l => l.GetOtherRegion(rw) == re);
+            SelfTest.Check((nodes == -1 || nodes > W - 20) && westOk && eastOk && rw != null && re != null && rw != re && !linked,
+                $"wrap edge ({when}, x={s}): shortest path from x={west.x} to x={east.x} is {nodes} nodes (2 cells apart; must go the long way round), open on west side={westOk}, open on east side={eastOk}, regions differ={rw != re}, regions linked={linked}");
         }
 
         static void RecycleChecks(Map map, RingWindow w, RingWindow.RecycleInfo info)
@@ -416,11 +427,90 @@ namespace OpenWorld
             SelfTest.Check(missing == 0 && sampled > 0, $"{tag} regions: every sampled walkable cell has a valid region ({sampled - missing}/{sampled})");
 
             var mid = new IntVec3(info.slotX + 25, 0, z);
-            if (info.slotX == 0)
-                SelfTest.Info($"{tag} slot 0 sits on the map seam; its west neighbour is only reachable by a hop");
-            else
-                SelfTest.Check(Reach(map, mid, new IntVec3(info.slotX - 25, 0, z)), $"{tag} pathing: new chunk connects to its west neighbour");
+            SelfTest.Check(Reach(map, mid, new IntVec3(RingWindow.Mod(info.slotX - 25, W), 0, z)), $"{tag} pathing: new chunk connects to its west neighbour{(info.slotX == 0 ? " across the map seam" : "")}");
             WrapEdgeChecks(map, w, $"after recycle #{w.recycles}");
+        }
+
+        // ------------------------------------------------------------------ seam
+
+        /// <summary>Option C stage 3: systems that read neighbouring cells, each tested in its own row band at the map seam.</summary>
+        public static IEnumerable<Func<bool>> Seam()
+        {
+            foreach (var w in WaitForGame()) yield return w;
+            var map = Find.CurrentMap;
+            int W = map.Size.x, z0 = map.Size.z / 2;
+            IntVec3 C(int x, int dz) => new IntVec3(RingWindow.Mod(x, W), 0, z0 + dz);
+            Cylinder.Enable(map);
+            RingWindow.Regenerate(map, new CellRect(W - 12, z0 - 32, 12, 64));
+            RingWindow.Regenerate(map, new CellRect(0, z0 - 32, 12, 64));
+            map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            Thing Wall(IntVec3 c) => GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), c, map);
+
+            // Gas: toxic gas released at x=W-1 diffuses to x=0.
+            map.gasGrid.AddGas(C(-1, -25), GasType.ToxGas, 255, false);
+            for (int i = 0; i < 400; i++) map.gasGrid.Tick();
+            int gasAcross = map.gasGrid.DensityAt(C(0, -25), GasType.ToxGas), gasBack = map.gasGrid.DensityAt(C(-2, -25), GasType.ToxGas);
+            SelfTest.Check(gasAcross > 0 && gasBack > 0, $"gas: toxic gas released at x={W - 1} spreads across the seam (density x=0: {gasAcross}, x={W - 2}: {gasBack})");
+
+            // Fire: a fire at x=W-1 in grass spreads to grass at x=0..2.
+            for (int x = -3; x <= 2; x++)
+                for (int dz = -16; dz <= -14; dz++)
+                    ((Plant)GenSpawn.Spawn(ThingDefOf.Plant_Grass, C(x, dz), map)).Growth = 1f;
+            FireUtility.TryStartFireIn(C(-1, -15), map, 1f, null);
+            var fire = C(-1, -15).GetFirstThing<Fire>(map);
+            var trySpread = AccessTools.Method(typeof(Fire), "TrySpread");
+            for (int i = 0; i < 200 && fire != null; i++) trySpread.Invoke(fire, null);
+            int firesAcross = map.listerThings.ThingsOfDef(ThingDefOf.Fire).Count(f => f.Position.x <= 2);
+            SelfTest.Check(fire != null && firesAcross > 0, $"fire: a fire at x={W - 1} spreads across the seam (fires at x=0..2: {firesAcross})");
+            foreach (var t in map.listerThings.ThingsOfDef(ThingDefOf.Fire).Concat(map.listerThings.ThingsOfDef(ThingDefOf.Spark)).ToList()) t.Destroy();
+
+            // Power: conduits at x=W-2..1 form one net.
+            var conduits = new[] { -2, -1, 0, 1 }.Select(x => GenSpawn.Spawn(ThingDefOf.PowerConduit, C(x, -5), map)).ToList();
+            foreach (var c in conduits) c.SetFaction(Faction.OfPlayer);
+            map.powerNetManager.UpdatePowerNetsAndConnections_First();
+            var netW = conduits[1].TryGetComp<CompPower>()?.PowerNet;
+            var netE = conduits[2].TryGetComp<CompPower>()?.PowerNet;
+            SelfTest.Check(netW != null && netW == netE, $"power: conduits either side of the seam share one power net (same net={netW == netE})");
+
+            // Linked walls: a wall at x=0 links to a wall at x=W-1, and not to an empty cell there.
+            var wallW = Wall(C(-1, 5));
+            var wallE = Wall(C(0, 5));
+            var lone = Wall(C(0, 8));
+            var linked = wallE.Graphic as Graphic_Linked;
+            bool linksWall = linked != null && linked.ShouldLinkWith(wallE.Position + IntVec3.West, wallE);
+            bool linksEmpty = linked != null && linked.ShouldLinkWith(lone.Position + IntVec3.West, lone);
+            SelfTest.Check(linksWall && !linksEmpty, $"linked walls: a wall at x=0 links west to a wall at x={W - 1} ({linksWall}) but not to an empty cell ({linksEmpty}); graphic={wallE.Graphic?.GetType().Name}");
+
+            // Map mesh: changing a building at x=0 redraws the section across the seam.
+            var section = map.mapDrawer.SectionAt(C(-1, 5));
+            section.dirtyFlags = 0;
+            map.mapDrawer.MapMeshDirty(C(0, 5), (ulong)MapMeshFlagDefOf.Buildings);
+            SelfTest.Check(section.dirtyFlags != 0, $"map mesh: a building change at x=0 dirties the section at x={W - 1}");
+
+            // Temperature: heat pushed into a wall at x=0 warms the room behind it at x=W-3..W-1.
+            BuildWalls(map, new CellRect(W - 4, z0 + 13, 5, 5), roof: true); // the x=W edge is out of bounds; x=0 walls close it
+            for (int dz = 13; dz <= 17; dz++) if (C(0, dz).GetEdifice(map) == null) Wall(C(0, dz));
+            map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            var room = C(-2, 15).GetRoom(map);
+            bool enclosed = room != null && !room.UsesOutdoorTemperature;
+            if (enclosed) room.Temperature = 20f;
+            GenTemperature.PushHeat(C(0, 15), map, 1000f);
+            float temp = room?.Temperature ?? 0f;
+            SelfTest.Check(enclosed && temp > 20.5f, $"temperature: heat pushed into the seam wall at x=0 warms the room at x={W - 3}..{W - 1} (enclosed={enclosed}, 20 -> {temp:F1} C)");
+
+            // Blight: blight on a crop at x=W-1 spreads to the crop at x=0.
+            var rice = DefDatabase<ThingDef>.GetNamed("Plant_Rice");
+            Plant Crop(IntVec3 c) { var p = (Plant)GenSpawn.Spawn(rice, c, map); p.sown = true; p.Growth = 0.5f; return p; }
+            var cropW = Crop(C(-1, 25));
+            var cropE = Crop(C(0, 25));
+            bool blightable = cropE.BlightableNow;
+            cropW.CropBlighted();
+            cropW.Blight?.TryReproduceNow();
+            SelfTest.Check(blightable && cropE.Blighted, $"blight: blight at x={W - 1} spreads to the crop at x=0 (blightable={blightable}, blighted={cropE.Blighted})");
+
+            foreach (var c in new CellRect(W - 12, z0 - 32, 12, 64).Cells.Concat(new CellRect(0, z0 - 32, 12, 64).Cells)) map.fogGrid.Unfog(c);
+            foreach (var w in Screenshot("seam_systems", C(-1, 0), 40f)) yield return w;
+            SelfTest.Check(SelfTest.Errors == 0, $"no errors logged during the run ({SelfTest.Errors})");
         }
 
         // ------------------------------------------------------------------ perf

@@ -4,7 +4,8 @@
 #   powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode walk [-Size 750] [-OutDir <dir>]
 #   powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode perf -Size 1500 -OutDir <dir>
 #
-# Modes: walk (two pawns walk east through slot recycles and a map-seam hop), perf (TPS and memory).
+# Modes: walk (two pawns walk east through slot recycles and across the map seam), perf (TPS and memory),
+#        seam (gas, fire, power, linked walls, map mesh, temperature and blight across the map seam).
 # Build first: dotnet build -c Release (in Source\), which deploys to the game's Mods\OpenWorld.
 param(
     [Parameter(Mandatory = $true)][string]$Mode,

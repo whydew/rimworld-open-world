@@ -23,6 +23,11 @@
       <HintPath>C:\Program Files (x86)\Steam\steamapps\workshop\content\294100\2009463077\1.7\Assemblies\0Harmony.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <!-- Waylith renderer, for the cylinder ghost-draw patches. -->
+    <Reference Include="Waylith">
+      <HintPath>C:\Program Files (x86)\Steam\steamapps\common\RimWorld\Waylith.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 
   <Target Name="DeployMod" AfterTargets="Build" Condition="'$(DeployDir)' != 'none'">
