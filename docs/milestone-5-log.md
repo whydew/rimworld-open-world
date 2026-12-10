@@ -58,3 +58,4 @@ Branch `t3/milestone-5`, stacked on `t3/milestone-4` (PR #6). Design: [open-worl
 - 2026-12-10: `m5-rerun2`: travel 44/0, windows 29/0, chunks 268/0, 0 errors. Running the other seven modes on this build (`m5-final3`).
 - 2026-12-10: `m5-final3`: away 37/0, loader 48/0, recycle 10/0, catchup 44/0, seam 31/0, gen 249/0, player 122/0, all 0 errors. With `m5-rerun2`, every mode passes on `7179059`. Results: `docs/milestone-5-results.md`; final summary: `docs/final-summary.md`.
 - 2026-12-10: Cleaned superseded runs (`m5-final`, `m5-final2`, `m5-rerun`, early loader runs and probes); kept `m5-final3`, `m5-rerun2`, `m5-away/run2`, `m5-loader/probe6` and the suite `.txt` summaries.
+- 2026-12-10: PR #7 opened on `t3/milestone-4`. Milestone 5 done.

@@ -12,7 +12,7 @@ All six milestones of [open-world-design.md](open-world-design.md) are done. Eac
 | 2 Catch-up math + recycle budget | [#4](https://github.com/whydew/rimworld-open-world/pull/4) | #3 |
 | 3 Many windows | [#5](https://github.com/whydew/rimworld-open-world/pull/5) | #4 |
 | 4 Settlements and fast travel | [#6](https://github.com/whydew/rimworld-open-world/pull/6) | #5 |
-| 5 Events while away, chunk loaders | M5_PR | #6 |
+| 5 Events while away, chunk loaders | [#7](https://github.com/whydew/rimworld-open-world/pull/7) | #6 |
 
 Merge them in order: each PR's diff is only its own milestone.
 
