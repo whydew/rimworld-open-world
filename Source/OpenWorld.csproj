@@ -32,7 +32,7 @@
 
   <Target Name="DeployMod" AfterTargets="Build" Condition="'$(DeployDir)' != 'none'">
     <ItemGroup>
-      <ModFiles Include="..\About\**;..\Assemblies\**" />
+      <ModFiles Include="..\About\**;..\Assemblies\**;..\Defs\**" />
     </ItemGroup>
     <Copy SourceFiles="@(ModFiles)" DestinationFiles="@(ModFiles->'$(DeployDir)\%(RelativeDir)%(Filename)%(Extension)'->Replace('..\', ''))" SkipUnchangedFiles="true" />
   </Target>

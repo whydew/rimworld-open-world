@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <GenStepDef>
+    <defName>OpenWorld_Chunks</defName>
+    <order>100</order>
+    <genStep Class="OpenWorld.GenStep_OpenWorld" />
+  </GenStepDef>
+  <MapGeneratorDef>
+    <defName>OpenWorld_Start</defName>
+    <validScenarioMap>true</validScenarioMap>
+    <genSteps>
+      <li>OpenWorld_Chunks</li>
+      <li>FindPlayerStartSpot</li>
+      <li>ScenParts</li>
+      <li>Fog</li>
+    </genSteps>
+  </MapGeneratorDef>
+</Defs>

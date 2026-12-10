@@ -1,0 +1,14 @@
+# Assumptions to review
+
+Decisions made without the user (2026-12-09 onward, work continuing unattended). Each is the top assumption at the time; change any of them later.
+
+| Date | Milestone | Assumption | Where |
+|---|---|---|---|
+| 2026-12-09 | 1 | The window recentres only when the group is 2+ chunks off centre (hysteresis), so the "too far apart" limit is 11 chunks, not 12. | `Source/Window.cs` `UpdateWindow` |
+| 2026-12-09 | 1 | Generated plants spawn with `respawningAfterLoad: true`, skipping vanilla's spawn-time leafless check (their long tick does it later). | `Source/ChunkGenerator.cs` |
+| 2026-12-09 | 1 | Dense-forest biomes cost up to ~9 ms/tick at 750² (vanilla-like density); accepted for now, no density cap. | Milestone 1 log |
+| 2026-12-10 | 1 | Snapshots are ~370 KB per chunk and a 750² window save is ~140 MB; accepted for now (no extra compression or pruning). | `Source/ChunkStore.cs`, Milestone 1 results |
+| 2026-12-10 | 1 | A recycle runs in one frame (avg ~0.5–0.7 s, up to ~1.4 s on dense forest); not spread over frames because the average met the 1 s budget. | `Source/Window.cs` `Recycle` |
+| 2026-12-10 | 1 | The self-test's walk driver stops a walker after 7 orders with no progress (targets can sit in rock/water); the `chunks` test tops up needs during long walks. | `Source/Window.cs`, `Source/SelfTest.cs` |
+| 2026-12-10 | 1 | The 1 s recycle budget is met on medium worlds (avg 0.67 s) but missed on the densest forest (avg 1.07 s, despawn ≈ 32 µs/thing across vanilla bookkeeping). Accepted for Milestone 1; first task of Milestone 2 is to batch more of the despawn or spread a recycle over frames. The `chunks` test still reports FAIL when the average is over 1 s. | `Source/ChunkStore.cs` `Unload`, `Source/Window.cs` `Recycle` |
+| 2026-12-10 | 1 | The z walk in the `chunks` test is 4 chunks (with the 2-chunk dead zone a 3-chunk walk can give only one recycle). | `Source/SelfTest.cs` |
