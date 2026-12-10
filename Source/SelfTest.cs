@@ -157,12 +157,14 @@ namespace OpenWorld
                 var key = new IntVec3(cx, 0, cz);
                 SelfTest.Check(generator.AllowedTerrains[key].Contains(dominant),
                     $"gen: slot ({index % 15},{index / 15}) chunk ({cx},{cz}) dominant {dominant.defName} is in sampled biome terrain/rock/road palette");
-                if (!foundBorder)
+                // Look near the centre, so the close-up isn't dominated by the wrap edge. Keep the border cell nearest the start.
+                if (Math.Abs(cx - (window.OriginX + 7)) <= 4 && Math.Abs(cz - (window.OriginZ + 7)) <= 4)
                     foreach (var c in rect)
                     {
                         int gx = cx * 50 + c.x - rect.minX, gz = cz * 50 + c.z - rect.minZ;
-                        if (grid.TileAtCell(gx, gz) != grid.TileAtCell(gx + 1, gz) || grid.TileAtCell(gx, gz) != grid.TileAtCell(gx, gz + 1))
-                        { tileBorder = c; foundBorder = true; break; }
+                        if ((grid.TileAtCell(gx, gz) != grid.TileAtCell(gx + 1, gz) || grid.TileAtCell(gx, gz) != grid.TileAtCell(gx, gz + 1)) &&
+                            (!foundBorder || TorusDistSq(c, window.StartCell) < TorusDistSq(tileBorder, window.StartCell)))
+                        { tileBorder = c; foundBorder = true; }
                     }
             }
             SelfTest.Check(foundBorder, "gen: window contains a tile border for the close-up screenshot");
@@ -221,6 +223,12 @@ namespace OpenWorld
             var centerChunk = GlobalGrid.SlotRect(window.OriginX + 7, window.OriginZ + 7);
             SelfTest.Check(map.mapPawns.FreeColonistsSpawned.All(p => centerChunk.Contains(p.Position) && p.Position.Standable(map)),
                 $"gen: {map.mapPawns.FreeColonistsSpawned.Count} colonists spawned and standing in the centre chunk");
+            // The wrap walls cut the torus into one rectangle, so the start's flood unfog must reach all open ground,
+            // including across the map seams.
+            int open = 0, openFogged = 0;
+            foreach (var c in map.AllCells)
+                if (c.Standable(map) && !c.Roofed(map)) { open++; if (map.fogGrid.IsFogged(c)) openFogged++; }
+            SelfTest.Check(openFogged <= open / 100, $"gen: start reveals open ground across the map seams (fogged {openFogged}/{open} open unroofed cells)");
             foreach (var w in Screenshot("gen_overview", window.StartCell, 200)) yield return w;
             foreach (var w in Screenshot("gen_tile_border", tileBorder, 45)) yield return w;
 
@@ -232,7 +240,7 @@ namespace OpenWorld
             using (var process = Process.GetCurrentProcess())
             {
                 process.Refresh();
-                Log.Message($"[OWTEST] perf gen idleSeconds={idle.Elapsed.TotalSeconds:F1} tps={(Find.TickManager.TicksGame - ticks0) / idle.Elapsed.TotalSeconds:F0} msPerTick={tickTimes.Average():F2} fps={(Time.frameCount - frames0) / idle.Elapsed.TotalSeconds:F0} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={process.PrivateMemorySize64 / 1048576} workingSetMB={process.WorkingSet64 / 1048576} mapGenS={SelfTest.MapGenSeconds:F2} thingsPerChunk={map.listerThings.AllThings.Count / 225f:F1}");
+                Log.Message($"[OWTEST] perf gen idleSeconds={idle.Elapsed.TotalSeconds:F1} tps={(Find.TickManager.TicksGame - ticks0) / idle.Elapsed.TotalSeconds:F0} msPerTick={tickTimes.Average():F2} fps={(Time.frameCount - frames0) / idle.Elapsed.TotalSeconds:F0} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={process.PrivateMemorySize64 / 1048576} workingSetMB={process.WorkingSet64 / 1048576} mapGenS={SelfTest.MapGenSeconds:F2} thingsPerChunk={map.listerThings.AllThings.Count / 225f:F1} plants={map.listerThings.ThingsInGroup(ThingRequestGroup.Plant).Count} pawns={map.mapPawns.AllPawnsSpawnedCount} biome={map.Biome.defName}");
             }
             SelfTest.Check(Find.TickManager.TicksGame > ticks0, "gen: simulation advanced during 30 seconds idle");
             SelfTest.Check(SelfTest.Errors == 0, $"gen: no errors logged ({SelfTest.Errors})");
@@ -681,6 +689,12 @@ namespace OpenWorld
                 }
                 x += width;
             }
+        }
+
+        static int TorusDistSq(IntVec3 a, IntVec3 b)
+        {
+            int dx = Cylinder.DeltaX(a.x, b.x), dz = Cylinder.DeltaZ(a.z, b.z);
+            return dx * dx + dz * dz;
         }
 
         static bool RegionsLinked(Map map, IntVec3 a, IntVec3 b)

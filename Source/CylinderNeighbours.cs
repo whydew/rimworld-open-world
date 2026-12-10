@@ -27,6 +27,9 @@ namespace OpenWorld
                 yield return AccessTools.Method(typeof(RoomTempTracker), nameof(RoomTempTracker.EqualizeTemperature));
                 yield return AccessTools.Method(typeof(GenTemperature), nameof(GenTemperature.PushHeat), new[] { typeof(IntVec3), typeof(Map), typeof(float) });
                 yield return AccessTools.Method(typeof(GenTemperature), nameof(GenTemperature.EqualizeTemperaturesThroughBuilding));
+                // Flood fills (fog reveal, gas overflow, room/zone fills): the core overload and FloodUnfog's fog border.
+                yield return AccessTools.Method(typeof(FloodFiller), nameof(FloodFiller.FloodFill), new[] { typeof(IntVec3), typeof(Predicate<IntVec3>), typeof(Func<IntVec3, int, bool>), typeof(int), typeof(bool), typeof(IEnumerable<IntVec3>) });
+                yield return AccessTools.Method(typeof(FloodFillerFog), nameof(FloodFillerFog.FloodUnfog));
             }
 
             static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code, MethodBase original)
@@ -46,10 +49,12 @@ namespace OpenWorld
                             load = new CodeInstruction(OpCodes.Ldarg_1);
                         else if (type == typeof(RoomTempTracker) && original.Name == "RegenerateEqualizeCells")
                             load = new CodeInstruction(OpCodes.Ldarg_1);
+                        else if (type == typeof(FloodFillerFog))
+                            load = new CodeInstruction(OpCodes.Ldarg_1);
                         else load = new CodeInstruction(OpCodes.Ldarg_0);
                         load.MoveLabelsFrom(ins).MoveBlocksFrom(ins);
                         yield return load;
-                        if (type == typeof(GasGrid) || type == typeof(MapDrawer))
+                        if (type == typeof(GasGrid) || type == typeof(MapDrawer) || type == typeof(FloodFiller))
                             yield return new CodeInstruction(OpCodes.Ldfld, AccessTools.Field(type, "map"));
                         else if (type == typeof(Fire) || (type == typeof(GenTemperature) && original.Name != nameof(GenTemperature.PushHeat)))
                             yield return new CodeInstruction(OpCodes.Call, AccessTools.PropertyGetter(typeof(Thing), nameof(Thing.Map)));

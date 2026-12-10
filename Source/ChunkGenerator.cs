@@ -288,7 +288,12 @@ namespace OpenWorld
                     {
                         var cell = new IntVec3(Rand.RangeInclusive(rect.minX, rect.maxX), 0, Rand.RangeInclusive(rect.minZ, rect.maxZ));
                         if (!cell.Standable(map) || cell.Roofed(map)) continue;
-                        GenSpawn.Spawn(PawnGenerator.GeneratePawn(kind), cell, map);
+                        // PawnGenerator draws a game-state-dependent number of values; keep it off the chunk's sequence.
+                        Rand.PushState(unchecked((int)Hash(cx * 50 + cell.x - rect.minX, cz * 50 + cell.z - rect.minZ, grid.Seed ^ 977)));
+                        Pawn animal;
+                        try { animal = PawnGenerator.GeneratePawn(kind); }
+                        finally { Rand.PopState(); }
+                        GenSpawn.Spawn(animal, cell, map);
                         break;
                     }
                     budget -= weight;
