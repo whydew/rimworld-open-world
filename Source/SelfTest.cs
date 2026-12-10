@@ -82,6 +82,7 @@ namespace OpenWorld
                     "walk" => SelfTestScripts.Walk(),
                     "perf" => SelfTestScripts.Perf(),
                     "seam" => SelfTestScripts.Seam(),
+                    "gen" => SelfTestScripts.Gen(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
@@ -119,6 +120,124 @@ namespace OpenWorld
 
     public static class SelfTestScripts
     {
+        public static IEnumerable<Func<bool>> Gen()
+        {
+            foreach (var w in WaitForGame()) yield return w;
+            var map = Find.CurrentMap;
+            var window = map.GetComponent<Window>();
+            if (!SelfTest.Check(window.Initialized && map.Size.x == 750 && map.Size.z == 750,
+                "gen: quicktest used the 750x750 OpenWorld start generator")) yield break;
+            var grid = GlobalGrid.Current;
+            var generator = window.Generator;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            SelfTest.Check(Cylinder.On(map) && window.ChunkX.Count == 225 && window.ChunkZ.Count == 225,
+                "gen: torus enabled and all 225 slot owners recorded");
+            foreach (int offset in new[] { 0, 3, 7, 14 })
+            {
+                int x = window.OriginX + offset, z = window.OriginZ + offset;
+                int tile = grid.TileAtChunk(x, z);
+                var biome = Find.WorldGrid[tile].PrimaryBiome;
+                SelfTest.Check(tile >= 0 && tile < Find.WorldGrid.TilesCount && biome != null,
+                    $"gen: chunk ({x},{z}) -> tile {tile} -> biome {biome?.defName}");
+                var center = grid.CellOfTile(tile);
+                SelfTest.Check(grid.TileAtCell(center.x, center.y) == tile, $"gen: tile {tile} centre round-trips through lat/long");
+            }
+            SelfTest.Check(grid.TileAtChunk(0, window.OriginZ) == grid.TileAtChunk(grid.CircumferenceChunks, window.OriginZ),
+                $"gen: cx wraps at circumference {grid.CircumferenceChunks}");
+            SelfTest.Check(grid.IsPolar(-1) && grid.IsPolar(grid.LatitudeChunks) && !grid.IsPolar(grid.LatitudeChunks / 2),
+                $"gen: pole rows outside [{grid.SouthPoleRow},{grid.NorthPoleRow}] are impassable");
+
+            IntVec3 tileBorder = window.StartCell;
+            bool foundBorder = false;
+            for (int index = 0; index < 225; index++)
+            {
+                int cx = window.ChunkX[index], cz = window.ChunkZ[index];
+                var rect = GlobalGrid.SlotRect(cx, cz);
+                var dominant = rect.Cells.GroupBy(c => c.GetTerrain(map)).OrderByDescending(g => g.Count()).First().Key;
+                var key = new IntVec3(cx, 0, cz);
+                SelfTest.Check(generator.AllowedTerrains[key].Contains(dominant),
+                    $"gen: slot ({index % 15},{index / 15}) chunk ({cx},{cz}) dominant {dominant.defName} is in sampled biome terrain/rock/road palette");
+                if (!foundBorder)
+                    foreach (var c in rect)
+                    {
+                        int gx = cx * 50 + c.x - rect.minX, gz = cz * 50 + c.z - rect.minZ;
+                        if (grid.TileAtCell(gx, gz) != grid.TileAtCell(gx + 1, gz) || grid.TileAtCell(gx, gz) != grid.TileAtCell(gx, gz + 1))
+                        { tileBorder = c; foundBorder = true; break; }
+                    }
+            }
+            SelfTest.Check(foundBorder, "gen: window contains a tile border for the close-up screenshot");
+
+            double elevationBorder = 0, elevationInside = 0, fertilityBorder = 0, fertilityInside = 0;
+            int borders = 0, inside = 0;
+            for (int x = window.OriginX * 50; x < (window.OriginX + 15) * 50 - 1; x++)
+                for (int z = window.OriginZ * 50; z < (window.OriginZ + 15) * 50 - 1; z += 5)
+                {
+                    Measure(x, z, x + 1, z, GlobalGrid.Mod(x + 1, 50) == 0);
+                    if (GlobalGrid.Mod(z, 50) == 0) Measure(x, z - 1, x, z, true);
+                    else Measure(x, z, x, z + 1, false);
+                }
+            void Measure(int x, int z, int nx, int nz, bool border)
+            {
+                double e = Math.Abs(generator.Elevation(x, z) - generator.Elevation(nx, nz));
+                double f = Math.Abs(generator.Fertility(x, z) - generator.Fertility(nx, nz));
+                if (border) { elevationBorder += e; fertilityBorder += f; borders++; }
+                else { elevationInside += e; fertilityInside += f; inside++; }
+            }
+            elevationBorder /= Math.Max(1, borders); fertilityBorder /= Math.Max(1, borders);
+            elevationInside /= Math.Max(1, inside); fertilityInside /= Math.Max(1, inside);
+            SelfTest.Check(elevationBorder <= elevationInside * 1.25 + 0.001 && fertilityBorder <= fertilityInside * 1.25 + 0.001,
+                $"gen: continuous fields border/inside mean abs delta elevation={elevationBorder:F5}/{elevationInside:F5} fertility={fertilityBorder:F5}/{fertilityInside:F5} (25% sampling tolerance + .001)");
+            SelfTest.Check(Math.Abs(generator.Elevation(0, 1000) - generator.Elevation(grid.CircumferenceCells, 1000)) < 0.00001f &&
+                Math.Abs(generator.Fertility(0, 1000) - generator.Fertility(grid.CircumferenceCells, 1000)) < 0.00001f,
+                "gen: elevation and fertility also join at planetary longitude wrap");
+
+            // Reuse a non-central, non-edge slot as scratch. Compare to its hash captured before simulation.
+            int testX = window.OriginX + 2, testZ = window.OriginZ + 2;
+            var scratch = GlobalGrid.SlotRect(testX, testZ);
+            var address = new IntVec3(testX, 0, testZ);
+            ulong first = generator.InitialHashes[address];
+            foreach (var t in map.listerThings.AllThings.Where(t => scratch.Contains(t.Position)).ToList()) t.Destroy(DestroyMode.Vanish);
+            generator.Generate(map, testX, testZ, scratch);
+            SelfTest.Check(first == ChunkGenerator.ContentHash(map, scratch), $"gen: deterministic terrain/roof/thing-def+relative-position hash {first:X16}");
+            // Exercise polar content too, then restore the scratch slot for the overview and idle run.
+            foreach (var t in map.listerThings.AllThings.Where(t => scratch.Contains(t.Position)).ToList()) t.Destroy(DestroyMode.Vanish);
+            generator.Generate(map, testX, grid.LatitudeChunks + 1, scratch);
+            SelfTest.Check(scratch.Cells.All(c => c.GetTerrain(map) == TerrainDefOf.Ice && c.GetRoof(map) == RoofDefOf.RoofRockThick &&
+                c.GetEdifice(map)?.def.IsNonResourceNaturalRock == true && !c.Standable(map)), "gen: past-pole chunk is solid rock, thick roof and ice");
+            foreach (var t in map.listerThings.AllThings.Where(t => scratch.Contains(t.Position)).ToList()) t.Destroy(DestroyMode.Vanish);
+            generator.Generate(map, testX, testZ, scratch);
+
+            bool blocked = true;
+            for (int n = 0; n < 750; n++)
+                blocked &= !new IntVec3(window.EastEdge, 0, n).Standable(map) && !new IntVec3(n, 0, window.NorthEdge).Standable(map);
+            SelfTest.Check(blocked, "gen: wrap edge is a complete impassable wall column and wall row");
+            map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            SelfTest.Check(!Reach(map, window.StartCell, new IntVec3(window.EastEdge, 0, window.StartCell.z)) &&
+                !Reach(map, window.StartCell, new IntVec3(window.StartCell.x, 0, window.NorthEdge)), "gen: pathing cannot enter either wrap wall");
+            SelfTest.Check(ThingDefOf.Wall.MakeFog, "gen: wrap walls stop the vanilla fog flood predicate");
+
+            yield return Until(() => map.mapPawns.FreeColonistsSpawned.Count > 0);
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            var centerChunk = GlobalGrid.SlotRect(window.OriginX + 7, window.OriginZ + 7);
+            SelfTest.Check(map.mapPawns.FreeColonistsSpawned.All(p => centerChunk.Contains(p.Position) && p.Position.Standable(map)),
+                $"gen: {map.mapPawns.FreeColonistsSpawned.Count} colonists spawned and standing in the centre chunk");
+            foreach (var w in Screenshot("gen_overview", window.StartCell, 200)) yield return w;
+            foreach (var w in Screenshot("gen_tile_border", tileBorder, 45)) yield return w;
+
+            int ticks0 = Find.TickManager.TicksGame, frames0 = Time.frameCount;
+            var idle = Stopwatch.StartNew();
+            var tickTimes = new List<float>();
+            yield return Until(() => { tickTimes.Add(Find.TickManager.MeanTickTime); return idle.Elapsed.TotalSeconds >= 30; });
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            using (var process = Process.GetCurrentProcess())
+            {
+                process.Refresh();
+                Log.Message($"[OWTEST] perf gen idleSeconds={idle.Elapsed.TotalSeconds:F1} tps={(Find.TickManager.TicksGame - ticks0) / idle.Elapsed.TotalSeconds:F0} msPerTick={tickTimes.Average():F2} fps={(Time.frameCount - frames0) / idle.Elapsed.TotalSeconds:F0} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={process.PrivateMemorySize64 / 1048576} workingSetMB={process.WorkingSet64 / 1048576} mapGenS={SelfTest.MapGenSeconds:F2} thingsPerChunk={map.listerThings.AllThings.Count / 225f:F1}");
+            }
+            SelfTest.Check(Find.TickManager.TicksGame > ticks0, "gen: simulation advanced during 30 seconds idle");
+            SelfTest.Check(SelfTest.Errors == 0, $"gen: no errors logged ({SelfTest.Errors})");
+        }
+
         public static IEnumerable<Func<bool>> Unknown()
         {
             SelfTest.Check(false, $"unknown self-test mode '{SelfTest.Mode}'");
