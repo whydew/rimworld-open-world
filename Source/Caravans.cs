@@ -11,7 +11,7 @@ namespace OpenWorld
     // World controls also run while the window map is hidden by the world view.
     public static class Caravans
     {
-        public static bool Off => Current.Game != null && Cylinder.Map != null && Find.Maps.Contains(Cylinder.Map);
+        public static bool Off => Current.Game != null && Find.Maps.Any(Cylinder.On);
 
         public static bool IsFormCommand(Gizmo gizmo) => gizmo is Command command &&
             (command.tutorTag == "FormCaravan" || command.tutorTag == "ReformCaravan" ||

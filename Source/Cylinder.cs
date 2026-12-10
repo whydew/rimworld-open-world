@@ -11,15 +11,15 @@ namespace OpenWorld
 {
     /// <summary>
     /// Option C spike: makes one map a torus: both x and z wrap for pathing, regions, reachability and rooms.
-    /// The historical class name stays while Ring.cs is still in use. One enabled map at a time.
+    /// All enabled maps share their dimensions.
     /// </summary>
     public static class Cylinder
     {
-        public static Map Map;
-        public static int Width => Map?.Size.x ?? 0;
-        public static int Height => Map?.Size.z ?? 0;
+        static Map[] maps = Array.Empty<Map>();
+        public static int Width => maps.Length == 0 ? 0 : maps[0].Size.x;
+        public static int Height => maps.Length == 0 ? 0 : maps[0].Size.z;
 
-        public static bool On(Map map) => map != null && map == Map;
+        public static bool On(Map map) => map != null && Array.IndexOf(maps, map) >= 0;
         static int Mod(int n, int size) => size > 0 ? (n % size + size) % size : n;
         public static IntVec3 Wrap(IntVec3 c) => new IntVec3(Mod(c.x, Width), c.y, Mod(c.z, Height));
 
@@ -46,13 +46,17 @@ namespace OpenWorld
 
         public static void Enable(Map map)
         {
-            Map = map;
+            maps = maps.Where(m => Find.Maps.Contains(m)).ToArray();
+            if (maps.Any(m => m.Size != map.Size)) throw new InvalidOperationException("Torus maps must share dimensions");
+            if (!On(map)) maps = maps.Concat(new[] { map }).ToArray();
             var connectivity = AccessTools.FieldRefAccess<PathFinderMapData, ConnectivitySource>("connectivity")(map.pathFinder.MapData);
             connectivity.ComputeAll(null);
             AccessTools.Method(typeof(RegionDirtyer), "SetAllDirty").Invoke(map.regionDirtyer, null);
             map.reachability.ClearCache();
             Log.Message($"[OpenWorld] map is now a torus (W={Width}, H={Height})");
         }
+
+        public static void Disable(Map map) => maps = maps.Where(m => m != map).ToArray();
 
         static class Patches
         {
@@ -147,8 +151,10 @@ namespace OpenWorld
                 static void Prefix(ref PathFinderJob __instance, out bool __state)
                 {
                     __state = torusPath;
-                    torusPath = Map != null && __instance.connectivity.Equals(srcData(
-                        pfConnectivity(Map.pathFinder.MapData)).AsReadOnly());
+                    var connectivity = __instance.connectivity;
+                    torusPath = false;
+                    foreach (var m in maps)
+                        if (connectivity.Equals(srcData(pfConnectivity(m.pathFinder.MapData)).AsReadOnly())) { torusPath = true; break; }
                     // Vanilla uses octile distance * 13 * strength. Cap its scale to the minimum movement
                     // cost, so weighted AI heuristics and very fast pawns cannot overestimate a torus path.
                     if (torusPath) __instance.heuristicStrength = Mathf.Min(__instance.heuristicStrength,

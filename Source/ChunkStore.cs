@@ -155,6 +155,7 @@ namespace OpenWorld
         /// <summary>Unloads several snapshots with one batched removal: each BatchRemoval pass scans whole-map lists.</summary>
         public static void UnloadMany(Map map, IList<ChunkSnapshot> snapshots, bool metadata = true)
         {
+            if (snapshots.Count == 0) return;
             var phase = System.Diagnostics.Stopwatch.StartNew();
             if (metadata) foreach (var s in snapshots) s.UnloadMetadata(map);
             foreach (var s in snapshots) s.UnloadPlans(map);
@@ -250,6 +251,7 @@ namespace OpenWorld
         public void Restore(Map map, bool metadata = true)
         {
             using var scope = new SnapshotScope();
+            RemapMembership(map); RemapBills(map);
             RestoreGrids(map);
             using (new SnapshotScope())
                 foreach (var t in Things.OrderBy(t => t is Building ? 0 : t.def.category == ThingCategory.Item ? 2 : 1))
@@ -298,6 +300,69 @@ namespace OpenWorld
                 }
             }
             foreach (var m in TerrainTimers) map.tempTerrain.QueueRemoveTerrain(Cells[m.Cells[0]], Find.TickManager.TicksGame + m.Id);
+        }
+
+        public void RemapMembership(Map map)
+        {
+            foreach (var m in Zones)
+            {
+                if (map.zoneManager.AllZones.Any(z => z.ID == m.Id)) continue;
+                var source = Find.Maps.SelectMany(m => m.zoneManager.AllZones).FirstOrDefault(z => z.ID == m.Id);
+                if (source != null) m.Id = Twin(source, map).ID;
+            }
+            foreach (var m in Areas)
+            {
+                if (map.areaManager.AllAreas.Any(a => a.ID == m.Id)) continue;
+                var source = Find.Maps.SelectMany(m => m.areaManager.AllAreas).FirstOrDefault(a => a.ID == m.Id);
+                if (source != null) { var twin = Twin(source, map); if (twin != null) m.Id = twin.ID; }
+            }
+        }
+        void RemapBills(Map map)
+        {
+            ISlotGroup Group(ISlotGroup group) => group is SlotGroup slot && slot.parent is Zone_Stockpile zone && zone.Map != map
+                ? ((Zone_Stockpile)Twin(zone, map)).slotGroup : group;
+            foreach (var giver in Things.OfType<IBillGiver>())
+                foreach (var bill in giver.BillStack.Bills.OfType<Bill_Production>())
+                {
+                    var store = bill.GetSlotGroup(); var twin = Group(store);
+                    if (store != twin) bill.SetStoreMode(bill.GetStoreMode(), twin);
+                    bill.SetIncludeGroup(Group(bill.GetIncludeSlotGroup()));
+                }
+        }
+        public static Zone Twin(Zone source, Map map)
+        {
+            var twin = map.zoneManager.AllZones.FirstOrDefault(z => z.GetType() == source.GetType() && z.RenamableLabel == source.RenamableLabel);
+            if (twin != null) return twin;
+            if (source is Zone_Stockpile stock)
+            {
+                var created = new Zone_Stockpile(StorageSettingsPreset.DefaultStockpile, map.zoneManager);
+                created.settings.CopyFrom(stock.settings); twin = created;
+            }
+            else if (source is Zone_Growing growing)
+            {
+                var created = new Zone_Growing(map.zoneManager); created.SetPlantDefToGrow(growing.GetPlantDefToGrow()); created.allowSow = growing.allowSow; created.allowCut = growing.allowCut; twin = created;
+            }
+            else if (source is Zone_Fishing) twin = new Zone_Fishing(map.zoneManager);
+            else throw new InvalidOperationException("Unsupported zone twin: " + source.GetType());
+            twin.label = source.RenamableLabel; twin.color = source.color; map.zoneManager.RegisterZone(twin); return twin;
+        }
+        public static Area Twin(Area source, Map map)
+        {
+            var twin = map.areaManager.AllAreas.FirstOrDefault(a => a.GetType() == source.GetType() && (!(a is Area_Allowed) || a.Label == source.Label));
+            if (twin == null && source is Area_Allowed && map.areaManager.TryMakeNewAllowed(out var allowed)) { allowed.SetLabel(source.Label); allowed.SetColor(source.Color); twin = allowed; }
+            return twin;
+        }
+        public static void RewriteStore(Map from, Map to)
+        {
+            var zones = from.zoneManager.AllZones.ToDictionary(z => z.ID, z => Twin(z, to).ID);
+            var areas = from.areaManager.AllAreas.Select(a => (source: a, twin: Twin(a, to))).Where(p => p.twin != null).ToDictionary(p => p.source.ID, p => p.twin.ID);
+            foreach (var snapshot in ChunkStore.Current.Snapshots)
+            {
+                foreach (var m in snapshot.Zones) if (zones.TryGetValue(m.Id, out int id)) m.Id = id;
+                foreach (var m in snapshot.Areas) if (areas.TryGetValue(m.Id, out int id)) m.Id = id;
+                snapshot.RemapBills(to);
+                snapshot.Plans.RemoveAll(m => !to.planManager.AllPlans.Any(p => planId(p) == m.Id));
+            }
         }
 
         // TerrainRemoveTick is internal in 1.7, so box queue entries only while unloading a chunk.
