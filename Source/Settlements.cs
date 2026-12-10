@@ -13,11 +13,12 @@ namespace OpenWorld
     public static class Settlements
     {
         public static bool Generating;
+        public static CellRect Chunk;
         static int seed, sequence;
         public static int NextSeed() => unchecked(seed + ++sequence * 176681);
         public static void Generate(Map map, int x, int z, CellRect chunk)
         {
-            var destination = Destinations.Current.At(new IntVec3(x, 0, z)).FirstOrDefault(d => d.Settlement?.Faction != null);
+            var destination = Destinations.Current.At(new IntVec3(x, 0, z)).FirstOrDefault(d => d.Settlement?.Faction != null && !d.Settlement.Destroyed);
             if (destination == null) return;
             var timer = Stopwatch.StartNew(); var faction = destination.Settlement.Faction;
             seed = unchecked(GlobalGrid.Current.Seed ^ GlobalGrid.Mod(x, GlobalGrid.Current.CircumferenceChunks) * 73856093 ^ z * 19349663); sequence = 0;
@@ -27,7 +28,7 @@ namespace OpenWorld
             try
             {
                 using var scope = new SnapshotScope();
-                Generating = true;
+                Generating = true; Chunk = chunk;
                 BaseGen.globalSettings = new GlobalSettings { map = map, minBuildings = 1, minBarracks = 1, minThroneRooms = faction == Faction.OfEmpire ? 1 : 0 };
                 BaseGen.symbolStack = new SymbolStack(); MapGenerator.SetVar("UsedRects", new List<CellRect>());
                 int width = Rand.RangeInclusive(34, 38), height = Rand.RangeInclusive(34, 38);
@@ -59,6 +60,24 @@ namespace OpenWorld
     static class Patch_SettlementSeed
     {
         static bool Prefix(ref int __result) { if (!Settlements.Generating) return true; __result = Settlements.NextSeed(); return false; }
+    }
+    // Vanilla falls back to random cells across the whole map when the rooms are full; keep loot inside the chunk and drop the rest.
+    [HarmonyPatch(typeof(MapGenUtility), nameof(MapGenUtility.GenerateLoot), typeof(Map), typeof(CellRect), typeof(IList<Thing>), typeof(bool))]
+    static class Patch_SettlementLoot
+    {
+        static bool Prefix(Map map, CellRect rect, IList<Thing> things, bool requiresRoof)
+        {
+            if (!Settlements.Generating) return true;
+            var cells = rect.Cells.Where(c => Settlements.Chunk.Contains(c) && c.GetFirstItem(map) == null && c.Standable(map) && (!requiresRoof || c.Roofed(map)) && !c.GetRoom(map).PsychologicallyOutdoors).ToList();
+            while (cells.Count > 0 && things.Count > 0)
+            {
+                int i = Rand.Range(0, cells.Count); var cell = cells[i]; cells.RemoveAt(i);
+                int j = Rand.Range(0, things.Count); var thing = things[j]; things.RemoveAt(j);
+                GenSpawn.Spawn(thing, cell, map); thing.SetForbidden(true, false);
+            }
+            foreach (var thing in things) if (!thing.Destroyed) thing.Destroy();
+            things.Clear(); return false;
+        }
     }
     [HarmonyPatch(typeof(SymbolResolver_EnsureCanReachMapEdge), nameof(SymbolResolver_EnsureCanReachMapEdge.Resolve))]
     static class Patch_SettlementMapEdge { static bool Prefix() => !Settlements.Generating; }

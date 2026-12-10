@@ -234,9 +234,10 @@ namespace OpenWorld
             if (Travellers(w).Any(p => p.carryTracker?.CarriedThing is Pawn)) throw new InvalidOperationException("A traveller is carrying a pawn");
             var timer = Stopwatch.StartNew(); bool viewed = Find.CurrentMap == w.map;
             var receivers = All.Where(other => other != w).ToList();
+            // Lift the wrap edge first: it can stash an animal of the group.
+            w.RemoveWrapEdge(); foreach (var other in receivers) other.RemoveWrapEdge();
             var pawns = Travellers(w).Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
             foreach (var p in pawns) Despawn(p.pawn);
-            w.RemoveWrapEdge(); foreach (var other in receivers) other.RemoveWrapEdge();
             var addresses = Evacuate(w, receivers);
             w.map.fogGrid.Refog(new CellRect(0, 0, 750, 750));
             Generate(w, arrivalChunk);
@@ -255,9 +256,13 @@ namespace OpenWorld
             foreach (var other in receivers) { other.PlaceWrapEdge(); other.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Handover.Reveal(other, addresses.Where(c => other.InRange(c.x, c.z))); }
             w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
             var center = GlobalGrid.SlotRect(arrivalChunk.x, arrivalChunk.z).CenterCell;
-            // An occupied foreign arrival slot stays with its group until the normal merge; land on the nearest owned ground.
-            var cells = Addresses(w).Where(c => w.Owns(c.x, c.z)).SelectMany(c => GlobalGrid.SlotRect(c.x, c.z).Cells)
-                .Where(c => c.Standable(w.map)).OrderBy(c => c.DistanceToSquared(center)).Take(Math.Max(1, pawns.Count)).ToList();
+            // An occupied foreign arrival slot stays with its group until the normal merge; land on the nearest owned open ground,
+            // all in one outdoor district (not a sealed pocket or a building), so the group can reach each other.
+            var open = Addresses(w).Where(c => w.Owns(c.x, c.z)).SelectMany(c => GlobalGrid.SlotRect(c.x, c.z).Cells)
+                .Where(c => c.Standable(w.map) && c.GetEdifice(w.map) == null && c.GetDistrict(w.map) is District d && d.CellCount >= 100 && d.Room.PsychologicallyOutdoors)
+                .OrderBy(c => c.DistanceToSquared(center)).ToList();
+            var district = open.FirstOrDefault().GetDistrict(w.map);
+            var cells = open.Count == 0 ? new List<IntVec3>() : open.Where(c => c.GetDistrict(w.map) == district).Take(Math.Max(1, pawns.Count)).ToList();
             if (cells.Count == 0)
             {
                 var owned = Addresses(w).Where(c => w.Owns(c.x, c.z)).OrderBy(c => Distance(c, arrivalChunk)).First();

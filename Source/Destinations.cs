@@ -27,7 +27,7 @@ namespace OpenWorld
     {
         public static Destinations Current => Verse.Current.Game.GetComponent<Destinations>();
         public List<Destination> Entries = new List<Destination>();
-        bool built;
+        int reconciled = -1;
         Dictionary<IntVec3, List<Destination>> byChunk;
         public Destinations(Game game) { }
         public static IntVec3 Address(PlanetTile tile)
@@ -37,13 +37,22 @@ namespace OpenWorld
         static IntVec3 Canonical(IntVec3 c) => new IntVec3(GlobalGrid.Mod(c.x, GlobalGrid.Current.CircumferenceChunks), 0, c.z);
         public void Ensure()
         {
-            if (!built)
+            // Settlements are destroyed or founded and landmarks removed during play: reconcile hourly, keeping discovery.
+            if (reconciled < 0 || Find.TickManager.TicksGame - reconciled >= 2500)
             {
-                foreach (var s in Find.WorldObjects.Settlements.Where(s => s.Faction != null && s.Faction != Faction.OfPlayer && s.Tile.Layer == Find.WorldGrid.Surface))
+                reconciled = Find.TickManager.TicksGame;
+                var settlements = Find.WorldObjects.Settlements.Where(s => s.Faction != null && s.Faction != Faction.OfPlayer && s.Tile.Layer == Find.WorldGrid.Surface).ToList();
+                var landmarks = Find.World.landmarks.landmarks.Where(p => p.Key.Layer == Find.WorldGrid.Surface).ToDictionary(p => p.Key.tileId, p => p.Value);
+                var live = new HashSet<Settlement>(settlements);
+                int before = Entries.Count;
+                Entries.RemoveAll(d => !d.Landing && (d.Settlement != null ? !live.Contains(d.Settlement) : !landmarks.ContainsKey(d.Tile)));
+                var known = new HashSet<Settlement>(Entries.Where(d => d.Settlement != null).Select(d => d.Settlement));
+                var knownTiles = new HashSet<int>(Entries.Where(d => d.Settlement == null && !d.Landing).Select(d => d.Tile));
+                foreach (var s in settlements.Where(s => !known.Contains(s)))
                     Add(new Destination { Name = s.Label, Tile = s.Tile.tileId, Chunk = Address(s.Tile), Settlement = s });
-                foreach (var p in Find.World.landmarks.landmarks.Where(p => p.Key.Layer == Find.WorldGrid.Surface))
-                    Add(new Destination { Name = p.Value.name, Tile = p.Key.tileId, Chunk = Address(p.Key) });
-                built = true;
+                foreach (var p in landmarks.Where(p => !knownTiles.Contains(p.Key)))
+                    Add(new Destination { Name = p.Value.name, Tile = p.Key, Chunk = Address(new PlanetTile(p.Key, Find.WorldGrid.Surface)) });
+                if (Entries.Count != before) byChunk = null;
             }
             if (byChunk == null) byChunk = Entries.GroupBy(d => Canonical(d.Chunk)).ToDictionary(g => g.Key, g => g.ToList());
         }
@@ -74,7 +83,7 @@ namespace OpenWorld
         }
         public override void ExposeData()
         {
-            Scribe_Values.Look(ref built, "built"); Scribe_Collections.Look(ref Entries, "destinations", LookMode.Deep);
+            Scribe_Collections.Look(ref Entries, "destinations", LookMode.Deep);
             if (Scribe.mode == LoadSaveMode.PostLoadInit) { Entries ??= new List<Destination>(); byChunk = null; }
         }
         [DebugAction("Open World", "Discover all destinations", allowedGameStates = AllowedGameStates.PlayingOnMap)]
