@@ -1,10 +1,9 @@
 # Runs the in-game self-test: launches RimWorld with -quicktest -openWorldSelfTest=<mode> -openWorldSize=<n>,
 # waits for "[OWTEST] DONE", then prints the [OWTEST] lines and any errors. Your mod list is backed up and restored.
 #
-#   powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode walk [-Size 750] [-OutDir <dir>]
-#   powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode perf -Size 1500 -OutDir <dir>
+#   powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode chunks -OutDir maintenance\2026-12-09\m1-snapshots\run
 #
-# Modes: walk (two pawns walk east through slot recycles and across the map seam), perf (TPS and memory),
+# Modes: chunks (four-direction recycling, exact snapshots, straggler rule, save/load and perf),
 #        seam (neighbour systems on x/z seams, pathing/rooms/walking on x/z/corner, corner drawing FPS),
 #        player (caravan/edge-exit controls absent; follow camera across x/z seams and toggle off),
 #        gen (our 750x750 start window: tile lookup, biomes, determinism, continuity, poles, wrap walls, idle perf).
