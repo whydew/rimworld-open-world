@@ -9,6 +9,7 @@
 #        seam (neighbour systems on x/z seams, pathing/rooms/walking on x/z/corner, corner drawing FPS),
 #        player (caravan/edge-exit controls absent; follow camera across x/z seams and toggle off),
 #        catchup (ten-day stored-chunk growth, rot, deterioration, fuel, batteries, age and temperature),
+#        away (stored outpost raids, reports, controls and deterministic outcomes),
 #        recycle (six forced recycles in place: fast perf check of the 1 s recycle budget),
 #        gen (our 750x750 start window: tile lookup, biomes, determinism, continuity, poles, wrap walls, idle perf).
 #   powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode gen -OutDir maintenance\2026-12-09\m1-gen\run

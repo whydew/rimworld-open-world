@@ -101,6 +101,7 @@ namespace OpenWorld
                     "chunks" => SelfTestScripts.Chunks(),
                     "recycle" => SelfTestScripts.RecyclePerf(),
                     "catchup" => SelfTestScripts.Catchup(),
+                    "away" => SelfTestScripts.Away(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
@@ -699,6 +700,7 @@ namespace OpenWorld
         }
         public static IEnumerable<Func<bool>> Catchup()
         {
+            AwayEvents.Enabled = false;
             foreach (var wait in WaitForGame()) yield return wait;
             var map = Find.CurrentMap; var window = map.GetComponent<Window>();
             if (!SelfTest.Check(window.Initialized && window.Group.Count > 0, "catchup: start window and group")) yield break;
@@ -812,6 +814,7 @@ namespace OpenWorld
             for (int i = 0; i < group.Count; i++) Teleport(group[i], positions[i]);
             SelfTest.Info($"perf catchup ms={catchupMs:F2} things={things} gcMB={GC.GetTotalMemory(false) / 1048576}");
             SelfTest.Check(SelfTest.Errors == 0, $"catchup: zero red errors ({SelfTest.Errors})");
+            AwayEvents.Enabled = true;
         }
 
         // Fast perf check: six forced recycles in place (no walking): three onto new ground, three back onto snapshots.

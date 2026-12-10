@@ -120,6 +120,7 @@ namespace OpenWorld
                 if (battery != null) { battery.DrawPower(Math.Min(battery.StoredEnergy, 5f * CompPower.WattsToWattDaysPerTick * elapsed)); batteries++; }
             }
             if (SelfTest.Enabled) SelfTest.Info($"catchup chunk=({snapshot.X},{snapshot.Z}) elapsedDays={elapsed / 60000f:F2} meanTemp={meanTemp:F2} plants={plants} grown={grown} rotted={rotted} deteriorated={deteriorated} fuel={fuel} batteries={batteries} animals={animals} ms={timer.Elapsed.TotalMilliseconds:F2}");
+            AwayEvents.Resolve(map, snapshot, elapsed);
         }
     }
 }
