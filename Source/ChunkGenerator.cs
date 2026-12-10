@@ -235,7 +235,10 @@ namespace OpenWorld
                     if (polar || (!clearRock && elevation > 0.7f)) { GenSpawn.Spawn(rock, cell, map); PhaseMs[2] += Lap(); continue; }
                     if (!terrain.passability.Equals(Traversability.Impassable) && terrain.fertility > 0 && !cell.Roofed(map) && Rand.Value < biome.plantDensity * data.PlantDensityFactor * terrain.fertility)
                     {
-                        var plants = biome.AllWildPlants.Where(p => p.plant.fertilityMin <= terrain.fertility && !p.plant.cavePlant).ToList();
+                        // As vanilla CanEverPlantAt (chunks are never polluted): a wild plant off its terrain tags or pollution dies, and each death scans whole-map lists.
+                        var plants = biome.AllWildPlants.Where(p => p.plant.fertilityMin <= terrain.fertility && !p.plant.cavePlant && !p.plant.RequiresPollution &&
+                            (p.plant.WildTerrainTags.Count == 0 || p.plant.WildTerrainTags.Overlaps(terrain.tags.OrElseEmptyEnumerable())) &&
+                            (p.plant.terrainBlacklist == null || !p.plant.terrainBlacklist.Contains(terrain))).ToList();
                         if (plants.Count > 0)
                         {
                             var def = plants.RandomElementByWeight(p => biome.CommonalityOfPlant(p));

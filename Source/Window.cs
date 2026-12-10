@@ -60,7 +60,8 @@ namespace OpenWorld
         }
         public void UpdateWindow()
         {
-            var cells = Group.Select(p => GlobalCell(p.Position)).ToList();
+            // Loaders hold the window like colonists, so a chain of loaders linked to the group is never recycled away.
+            var cells = Windows.Anchors(this).Select(p => GlobalCell(p.Position)).ToList();
             if (cells.Count == 0) return;
             int circumference = GlobalGrid.Current.CircumferenceChunks;
             var xs = cells.Select(c => GlobalGrid.Mod(GlobalGrid.FloorDiv(c.x, 50), circumference)).OrderBy(x => x).ToList();
@@ -97,7 +98,8 @@ namespace OpenWorld
             for (int i = 0; i < 15; i++) leaving.Add(dx != 0
                 ? new IntVec3(dx > 0 ? OriginX : OriginX + 14, 0, OriginZ + i)
                 : new IntVec3(OriginX + i, 0, dz > 0 ? OriginZ : OriginZ + 14));
-            if (Group.Any(p => leaving.Any(c => GlobalGrid.SlotRect(c.x, c.z).Contains(p.Position)))) { WarnSpread(); return null; }
+            var anchors = Windows.Anchors(this);
+            if (anchors.Any(p => leaving.Any(c => GlobalGrid.SlotRect(c.x, c.z).Contains(p.Position)))) { WarnSpread(); return null; }
             int nextEast = GlobalGrid.Mod((OriginX + dx + 15) * 50 - 1, 750);
             int nextNorth = GlobalGrid.Mod((OriginZ + dz + 15) * 50 - 1, 750);
             if (Group.Any(p => p.Position.x == nextEast || p.Position.z == nextNorth)) { WarnSpread(); return null; }
