@@ -23,3 +23,4 @@
 | `gen` | `-Parallel 3 -NoPerf` | ~2.5 min | 63.1s | 249 / 0 / 0 | True |
 | `player` | `-Parallel 3 -NoPerf` | ~2 min | 48.5s | 134 / 0 / 0 | True |
 | `droppods` | `-Parallel 3 -NoPerf` | ~1.5 min | 42.5s | 3 / 0 / 0 | True |
+- 2026-12-11 (orchestrator): with the default 550² window, timing budgets reported as INFO under -NoPerf, and the 550² fixture fixes, the full 13-mode suite is clean: 276 s at -Parallel 4, 214 s at -Parallel 7 (`maintenance/2026-12-11/suite550c`, `suite550p7`).
