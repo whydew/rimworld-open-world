@@ -33,17 +33,6 @@ namespace OpenWorld
             var choices = destinations.Entries.Where(d => !d.Landing && Windows.Distance(d.Chunk, w.Center) > 15).OrderByDescending(Difference).ToList();
             var contrast = choices.FirstOrDefault(d => d.Settlement == null && Difference(d) >= 10) ?? choices.FirstOrDefault();
             FidelityClimate(w, "start"); TravelInvariant("start", "fidelity");
-            if (!SelfTest.Check(contrast != null, "fidelity: climate contrast destination exists")) yield break;
-            destinations.Discover(contrast);
-            var oldWeather = w.map.weatherManager.curWeather;
-            SelfTest.Info($"fidelity: travelling to {contrast.Name} tile={contrast.Tile} averageTempDifference={Difference(contrast):F1}");
-            Windows.Relocate(w, contrast.Arrival, contrast);
-            yield return () => !Loading.Busy;
-            w = group[0].Map.GetComponent<Window>(); w.AutoMove = false;
-            FidelityClimate(w, "fast travel");
-            SelfTest.Check(w.map.Biome.baseWeatherCommonalities.Any(r => r.weather == w.map.weatherManager.curWeather && r.commonality > 0) ||
-                oldWeather != w.map.weatherManager.curWeather, "fidelity: new biome has valid current weather or started new weather");
-            TravelInvariant("fast travel", "fidelity");
             var tiles = new List<int> { w.map.Tile.tileId }; int recycles = w.Recycles, seen = recycles;
             w.AutoMove = true; w.WalkGroup(1, 0, 6, group); var walking = Stopwatch.StartNew();
             yield return Until(() =>
@@ -59,8 +48,20 @@ namespace OpenWorld
             SelfTest.Info("fidelity: walking tile sequence=" + string.Join(",", tiles));
             SelfTest.Check(w.Recycles - recycles >= 3, "fidelity: walk recentred at least three times");
             SelfTest.Check(tiles.Distinct().Count() > 1, "fidelity: climate tile changed while walking"); TravelInvariant("walk", "fidelity");
+            if (!SelfTest.Check(contrast != null, "fidelity: climate contrast destination exists")) yield break;
+            destinations.Discover(contrast);
+            var oldWeather = w.map.weatherManager.curWeather;
+            SelfTest.Info($"fidelity: travelling to {contrast.Name} tile={contrast.Tile} averageTempDifference={Difference(contrast):F1}");
+            Windows.Relocate(w, contrast.Arrival, contrast);
+            yield return () => !Loading.Busy;
+            w = group[0].Map.GetComponent<Window>(); w.AutoMove = false;
+            FidelityClimate(w, "fast travel");
+            SelfTest.Check(w.map.Biome.baseWeatherCommonalities.Any(r => r.weather == w.map.weatherManager.curWeather && r.commonality > 0) ||
+                oldWeather != w.map.weatherManager.curWeather, "fidelity: new biome has valid current weather or started new weather");
+            TravelInvariant("fast travel", "fidelity");
             var landmark = destinations.Entries.Where(d => !d.Landing && d.Settlement == null && !ChunkStore.Current.BuiltLandmarks.Contains(d.Tile) &&
-                Landmarks.Area(d.Tile).All(c => !Landmarks.Generated(c))).OrderBy(d => Windows.Distance(d.Chunk, w.Center)).FirstOrDefault();
+                Landmarks.Area(d.Tile).All(c => !Landmarks.Generated(c))).OrderBy(d => Find.World.landmarks[new PlanetTile(d.Tile, Find.WorldGrid.Surface)]?.def.mutatorChances.Any(m => m.mutator.Worker is TileMutatorWorker_Lake) == true ? 0 : 1)
+                .ThenBy(d => Windows.Distance(d.Chunk, w.Center)).FirstOrDefault();
             if (!SelfTest.Check(landmark != null, "fidelity: fresh landmark destination exists")) yield break;
             destinations.Discover(landmark);
             int buildsBefore = Landmarks.Builds.TryGetValue(landmark.Tile, out int oldBuilds) ? oldBuilds : 0;
