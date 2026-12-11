@@ -117,6 +117,7 @@ namespace OpenWorld
                     {
                         summarizing = true;
                         script.Dispose();
+                        Patch_ReleaseRemovedMap.ReportLeaks();
                         script = PerfProbe.Summary(SelfTest.Mode).GetEnumerator();
                         return;
                     }
