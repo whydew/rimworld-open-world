@@ -70,6 +70,9 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | 2026-12-11 | 11 | When a map is removed, static `Dictionary<Map,…>` caches in Assembly-CSharp are swept, plus `WorkGiver_TakeToPen`, `StudyManager.studiableThingsCache` and `Windows.LastBuilt`, so the removed map can be collected. Caches held by other mods aren't swept. | `Source/MapRelease.cs` |
 | 2026-12-11 | 11 | Vanilla `PathFinder`'s idle native pools on window maps are trimmed to 16 entries per pool every 250 ticks (a burst of ~300 requests pinned ~2.6 GB on a 750² map). | `Source/PathPoolTrim.cs` |
 | 2026-12-11 | 11 | Tick cost rises with game age as wild plants reach their lifespan (from about tick 20,000; each death scans whole-map lists). Vanilla's baseline probe runs at tick ~7,000, before that; TPS parity is judged at equal game age with `-openWorldProbeAtTick`, and the per-mode default probe is kept. | `docs/milestone-11-results.md` |
+| 2026-12-11 | 12 | The mod is named "Open World", version 0.1.0, with a description that calls it an early prototype without save compatibility between versions. The `packageId` stays `matt.openworld`. | `About/About.xml` |
+| 2026-12-11 | 12 | The banner and icon are original flat art (title, chunk grid, road to the horizon) in teal and gold, with the subtitle "Walk to the horizon". | `About/Preview.png`, `About/ModIcon.png` |
+| 2026-12-11 | 12 | The README doubles as the Workshop page as-is (Markdown, to be converted to Steam BBCode when uploading). It doesn't cover adding the mod to an existing save, since the code doesn't define that case. | `README.md` |
 
 ## Decisions from review (2026-12-10)
 
