@@ -11,6 +11,7 @@ namespace OpenWorld
     {
         public static bool Enabled = true;
         public static float ChancePerDay = .04f;
+        public static float BuildingHitChance = .5f, DamageMultiplier = 1f, ItemStealChance = .5f;
         public sealed class Report : IExposable
         {
             public int X, Z, Days, BuildingsDamaged, BuildingsDestroyed, StacksStolen, ItemsStolen, MapId;
@@ -47,8 +48,8 @@ namespace OpenWorld
                 {
                     // Draw every decision before changing anything: destroying a building spends Rand on its leavings.
                     var items = things.Where(t => t.def.EverHaulable && !(t is Pawn) && !(t is Corpse) && !(t is Building) && !(t is Plant)).ToList();
-                    var hits = buildings.Select(b => Rand.Value < .5f ? Rand.Range(.2f, 1.2f) : 0f).ToList();
-                    var stolen = items.Where(t => Rand.Value < .5f).ToList();
+                    var hits = buildings.Select(b => Rand.Value < BuildingHitChance ? Rand.Range(.2f, 1.2f) * DamageMultiplier : 0f).ToList();
+                    var stolen = items.Where(t => Rand.Value < ItemStealChance).ToList();
                     Rand.PopState(); popped = true;
                     for (int i = 0; i < buildings.Count; i++)
                     {

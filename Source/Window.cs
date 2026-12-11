@@ -459,10 +459,39 @@ namespace OpenWorld
 
     public class OpenWorldMod : Mod
     {
+        readonly OpenWorldSettings settings;
         public OpenWorldMod(ModContentPack content) : base(content)
         {
+            settings = GetSettings<OpenWorldSettings>();
             new Harmony("matt.openworld").PatchAll(typeof(OpenWorldMod).Assembly);
             Log.Message($"[OpenWorld] GC server={System.Runtime.GCSettings.IsServerGC} concurrent={AppContext.GetData("System.GC.Concurrent") ?? "default"} latency={System.Runtime.GCSettings.LatencyMode}");
+        }
+        public override string SettingsCategory() => "Open World";
+        public override void WriteSettings() { if (!SelfTest.Enabled) base.WriteSettings(); }
+        public override void DoSettingsWindowContents(UnityEngine.Rect inRect)
+        {
+            var listing = new Listing_Standard(); listing.Begin(inRect);
+            listing.CheckboxLabeled("Raids on outposts while away", ref AwayEvents.Enabled);
+            listing.Label($"Raid chance per day: {AwayEvents.ChancePerDay:P0}");
+            AwayEvents.ChancePerDay = listing.Slider(AwayEvents.ChancePerDay, 0, .25f);
+            listing.Label($"Building hit chance: {AwayEvents.BuildingHitChance:P0}");
+            AwayEvents.BuildingHitChance = listing.Slider(AwayEvents.BuildingHitChance, 0, 1);
+            listing.Label($"Damage multiplier: {AwayEvents.DamageMultiplier:F2}x");
+            AwayEvents.DamageMultiplier = listing.Slider(AwayEvents.DamageMultiplier, 0, 2);
+            listing.Label($"Item steal chance: {AwayEvents.ItemStealChance:P0}");
+            AwayEvents.ItemStealChance = listing.Slider(AwayEvents.ItemStealChance, 0, 1);
+            listing.End();
+        }
+    }
+    public sealed class OpenWorldSettings : ModSettings
+    {
+        public override void ExposeData()
+        {
+            Scribe_Values.Look(ref AwayEvents.Enabled, "awayRaids", true);
+            Scribe_Values.Look(ref AwayEvents.ChancePerDay, "raidChancePerDay", .04f);
+            Scribe_Values.Look(ref AwayEvents.BuildingHitChance, "buildingHitChance", .5f);
+            Scribe_Values.Look(ref AwayEvents.DamageMultiplier, "damageMultiplier", 1f);
+            Scribe_Values.Look(ref AwayEvents.ItemStealChance, "itemStealChance", .5f);
         }
     }
     public static class OpenWorldDebugActions

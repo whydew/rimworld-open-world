@@ -9,7 +9,7 @@ using Verse;
 
 namespace OpenWorld
 {
-    public static class CatchUp
+    public static partial class CatchUp
     {
         public static bool Enabled = true;
         static readonly Action<Plant> checkMakeLeafless = AccessTools.MethodDelegate<Action<Plant>>(AccessTools.Method(typeof(Plant), "CheckMakeLeafless"));
@@ -18,6 +18,13 @@ namespace OpenWorld
         public static void Apply(Map map, ChunkSnapshot snapshot, int elapsed)
         {
             if (!Enabled || elapsed <= 0) return;
+            Rand.PushState(Gen.HashCombineInt(Gen.HashCombineInt(snapshot.X, snapshot.Z), snapshot.UnloadTick));
+            try { ApplySeeded(map, snapshot, elapsed); }
+            finally { Rand.PopState(); }
+        }
+
+        static void ApplySeeded(Map map, ChunkSnapshot snapshot, int elapsed)
+        {
             var timer = Stopwatch.StartNew();
             int tile = GlobalGrid.Current.TileAtChunk(snapshot.X, snapshot.Z);
             // A gap of a year or more samples one whole year (the annual mean); shorter gaps sample the gap itself.
@@ -25,7 +32,8 @@ namespace OpenWorld
             int span = Math.Min(elapsed, GenDate.TicksPerYear);
             int samples = Mathf.Clamp(span / 60000, 1, 24);
             var temperatures = new float[samples];
-            float meanTemp = 0, meanRot = 0;
+            var snowRates = new float[samples];
+            float meanTemp = 0, meanRot = 0, meanRain = 0, meanSun = 0;
             for (int i = 0; i < samples; i++)
             {
                 // Include both endpoints; a one-sample gap uses its midpoint.
@@ -33,6 +41,11 @@ namespace OpenWorld
                 float temp = GenTemperature.GetTemperatureFromSeasonAtTile(snapshot.UnloadTick + offset + Find.TickManager.gameStartAbsTick, tile);
                 temperatures[i] = temp; meanTemp += temp / samples;
                 meanRot += GenTemperature.RotRateAtTemperature(temp) / samples;
+                int tick = snapshot.UnloadTick + offset + Find.TickManager.gameStartAbsTick;
+                var weather = ExpectedWeather(tile, temp, GenDate.DaysPassedSinceSettle - (Find.TickManager.TicksGame - snapshot.UnloadTick - offset) / 60000f);
+                snowRates[i] = weather.snow; meanRain += weather.rain / samples;
+                for (int hour = 0; hour < 24; hour++) meanSun += GenCelestial.CelestialSunGlow(tile, tick - tick % 60000 + hour * 2500) / (24 * samples);
+                if (SelfTest.Enabled && SelfTest.Mode == "catchup") SelfTest.Info($"catchup: weather chunk=({snapshot.X},{snapshot.Z}) sample={i} temp={temp:F3} rain={weather.rain:F4} snow={weather.snow:F4}");
             }
             float outdoor = GenTemperature.GetTemperatureFromSeasonAtTile(Find.TickManager.TicksAbs, tile);
             // Only rooms wholly inside this chunk: a room reaching into loaded chunks kept running (coolers, heaters).
@@ -44,6 +57,7 @@ namespace OpenWorld
                     room.Temperature = Mathf.Lerp(room.Temperature, outdoor, 1f - (float)Math.Exp(-elapsed / 30000.0));
             }
             int plants = 0, grown = 0, rotted = 0, deteriorated = 0, fuel = 0, batteries = 0, animals = 0;
+            ApplyPower(map, snapshot, cellSet, elapsed, meanSun);
             var growthFactors = new Dictionary<ThingDef, float>();
             foreach (var thing in snapshot.Things)
             {
@@ -97,11 +111,11 @@ namespace OpenWorld
                 // As vanilla SteadyEnvironmentEffects.TryDoDeteriorate: the thing itself, plus a corpse's worn apparel.
                 bool roofed = thing.Position.Roofed(map), outdoors = thing.GetRoom()?.UsesOutdoorTemperature ?? false;
                 var terrain = thing.Position.GetTerrain(map);
-                // The current rain multiplies the rate by up to 5; weather while away is unknown, so divide it out.
                 float rain = roofed ? 1f : Mathf.Lerp(1f, 5f, map.weatherManager.RainRate);
                 bool Deteriorate(Thing t)
                 {
-                    int damage = Mathf.FloorToInt(SteadyEnvironmentEffects.FinalDeteriorationRate(t, roofed, outdoors, terrain) / rain * elapsed / 60000f);
+                    float weatherFactor = roofed || !t.def.deteriorateFromEnvironmentalEffects ? 1f : Mathf.Lerp(1f, 5f, meanRain) / rain;
+                    int damage = Mathf.FloorToInt(SteadyEnvironmentEffects.FinalDeteriorationRate(t, roofed, outdoors, terrain) * weatherFactor * elapsed / 60000f);
                     if (damage > 0) t.TakeDamage(new DamageInfo(DamageDefOf.Deterioration, damage));
                     return damage > 0;
                 }
@@ -110,16 +124,21 @@ namespace OpenWorld
                 if (thing.def.CanEverDeteriorate && Deteriorate(thing)) deteriorated++;
                 if (!thing.Spawned) continue;
                 var refuelable = thing.TryGetComp<CompRefuelable>();
-                if (refuelable != null && !refuelable.Props.consumeFuelOnlyWhenUsed && !refuelable.Props.consumeFuelOnlyWhenPowered && !refuelable.Props.externalTicking
+                if (refuelable != null && !refuelable.Props.consumeFuelOnlyWhenUsed && !refuelable.Props.externalTicking
+                    && (!refuelable.Props.consumeFuelOnlyWhenPowered || (thing.TryGetComp<CompPowerTrader>()?.PowerOn ?? false))
                     && (thing.TryGetComp<CompFlickable>()?.SwitchIsOn ?? true))
                 {
                     float amount = Math.Min(refuelable.Fuel, refuelable.Props.fuelConsumptionRate / 60000f * elapsed);
                     if (amount > 0) { refuelable.ConsumeFuel(amount); fuel++; }
                 }
                 var battery = thing.TryGetComp<CompPowerBattery>();
-                if (battery != null) { battery.DrawPower(Math.Min(battery.StoredEnergy, 5f * CompPower.WattsToWattDaysPerTick * elapsed)); batteries++; }
+                if (battery != null) batteries++;
             }
+            ApplySnow(map, snapshot, temperatures, snowRates, elapsed);
+            int regrown = Regrow(map, snapshot, elapsed);
+            FeedAnimals(map, snapshot, elapsed);
             if (SelfTest.Enabled) SelfTest.Info($"catchup chunk=({snapshot.X},{snapshot.Z}) elapsedDays={elapsed / 60000f:F2} meanTemp={meanTemp:F2} plants={plants} grown={grown} rotted={rotted} deteriorated={deteriorated} fuel={fuel} batteries={batteries} animals={animals} ms={timer.Elapsed.TotalMilliseconds:F2}");
+            if (SelfTest.Enabled && SelfTest.Mode == "catchup") SelfTest.Info($"catchup: regrown={regrown}");
             AwayEvents.Resolve(map, snapshot, elapsed);
         }
     }
