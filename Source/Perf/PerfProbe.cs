@@ -24,7 +24,7 @@ namespace OpenWorld.Perf
         static readonly Dictionary<string, HitchStats> hitches = new Dictionary<string, HitchStats>();
         static readonly Dictionary<int, HashSet<string>> hitchFrames = new Dictionary<int, HashSet<string>>();
         static int pendingFrame = -1;
-        static double pendingDelta;
+        static double pendingDelta, pendingGcMs, lastGcMs; static int pendingGen2, lastGen2;
         public static void Hitch(string op)
         {
             if (!hitches.ContainsKey(op)) hitches.Add(op, new HitchStats());
@@ -46,17 +46,18 @@ namespace OpenWorld.Perf
                 if (hitchFrames.TryGetValue(pendingFrame, out var ops) && lastScriptFrame != pendingFrame - 1)
                 {
                     foreach (string op in ops) { var stats = hitches[op]; stats.Frames++; stats.Worst = Math.Max(stats.Worst, pendingDelta); }
-                    if (pendingDelta > 300) Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf slowframe ms={0:F1} ops={1}", pendingDelta, string.Join(",", ops)));
+                    if (pendingDelta > 300) Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf slowframe ms={0:F1} ops={1} gcPauseMs={2:F1} gen2={3}", pendingDelta, string.Join(",", ops), pendingGcMs, pendingGen2));
                 }
                 pendingFrame = -1;
             }
             foreach (int frame in hitchFrames.Keys.Where(f => f < Time.frameCount - 1).ToList()) hitchFrames.Remove(frame);
             double now = clock.Elapsed.TotalMilliseconds;
+            double gcMs = GC.GetTotalPauseDuration().TotalMilliseconds; int gen2 = GC.CollectionCount(2);
             bool playing = Current.ProgramState == ProgramState.Playing && !LongEventHandler.AnyEventNowOrWaiting;
             if (playing && previousPlaying && Time.frameCount == lastFrame + 1)
             {
                 double delta = now - lastFrameMs;
-                pendingFrame = Time.frameCount; pendingDelta = delta;
+                pendingFrame = Time.frameCount; pendingDelta = delta; pendingGcMs = gcMs - lastGcMs; pendingGen2 = gen2 - lastGen2;
                 RunWorstFrameMs = Math.Max(RunWorstFrameMs, delta);
                 if (sampleFrames)
                 {
@@ -64,7 +65,7 @@ namespace OpenWorld.Perf
                     worstFrameMs = Math.Max(worstFrameMs, delta);
                 }
             }
-            lastFrameMs = now;
+            lastFrameMs = now; lastGcMs = gcMs; lastGen2 = gen2;
             lastFrame = Time.frameCount;
             previousPlaying = playing;
         }
