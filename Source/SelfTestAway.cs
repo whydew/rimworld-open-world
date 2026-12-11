@@ -14,7 +14,10 @@ namespace OpenWorld
             foreach (var wait in WaitForGame()) yield return wait;
             var map = Find.CurrentMap; var window = map.GetComponent<Window>();
             if (!SelfTest.Check(window.Initialized && window.Group.Count > 0, "away: start window and group")) yield break;
+            bool savedEnabled = AwayEvents.Enabled;
+            float savedChance = AwayEvents.ChancePerDay, savedHit = AwayEvents.BuildingHitChance, savedDamage = AwayEvents.DamageMultiplier, savedSteal = AwayEvents.ItemStealChance;
             window.AutoMove = false; CatchUp.Enabled = AwayEvents.Enabled = true;
+            AwayEvents.BuildingHitChance = AwayEvents.ItemStealChance = .5f; AwayEvents.DamageMultiplier = 1;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             var group = window.Group.ToList(); var positions = group.Select(p => p.Position).ToList();
             var global = window.GlobalCell(group[0].Position);
@@ -106,6 +109,18 @@ namespace OpenWorld
                 AwayEvents.ChancePerDay = 0;
                 AwayEvents.Resolve(map, shortSnapshot, elapsed);
                 SelfTest.Check(unchanged == State(replay) && AwayEvents.Pending.Count == 0, "away: zero chance causes no raid");
+                AwayEvents.Enabled = false; AwayEvents.ChancePerDay = 1;
+                AwayEvents.Resolve(map, shortSnapshot, elapsed);
+                SelfTest.Check(unchanged == State(replay) && AwayEvents.Pending.Count == 0, "away: disabled setting prevents a certain raid");
+                AwayEvents.Enabled = true; AwayEvents.BuildingHitChance = 1; AwayEvents.DamageMultiplier = 0; AwayEvents.ItemStealChance = 0;
+                var protectedFixture = Fixture(rect, true); fresh.Things = protectedFixture;
+                string protectedBefore = State(protectedFixture);
+                AwayEvents.Resolve(map, fresh, elapsed);
+                SelfTest.Check(AwayEvents.Pending.Count == 1 && AwayEvents.Last.BuildingsDamaged == 0 && AwayEvents.Last.BuildingsDestroyed == 0,
+                    "away: certain hits with zero damage report a raid without building damage");
+                SelfTest.Check(AwayEvents.Last.ItemsStolen == 0 && protectedBefore == State(protectedFixture), "away: zero steal chance preserves all item stacks");
+                AwayEvents.Pending.Clear();
+                AwayEvents.BuildingHitChance = AwayEvents.ItemStealChance = .5f; AwayEvents.DamageMultiplier = 1;
                 // Default chance also repeats the same roll and outcome from a clean fixture.
                 AwayEvents.ChancePerDay = .04f;
                 var defaultA = Fixture(rect, true); fresh.Things = defaultA;
@@ -118,10 +133,21 @@ namespace OpenWorld
                 var roundtrip = ChunkSnapshot.Capture(map, rect.Cells); ulong hash = roundtrip.ContentHash();
                 roundtrip.Unload(map); roundtrip.Restore(map); map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                 SelfTest.Check(hash == ChunkSnapshot.Capture(map, rect.Cells).ContentHash(), "away: post-raid snapshot round trip");
+                var settingsDialog = new Dialog_ModSettings(LoadedModManager.GetMod<OpenWorldMod>());
+                Find.WindowStack.Add(settingsDialog);
+                try
+                {
+                    yield return Seconds(1.5f);
+                    ScreenshotTaker.TakeNonSteamShot("owtest_away_settings");
+                    SelfTest.Info("screenshot owtest_away_settings.png");
+                    yield return Frames(20);
+                }
+                finally { settingsDialog.Close(); }
             }
             finally
             {
-                AwayEvents.ChancePerDay = .04f;
+                AwayEvents.Enabled = savedEnabled; AwayEvents.ChancePerDay = savedChance; AwayEvents.BuildingHitChance = savedHit;
+                AwayEvents.DamageMultiplier = savedDamage; AwayEvents.ItemStealChance = savedSteal;
                 AwayEvents.Pending.Clear();
                 for (int i = 0; i < group.Count; i++) Teleport(group[i], positions[i]);
             }
