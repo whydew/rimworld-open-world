@@ -114,7 +114,7 @@ namespace OpenWorld
             old.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); var hash = MarkedLines(old.map, steelCell);
             SelfTest.Check(steel.Spawned && zone.ContainsCell(steelCell) && wallCell.GetEdifice(old.map) != null, "windows: marked steel, stockpile and wall placed");
             foreach (var wait in Screenshot("windows_marked", steelCell, 35)) yield return wait;
-            WindowTeleport(b, anchor + new IntVec3(6, 0, 0));
+            WindowTeleport(b, anchor + new IntVec3(Windows.LinkDistance + 1, 0, 0));
             // The split queues behind any running recycle; wait for the finished split, not a fixed tick count.
             yield return WindowTicks(90);
             var splitWait = Stopwatch.StartNew();

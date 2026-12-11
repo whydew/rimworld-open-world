@@ -16,7 +16,7 @@ namespace OpenWorld
             SelfTest.Check(errors.Length == 0, "loader: " + step + " ownership " + (errors.Length == 0 ? "OK" : errors));
             foreach (var w in Windows.All)
             {
-                SelfTest.Check(w.Fixed ? w.EdgeWalls.Count == 0 && !Cylinder.On(w.map) && w.map.Size.x == w.Size && w.map.Size.z == w.Size : Cylinder.On(w.map) && w.EdgeWalls.Count == 1499 && w.EdgeWalls.All(t => t.Spawned && !t.Position.Walkable(w.map)), "loader: " + step + " window geometry and wrap edge intact");
+                SelfTest.Check(w.Fixed ? w.EdgeWalls.Count == 0 && !Cylinder.On(w.map) && w.map.Size.x == w.Size && w.map.Size.z == w.Size : Cylinder.On(w.map) && w.EdgeWalls.Count == 2 * w.Size - 1 && w.EdgeWalls.All(t => t.Spawned && !t.Position.Walkable(w.map)), "loader: " + step + " window geometry and wrap edge intact");
                 var bad = w.Group.Select(p => (p, why: w.map.fogGrid.IsFogged(p.Position) ? "fogged" : p.Position.GetRegion(w.map) == null ? "no region" : p.Position.GetRoom(w.map) == null ? "no room"
                     : !p.CanReach(CylinderNeighbours.AddWrap(p.Position, new IntVec3(1, 0, 0), w.map), PathEndMode.Touch, Danger.Deadly) ? "can't reach east" : null)).Where(b => b.why != null)
                     .Select(b => $"{b.p.LabelShort}@{b.p.Position} {b.why} downed={b.p.Downed} job={b.p.CurJobDef?.defName}").ToList();
@@ -47,7 +47,7 @@ namespace OpenWorld
                 yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return timer.Elapsed.TotalSeconds >= 20; });
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; LoaderPerf(1, ticks, timer);
                 SelfTest.Check(Windows.All.Count == 1 && Windows.Loaders(main).Count == 1, "loader: nearby loader stays in one window"); LoaderInvariant("nearby");
-                foreach (var p in group) WindowTeleport(p, home + new IntVec3(6, 0, 0));
+                foreach (var p in group) WindowTeleport(p, home + new IntVec3(Windows.LinkDistance + 1, 0, 0));
                 yield return WindowTicks(180);
                 // Recycle completion can precede the manager's next pass, which enqueues the split.
                 // Observe the requested state and the finished job, rather than only an idle queue.
