@@ -23,7 +23,7 @@ namespace OpenWorld
         public static void Refresh()
         {
             var layer = Current; if (layer == null) return;
-            string next = string.Join(";", Windows.All.Where(w => !w.Building).Select(w => $"{w.map.uniqueID}:{w.OriginX}:{w.OriginZ}:{w.Recycles}" + string.Join(",", w.Group.Select(p => Windows.Chunk(w, p))))) + ";" + ChunkStore.Current.Snapshots.Count + ";" + Destinations.Current.Entries.Count(d => d.Discovered);
+            string next = string.Join(";", Windows.All.Where(w => !w.Building).Select(w => $"{w.map.uniqueID}:{w.OriginX}:{w.OriginZ}:{w.Recycles}")) + ";" + ChunkStore.Current.Snapshots.Count + ";" + Destinations.Current.Entries.Count(d => d.Discovered);
             if (next != layer.state) { layer.state = next; layer.SetDirty(); }
         }
         public override IEnumerable Regenerate()
@@ -35,12 +35,10 @@ namespace OpenWorld
             var explored = loaded.Concat(ChunkStore.Current.Snapshots.Select(s => new IntVec3(s.X, 0, s.Z))).Select(c => grid.TileAtChunk(c.x, c.z)).ToHashSet();
             var ranges = windows.SelectMany(Windows.Addresses).Select(c => grid.TileAtChunk(c.x, c.z)).ToHashSet();
             ExploredTiles = explored.Count; WindowCount = windows.Count; DiscoveredCount = Destinations.Current.Entries.Count(d => d.Discovered);
-            Color exploredColor = new Color(0.15f, 0.65f, 0.75f, 0.3f), windowColor = new Color(0.25f, 0.95f, 0.4f, 0.4f), groupColor = new Color(1f, 0.85f, 0.15f, 1f), destinationColor = new Color(1f, 0.6f, 0.1f, 1f);
+            Color exploredColor = new Color(0.15f, 0.65f, 0.75f, 0.3f), windowColor = new Color(0.25f, 0.95f, 0.4f, 0.4f), destinationColor = new Color(1f, 0.6f, 0.1f, 1f);
             foreach (int tile in explored) Tile(tile, exploredColor, 0.04f);
             foreach (int tile in ranges) Tile(tile, windowColor, 0.06f);
-            foreach (var w in windows)
-                foreach (var c in w.Group.Take(1).Select(p => Windows.Chunk(w, p))) Marker(grid.TileAtChunk(c.x, c.z), groupColor, false);
-            foreach (var d in Destinations.Current.Entries.Where(d => d.Discovered)) Marker(d.Tile, destinationColor, true);
+            foreach (var d in Destinations.Current.Entries.Where(d => d.Discovered)) Marker(d.Tile, destinationColor);
             FinalizeMesh(MeshParts.All);
         }
         void Tile(int tile, Color color, float altitude)
@@ -52,14 +50,14 @@ namespace OpenWorld
                 if (i < vertices.Count - 2) { mesh.tris.Add(start + i + 2); mesh.tris.Add(start + i + 1); mesh.tris.Add(start); }
             }
         }
-        void Marker(int tile, Color color, bool ring)
+        void Marker(int tile, Color color)
         {
             var vertices = new List<Vector3>(); Find.WorldGrid.GetTileVertices(tile, vertices);
             var center = Find.WorldGrid.GetTileCenter(tile); var mesh = GetSubMesh(Material);
             for (int i = 0; i < vertices.Count; i++)
             {
                 int start = mesh.verts.Count; var a = vertices[i]; var b = vertices[(i + 1) % vertices.Count];
-                foreach (var v in new[] { Vector3.Lerp(center, a, ring ? .85f : .22f), Vector3.Lerp(center, b, ring ? .85f : .22f), Vector3.Lerp(center, b, ring ? .7f : 0), Vector3.Lerp(center, a, ring ? .7f : 0) })
+                foreach (var v in new[] { Vector3.Lerp(center, a, .85f), Vector3.Lerp(center, b, .85f), Vector3.Lerp(center, b, .7f), Vector3.Lerp(center, a, .7f) })
                 { mesh.verts.Add(v.normalized * (center.magnitude + .09f)); mesh.uvs.Add(Vector2.zero); mesh.colors.Add(color); }
                 mesh.tris.AddRange(new[] { start + 2, start + 1, start, start + 3, start + 2, start });
             }

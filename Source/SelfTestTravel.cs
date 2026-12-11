@@ -18,7 +18,7 @@ namespace OpenWorld
             SelfTest.Check(errors.Length == 0, prefix + ": " + step + " ownership " + (errors.Length == 0 ? "OK" : errors));
             foreach (var w in Windows.All)
             {
-                SelfTest.Check(w.EdgeWalls.Count == 1499 && w.EdgeWalls.All(t => t.Spawned && !t.Position.Walkable(w.map)), prefix + ": " + step + " wrap edge intact");
+                SelfTest.Check(w.EdgeWalls.Count == 2 * w.Size - 1 && w.EdgeWalls.All(t => t.Spawned && !t.Position.Walkable(w.map)), prefix + ": " + step + " wrap edge intact");
                 SelfTest.Check(w.Group.All(p => !w.map.fogGrid.IsFogged(p.Position) && p.Position.GetRegion(w.map) != null && p.Position.GetRoom(w.map) != null), prefix + ": " + step + " travellers have fog, regions and rooms");
                 SelfTest.Check(w.map.mapPawns.AllPawnsSpawned.All(p => p.CurJob == null || new[] { p.CurJob.targetA, p.CurJob.targetB, p.CurJob.targetC }.All(t => !t.HasThing || !t.Thing.Spawned || t.Thing.Map == w.map)), prefix + ": " + step + " jobs have no foreign spawned targets");
             }
@@ -51,7 +51,7 @@ namespace OpenWorld
             var landmarks = Find.World.landmarks.landmarks.Where(p => p.Key.Layer == Find.WorldGrid.Surface && !GlobalGrid.Current.IsPolar(Destinations.Address(p.Key).z)).ToList();
             SelfTest.Check(settlements.All(s => destinations.Entries.Any(d => d.Settlement == s)) && landmarks.All(p => destinations.Entries.Any(d => d.Settlement == null && !d.Landing && d.Tile == p.Key.tileId)) && destinations.Entries.Count == settlements.Count + landmarks.Count + 1,
                 "travel: every surface non-player settlement and landmark has a destination");
-            SelfTest.Check(FastTravel.Offered.SequenceEqual(destinations.Entries.Where(d => d.Discovered)), "travel: menu offers exactly discovered destinations");
+            SelfTest.Check(FastTravel.Offered.SequenceEqual(destinations.Entries.Where(d => d.Discovered)), "travel: world targeting offers exactly discovered destinations");
             SelfTest.Check(FastTravel.Refusal(w, home) != null, "travel: refuses a destination already within one chunk");
             // Pick a peaceful town far enough away to unload home; hostile towns correctly prevent the trip home.
             var town = destinations.Entries.Where(d => d.Settlement != null && !d.Settlement.Faction.HostileTo(Faction.OfPlayer) && !d.Discovered && Windows.Distance(d.Chunk, home.Chunk) > 20 && !GlobalGrid.Current.IsPolar(d.Chunk.z - 3))
@@ -135,11 +135,11 @@ namespace OpenWorld
             };
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf travel1x tps={(Find.TickManager.TicksGame - normalTicks) / normalTimer.Elapsed.TotalSeconds:F1} worstFrameMs={worstNormalFrame:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576}");
-            SelfTest.Check(worstNormalFrame <= 351, $"travel: post-relocate 1x worst frame {worstNormalFrame:F1} ms <= 351 ms");
+            SelfTest.CheckTiming(worstNormalFrame <= 351, $"travel: post-relocate 1x worst frame {worstNormalFrame:F1} ms <= 351 ms");
             TravelInvariant("relocate 1x");
             foreach (var p in group) WindowTeleport(p, home.Chunk);
             Windows.AutoSplit = true; Windows.AutoMerge = true;
-            var b = group.Last(); WindowTeleport(b, home.Chunk + new IntVec3(6, 0, 0));
+            var b = group.Last(); WindowTeleport(b, home.Chunk + new IntVec3(Windows.LinkDistance + 1, 0, 0));
             yield return WindowTicks(90); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             if (SelfTest.Check(Windows.All.Count == 2 && b.Map != w.map, "travel: colonist six chunks away splits into second window"))
             {
@@ -162,7 +162,7 @@ namespace OpenWorld
             foreach (var wait in Screenshot("travel_world", w.Group[0].Position, 70)) yield return wait;
             Find.World.renderer.wantedMode = WorldRenderMode.None;
             int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
-            yield return Until(() => { KeepAlive(w.Group); return timer.Elapsed.TotalSeconds >= 10; });
+            yield return Until(() => { KeepAlive(w.Group); return timer.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 10); });
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf travel tps={(Find.TickManager.TicksGame - ticks) / timer.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576}");
             SelfTest.Check(SelfTest.Errors == 0, $"travel: zero red errors ({SelfTest.Errors})"); CatchUp.Enabled = true;

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Text;
 using HarmonyLib;
 using OpenWorld.Perf;
 using RimWorld;
@@ -20,9 +22,38 @@ namespace OpenWorld
         public const string Tag = "[OWTEST]";
         public static string Mode => GenCommandLine.TryGetCommandLineArg("openWorldSelfTest", out var m) ? m : null;
         public static bool Enabled => Mode != null;
+        public static bool NoPerf => GenCommandLine.CommandLineArgPassed("openWorldNoPerf");
         public static int Size => GenCommandLine.TryGetCommandLineArg("openWorldSize", out var s) && int.TryParse(s, out int n) ? n : 750;
         public static int Passed, Failed, Errors;
         public static double MapGenSeconds;
+        static StreamWriter logWriter;
+        static readonly object logLock = new object();
+
+        public static void InitLog(Harmony harmony)
+        {
+            if (!GenCommandLine.TryGetCommandLineArg("openWorldLog", out string path) || string.IsNullOrWhiteSpace(path)) return;
+            try
+            {
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                logWriter = new StreamWriter(new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite), new UTF8Encoding(false)) { AutoFlush = true };
+                var write = AccessTools.Method("Waylith.Logging.FileLog:Write");
+                if (write != null) harmony.Patch(write, postfix: new HarmonyMethod(typeof(SelfTest), nameof(WriteLogPostfix)));
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => { lock (logLock) { logWriter?.Flush(); logWriter?.Dispose(); logWriter = null; } };
+            }
+            catch (Exception ex) { Log.Warning($"[OWTEST] failed to open -openWorldLog={path}: {ex.Message}"); }
+        }
+
+        static void WriteLogPostfix(int __0, string __1, string __2, string __3)
+        {
+            string lvl = __0 switch { 0 => "TRACE", 1 => "DEBUG", 2 => " INFO", 3 => " WARN", 4 => "ERROR", 5 => " CRIT", _ => "     " };
+            string cat = string.IsNullOrEmpty(__1) ? " " : $" [{__1}] ";
+            lock (logLock)
+            {
+                if (logWriter == null) return;
+                logWriter.Write($"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {lvl}{cat}{__2 ?? string.Empty}\n{__3}");
+            }
+        }
 
         public static bool Check(bool ok, string what)
         {
@@ -32,6 +63,12 @@ namespace OpenWorld
         }
 
         public static void Info(string what) => Log.Message($"{Tag} INFO: {what}");
+        /// <summary>A frame/step time budget: a failure in -openWorldNoPerf runs (parallel instances share the CPU) is only reported.</summary>
+        public static bool CheckTiming(bool ok, string what)
+        {
+            if (ok || !NoPerf) return Check(ok, what);
+            Info("timing over budget (not failed under -NoPerf): " + what); return true;
+        }
     }
 
     [HarmonyPatch(typeof(Root_Play), nameof(Root_Play.SetupForQuickTestPlay))]
@@ -88,6 +125,7 @@ namespace OpenWorld
                     "player" => SelfTestPlayer.Run(),
                     "windows" => SelfTestScripts.ManyWindows(),
                     "travel" => SelfTestScripts.Travel(),
+                    "ui" => SelfTestScripts.Ui(),
                     "fidelity" => SelfTestScripts.Fidelity(),
                     "loader" => SelfTestScripts.Loader(),
                     "chunks" => SelfTestScripts.Chunks(),
@@ -118,8 +156,14 @@ namespace OpenWorld
                     {
                         summarizing = true;
                         script.Dispose();
-                        script = PerfProbe.Summary(SelfTest.Mode).GetEnumerator();
                         Patch_ReleaseRemovedMap.ReportLeaks(); // after the test script (and its locals) is released
+                        if (SelfTest.NoPerf)
+                        {
+                            SelfTest.Info("perf summary skipped (-openWorldNoPerf)");
+                            Finish();
+                            return;
+                        }
+                        script = PerfProbe.Summary(SelfTest.Mode).GetEnumerator();
                         return;
                     }
                     Finish();
@@ -150,13 +194,13 @@ namespace OpenWorld
             foreach (var w in WaitForGame()) yield return w;
             var map = Find.CurrentMap;
             var window = map.GetComponent<Window>();
-            if (!SelfTest.Check(window.Initialized && map.Size.x == 750 && map.Size.z == 750,
+            if (!SelfTest.Check(window.Initialized && map.Size.x == SelfTest.Size && map.Size.z == SelfTest.Size,
                 "gen: quicktest used the 750x750 OpenWorld start generator")) yield break;
             var grid = GlobalGrid.Current;
             var generator = window.Generator;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-            SelfTest.Check(Cylinder.On(map) && window.ChunkX.Count == 225 && window.ChunkZ.Count == 225,
-                "gen: torus enabled and all 225 slot owners recorded");
+            SelfTest.Check(Cylinder.On(map) && window.ChunkX.Count == window.Slots * window.Slots && window.ChunkZ.Count == window.Slots * window.Slots,
+                $"gen: torus enabled and all {window.Slots * window.Slots} slot owners recorded");
             foreach (int offset in new[] { 0, 3, 7, 14 })
             {
                 int x = window.OriginX + offset, z = window.OriginZ + offset;
@@ -272,12 +316,12 @@ namespace OpenWorld
             int ticks0 = Find.TickManager.TicksGame, frames0 = Time.frameCount;
             var idle = Stopwatch.StartNew();
             var tickTimes = new List<float>();
-            yield return Until(() => { tickTimes.Add(Find.TickManager.MeanTickTime); return idle.Elapsed.TotalSeconds >= 30; });
+            yield return Until(() => { tickTimes.Add(Find.TickManager.MeanTickTime); return idle.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 2 : 30); });
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             using (var process = Process.GetCurrentProcess())
             {
                 process.Refresh();
-                Log.Message($"[OWTEST] perf gen idleSeconds={idle.Elapsed.TotalSeconds:F1} tps={(Find.TickManager.TicksGame - ticks0) / idle.Elapsed.TotalSeconds:F0} msPerTick={tickTimes.Average():F2} fps={(Time.frameCount - frames0) / idle.Elapsed.TotalSeconds:F0} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={process.PrivateMemorySize64 / 1048576} workingSetMB={process.WorkingSet64 / 1048576} mapGenS={SelfTest.MapGenSeconds:F2} thingsPerChunk={map.listerThings.AllThings.Count / 225f:F1} plants={map.listerThings.ThingsInGroup(ThingRequestGroup.Plant).Count} pawns={map.mapPawns.AllPawnsSpawnedCount} biome={map.Biome.defName}");
+                Log.Message($"[OWTEST] perf gen idleSeconds={idle.Elapsed.TotalSeconds:F1} tps={(Find.TickManager.TicksGame - ticks0) / idle.Elapsed.TotalSeconds:F0} msPerTick={tickTimes.Average():F2} fps={(Time.frameCount - frames0) / idle.Elapsed.TotalSeconds:F0} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={process.PrivateMemorySize64 / 1048576} workingSetMB={process.WorkingSet64 / 1048576} mapGenS={SelfTest.MapGenSeconds:F2} thingsPerChunk={map.listerThings.AllThings.Count / (float)(window.Slots * window.Slots):F1} plants={map.listerThings.ThingsInGroup(ThingRequestGroup.Plant).Count} pawns={map.mapPawns.AllPawnsSpawnedCount} biome={map.Biome.defName}");
             }
             SelfTest.Check(Find.TickManager.TicksGame > ticks0, "gen: simulation advanced during 30 seconds idle");
             SelfTest.Check(SelfTest.Errors == 0, $"gen: no errors logged ({SelfTest.Errors})");
@@ -583,7 +627,7 @@ namespace OpenWorld
             CatchUp.Enabled = false;
             foreach (var wait in WaitForGame()) yield return wait;
             var map = Find.CurrentMap; var window = map.GetComponent<Window>();
-            if (!SelfTest.Check(window.Initialized && Cylinder.On(map) && map.Size.x == 750, "chunks: normal 750x750 start window")) yield break;
+            if (!SelfTest.Check(window.Initialized && Cylinder.On(map) && map.Size.x == SelfTest.Size, "chunks: normal 750x750 start window")) yield break;
             window.AutoMove = false;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             var group = window.Group.Where(p => p.IsColonistPlayerControlled).ToList();
@@ -635,7 +679,7 @@ namespace OpenWorld
             Window.AfterRecycle = (w, info) =>
             {
                 recycles.Add(info);
-                SelfTest.Check(info.WorstStepMs <= 351, $"chunks: recycle worst step {info.WorstStepMs:F1} ms <= 351 ms");
+                SelfTest.CheckTiming(info.WorstStepMs <= 351, $"chunks: recycle worst step {info.WorstStepMs:F1} ms <= 351 ms");
                 SelfTest.Check(info.Leftovers == 0, "chunks: reused slots were empty before loading/generating");
                 var stored = ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == GlobalGrid.Mod(markX, GlobalGrid.Current.CircumferenceChunks) && s.Z == markZ);
                 if (stored != null && !wasUnloaded) { frozenHash = stored.ContentHash(); wasUnloaded = true; SelfTest.Info($"chunks: frozen marked hash={frozenHash:X16} initial={initialHash:X16}"); }
@@ -645,7 +689,16 @@ namespace OpenWorld
                 SelfTest.Check(!map.reservationManager.ReservationsReadOnly.Any(r => r.Target.HasThing && info.Unloaded.Contains(r.Target.Thing)), "chunks: no reservations on unloaded things");
                 SelfTest.Check(map.mapPawns.AllPawnsSpawned.All(p => p.CurJob == null || new[] { p.CurJob.targetA, p.CurJob.targetB, p.CurJob.targetC }.All(t => !t.HasThing || !info.Unloaded.Contains(t.Thing))), "chunks: no jobs on unloaded things");
                 SelfTest.Check(info.Slots.SelectMany(r => r.Cells).All(c => !c.Walkable(map) || map.regionGrid.GetValidRegionAt(c) != null), "chunks: every walkable recycled cell has a valid region");
-                SelfTest.Check(w.EdgeWalls.Count == 1499 && w.EdgeWalls.All(t => t.Spawned && !t.Position.Walkable(map)), "chunks: wrap edge blocks every edge cell");
+                var edge = Enumerable.Range(0, w.Size).SelectMany(i => new[]
+                    { new IntVec3(w.EastEdge, 0, i), new IntVec3(i, 0, w.NorthEdge) }).ToHashSet();
+                var walls = w.EdgeWalls.Where(t => t.Spawned).Select(t => t.Position).ToHashSet();
+                var unblocked = edge.Where(c => c.Walkable(map)).ToList();
+                var missing = edge.Except(walls).ToList();
+                bool sealedEdge = w.EdgeWalls.Count == edge.Count && missing.Count == 0 && unblocked.Count == 0;
+                if (!sealedEdge)
+                    SelfTest.Info($"chunks: recycle={w.Recycles} walls={w.EdgeWalls.Count} spawned={walls.Count} " +
+                        $"unblocked=[{string.Join(", ", unblocked)}] missing=[{string.Join(", ", missing.Select(c => $"{c} ({string.Join(", ", c.GetThingList(map))})"))}]");
+                SelfTest.Check(sealedEdge, "chunks: wrap edge blocks every edge cell");
                 SelfTest.Check(info.Slots.SelectMany(r => r.Cells).Where(c => c.Walkable(map) && !map.fogGrid.IsFogged(c)).All(c => map.regionGrid.GetValidRegionAt(c) != null), "chunks: unfogged recycled ground has valid regions");
             };
             // Recycles are sliced over frames and the map ticks between steps, so compare right after the restore.
@@ -670,7 +723,7 @@ namespace OpenWorld
                 if (direction.Item1 == -1) foreach (var wait in Screenshot("chunks_returned", center, 35)) yield return wait;
             }
             SelfTest.Check(wasUnloaded && wasReturned && recycles.Count >= 9, $"chunks: marked chunk unloaded/returned over {recycles.Count} recycles");
-            // Straggler: leave a drafted colonist six chunks west, spread the rest six chunks east.
+            // Straggler: leave a drafted colonist `spread` chunks west, walk the rest as far east.
             window.AutoMove = false;
             // Wildlife can down a walker (then another carries it) during the long dense-forest walk.
             foreach (var p in group.Where(p => !p.Spawned)) SelfTest.Info($"chunks: {p.LabelShort} not spawned (dead={p.Dead} downed={p.Downed} held={p.ParentHolder})");
@@ -679,12 +732,13 @@ namespace OpenWorld
             var straggler = group.Last();
             var anchor = window.GlobalCell(group[0].Position);
             anchor = new IntVec3(GlobalGrid.FloorDiv(anchor.x, 50) * 50 + 25, 0, GlobalGrid.FloorDiv(anchor.z, 50) * 50 + 25);
-            Teleport(straggler, window.LocalCell(anchor + new IntVec3(-300, 0, 0)));
+            int spread = (window.Slots - 1) / 2 - 1; // 6 chunks in a 15-chunk window; the walk makes the span exceed Windows.SpreadLimit
+            Teleport(straggler, window.LocalCell(anchor + new IntVec3(-spread * 50, 0, 0)));
             var stragglerChunk = window.GlobalCell(straggler.Position);
             foreach (var pawn in group.Where(p => p != straggler)) Teleport(pawn, window.LocalCell(anchor));
             int oldMessages = window.SpreadMessages;
             window.AutoMove = true;
-            window.WalkGroup(1, 0, 6, group.Where(p => p != straggler));
+            window.WalkGroup(1, 0, spread, group.Where(p => p != straggler));
             yield return Until(() => { KeepAlive(group); return !window.Walking && !Loading.Busy; });
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             window.AutoMove = false;
@@ -696,7 +750,7 @@ namespace OpenWorld
             Window.AfterRecycle = null; Windows.Restored = null;
             window.AutoMove = false;
             double average = recycles.Average(r => r.TotalMs);
-            SelfTest.Check(recycles.All(r => r.WorstStepMs <= 351), $"chunks: all {recycles.Count} completed jobs worst step <= 351 ms (max {recycles.Max(r => r.WorstStepMs):F1})");
+            SelfTest.CheckTiming(recycles.All(r => r.WorstStepMs <= 351), $"chunks: all {recycles.Count} completed jobs worst step <= 351 ms (max {recycles.Max(r => r.WorstStepMs):F1})");
             SelfTest.Info($"chunks: average recycle work {average:F1} ms, spread over frames");
             // Pause throughout the save/load comparison. Static coroutine state survives the queued load.
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
@@ -728,7 +782,7 @@ namespace OpenWorld
             SelfTest.Check(Cylinder.On(map) && stashHashes.SequenceEqual(window.EdgeStashes.Select(s => s.ContentHash())) && edgeIds.SequenceEqual(window.EdgeWalls.Select(t => t.ThingID).OrderBy(id => id)), "chunks: torus, wrap-edge walls and stash survive save/load");
             foreach (var wait in Screenshot("chunks_loaded", center, 35)) yield return wait;
             int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
-            yield return Until(() => timer.Elapsed.TotalSeconds >= 10);
+            yield return Until(() => timer.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 10));
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf chunks tps={(Find.TickManager.TicksGame - ticks) / timer.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} recycleMeanMs={average:F1}");
             SelfTest.Check(SelfTest.Errors == 0, $"chunks: zero red errors ({SelfTest.Errors})");
@@ -962,12 +1016,12 @@ namespace OpenWorld
             if (!SelfTest.Check(window.Initialized, "recycle: start window")) yield break;
             window.AutoMove = false;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-            SelfTest.Info($"recycle: biome={map.Biome.defName} thingsPerChunk={map.listerThings.AllThings.Count / 225f:F1}");
+            SelfTest.Info($"recycle: biome={map.Biome.defName} thingsPerChunk={map.listerThings.AllThings.Count / (float)(window.Slots * window.Slots):F1}");
             var all = new List<Window.RecycleInfo>();
             SelfTest.Check(FogFrontier(map) == 0, $"recycle: start window has no fog frontier ({FogFrontier(map)})");
             foreach (var (dx, dz) in new[] { (1, 0), (1, 0), (1, 0), (-1, 0), (-1, 0), (-1, 0), (0, 1), (0, 1), (0, 1), (0, -1), (0, -1), (0, -1) })
             {
-                Array.Clear(BatchRemoval.PhaseMs, 0, BatchRemoval.PhaseMs.Length);
+                Array.Clear(BatchRemoval.PhaseMs, 0, BatchRemoval.PhaseMs.Length); Array.Clear(BatchRemoval.ListMs, 0, 5); Array.Clear(BatchRemoval.ListEntries, 0, 5); BatchRemoval.Passes = 0;
                 int drawsBefore = WindowCreation.SuspendedDraws;
                 var info = window.Recycle(dx, dz);
                 if (!SelfTest.Check(info != null, $"recycle: forced dx={dx} dz={dz}")) yield break;
@@ -979,8 +1033,8 @@ namespace OpenWorld
                 SelfTest.Check(frontier == 0, $"recycle: dx={dx} dz={dz} revealed every walkable cell next to revealed ground (frontier={frontier})");
                 SelfTest.Check(WindowCreation.SuspendedDraws > drawsBefore, $"recycle: map drawn while slots loaded ({WindowCreation.SuspendedDraws - drawsBefore} frames)");
                 info = window.LastRecycle;
-                SelfTest.Check(info.WorstStepMs <= 351, $"recycle: worst step {info.WorstStepMs:F1} ms <= 351 ms");
-                SelfTest.Info($"perf recyclePerf dx={dx} dz={dz} totalMs={info.TotalMs:F0} unloadMs={info.UnloadMs:F0} unloaded={info.Unloaded.Count} listScanMs={BatchRemoval.PhaseMs[0]:F0} despawnMs={BatchRemoval.PhaseMs[1]:F0}");
+                SelfTest.CheckTiming(info.WorstStepMs <= 351, $"recycle: worst step {info.WorstStepMs:F1} ms <= 351 ms");
+                SelfTest.Info($"perf recyclePerf dx={dx} dz={dz} totalMs={info.TotalMs:F0} unloadMs={info.UnloadMs:F0} unloaded={info.Unloaded.Count} listScanMs={BatchRemoval.PhaseMs[0]:F0} despawnMs={BatchRemoval.PhaseMs[1]:F0} passes={BatchRemoval.Passes} listMs(spawned,draw,def,group,haul)={string.Join("/", BatchRemoval.ListMs.Select(v => v.ToString("F0")))} entriesK={string.Join("/", BatchRemoval.ListEntries.Select(v => (v / 1000).ToString()))}");
                 all.Add(info);
                 yield return Frames(5);
             }

@@ -103,7 +103,8 @@ namespace OpenWorld
             foreach (var p in group) WindowTeleport(p, anchor);
             WindowsInvariant("initial");
             var b = group.Last(); int bId = b.thingIDNumber, oldId = old.map.uniqueID;
-            var marked = anchor + new IntVec3(4, 0, 0); var rect = old.SlotRect(marked.x, marked.z);
+            // One chunk short of B: nearer the new window by more than the hysteresis.
+            var marked = anchor + new IntVec3(Windows.LinkDistance, 0, 0); var rect = old.SlotRect(marked.x, marked.z);
             ClearFixture(old.map, rect);
             foreach (var c in rect) old.map.terrainGrid.SetTerrain(c, TerrainDefOf.Concrete);
             var steelCell = rect.CenterCell; var wallCell = steelCell + new IntVec3(2, 0, 0);
@@ -114,7 +115,7 @@ namespace OpenWorld
             old.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); var hash = MarkedLines(old.map, steelCell);
             SelfTest.Check(steel.Spawned && zone.ContainsCell(steelCell) && wallCell.GetEdifice(old.map) != null, "windows: marked steel, stockpile and wall placed");
             foreach (var wait in Screenshot("windows_marked", steelCell, 35)) yield return wait;
-            WindowTeleport(b, anchor + new IntVec3(6, 0, 0));
+            WindowTeleport(b, anchor + new IntVec3(Windows.LinkDistance + 1, 0, 0));
             // The split queues behind any running recycle; wait for the finished split, not a fixed tick count.
             yield return WindowTicks(90);
             var splitWait = Stopwatch.StartNew();
@@ -128,7 +129,7 @@ namespace OpenWorld
             SelfTest.Check(newer.Owns(marked.x, marked.z) && SameMarked(hash, newer.map, steelCell), "windows: nearer window owns marked chunk with identical content hash");
             SelfTest.Check(newer.map.zoneManager.AllZones.Any(z => z.ID != zoneId && z.RenamableLabel == zone.RenamableLabel && z.ContainsCell(steelCell)), "windows: labelled stockpile twin holds the steel cell");
             int ticks = Find.TickManager.TicksGame; var perf = Stopwatch.StartNew();
-            yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return perf.Elapsed.TotalSeconds >= 10; });
+            yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return perf.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 10); });
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf windows=2 tps={(Find.TickManager.TicksGame - ticks) / perf.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576}");
             for (int i = 0; i < 2; i++)

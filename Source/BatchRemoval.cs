@@ -19,6 +19,15 @@ namespace OpenWorld
         public static bool Enabled = true;
         /// <summary>Cumulative ms for perf lines: list scan, vanilla despawn.</summary>
         public static readonly double[] PhaseMs = new double[2];
+        /// <summary>Cumulative list-scan ms and entries by list: spawned, draw, byDef, group, haul; and pass count.</summary>
+        public static readonly double[] ListMs = new double[5];
+        public static readonly long[] ListEntries = new long[5];
+        public static int Passes;
+        static readonly System.Diagnostics.Stopwatch listTimer = new System.Diagnostics.Stopwatch();
+        static void Scan<T>(int kind, List<T> list, Predicate<T> match)
+        {
+            listTimer.Restart(); ListEntries[kind] += list.Count; list.RemoveAll(match); ListMs[kind] += listTimer.Elapsed.TotalMilliseconds;
+        }
         static Map map;
         // Reference identity: Thing.Equals/GetHashCode are virtual, and a scan visits ~10^6 list entries.
         static readonly HashSet<Thing> doomed = new HashSet<Thing>(ReferenceEqualityComparer.Instance);
@@ -38,18 +47,32 @@ namespace OpenWorld
             doomed.Clear();
             doomed.UnionWith(things);
             doomedDefs.Clear();
-            foreach (var t in doomed) doomedDefs.Add(t.def);
-            ((ThingOwner<Thing>)m.spawnedThings).InnerListForReading.RemoveAll(doomed.Contains);
+            // Doomed things share one slot, so a bounding-box test on Position rejects almost every list entry before the
+            // hash lookup (the hash lookups were ~0.6 s per recycle on ~260k things). Any doomed thing without a map
+            // position (e.g. unspawned) disables the box.
+            int minX = int.MaxValue, minZ = int.MaxValue, maxX = int.MinValue, maxZ = int.MinValue; bool boxed = true;
+            foreach (var t in doomed)
+            {
+                doomedDefs.Add(t.def);
+                var c = t.Position;
+                if (!c.InBounds(m)) { boxed = false; continue; }
+                if (c.x < minX) minX = c.x; if (c.x > maxX) maxX = c.x; if (c.z < minZ) minZ = c.z; if (c.z > maxZ) maxZ = c.z;
+            }
+            Predicate<Thing> isDoomed = boxed
+                ? t => { var c = t.Position; return c.x >= minX && c.x <= maxX && c.z >= minZ && c.z <= maxZ && doomed.Contains(t); }
+                : doomed.Contains;
+            Passes++;
+            Scan(0, ((ThingOwner<Thing>)m.spawnedThings).InnerListForReading, isDoomed);
             // DynamicDrawManager.DeRegisterDrawable is also a List.Remove (most plants and every pawn draw dynamically).
-            drawThings(m.dynamicDrawManager).RemoveAll(doomed.Contains);
+            Scan(1, drawThings(m.dynamicDrawManager), isDoomed);
             // Only lister lists that can hold a doomed thing: its def's list and the groups that include its def.
             var lt = m.listerThings;
             var byDef = listsByDef(lt);
-            foreach (var def in doomedDefs) if (byDef.TryGetValue(def, out var list)) list.RemoveAll(doomed.Contains);
+            foreach (var def in doomedDefs) if (byDef.TryGetValue(def, out var list)) Scan(2, list, isDoomed);
             var groups = ThingListGroupHelper.AllGroups; var byGroup = listsByGroup(lt);
             for (int i = 0; i < groups.Length; i++)
-                if (byGroup[i] != null && doomedDefs.Any(d => groups[i].Includes(d))) byGroup[i].RemoveAll(doomed.Contains);
-            haulSources(lt)?.RemoveAll(h => h is Thing t && doomed.Contains(t));
+                if (byGroup[i] != null && doomedDefs.Any(d => groups[i].Includes(d))) Scan(3, byGroup[i], isDoomed);
+            if (haulSources(lt) != null) Scan(4, haulSources(lt), h => h is Thing t && isDoomed(t));
             var hashes = stateHashByGroup(lt);
             for (int i = 0; i < hashes.Length; i++) hashes[i]++;
             var removed = lt.thingListChangedCallbacks?.onThingRemoved;

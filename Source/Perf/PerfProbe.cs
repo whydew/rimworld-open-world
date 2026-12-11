@@ -131,6 +131,7 @@ namespace OpenWorld.Perf
             frames = 0;
             worstFrameMs = 0;
             sampleFrames = true;
+            Log.Message("[OWTEST] perf frames start"); // profiler hook for the 1x frame phase
             var timer = Stopwatch.StartNew();
             yield return () => timer.Elapsed.TotalSeconds >= 10;
             sampleFrames = false;

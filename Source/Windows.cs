@@ -65,7 +65,12 @@ namespace OpenWorld
                     ChunkSnapshot snapshot = null;
                     Run("capture", () => { beforeSwap?.Invoke(c); snapshot = ChunkSnapshot.Capture(from.map, rect.Cells); }); yield return true;
                     Run("unload", () => ChunkSnapshot.UnloadMany(from.map, new[] { snapshot })); yield return true;
-                    Run("rebase", () => { from.MakeForeign(c.x, c.z); snapshot.Rebase(to.SlotRect(c.x, c.z)); }); yield return true;
+                    Run("rebase", () =>
+                    {
+                        from.MakeForeign(c.x, c.z);
+                        snapshot.Rebase(to.SlotRect(c.x, c.z));
+                        liftTo.AddRange(to.LiftEdgeForRestore(snapshot));
+                    }); yield return true;
                     using (var restore = snapshot.RestoreSteps(to.map).GetEnumerator())
                         while (true)
                         {
@@ -114,7 +119,11 @@ namespace OpenWorld
         internal static void Register(Window w) { components.Remove(w.map); components.Add(w.map, w); }
         public static bool IsWindow(Map map) => map != null && components.TryGetValue(map, out var w) && w.Initialized;
         public static bool AutoSplit = true, AutoMerge = true;
-        public const int LinkDistance = 5, MergeDistance = 3, Hysteresis = 2;
+        // Scaled from the ring size; a 15-chunk window gives the original 5 / 3 / 11.
+        public static int LinkDistance => (Window.RingSlots - 5) / 2;
+        public static int MergeDistance => Math.Max(1, LinkDistance - 2);
+        public static int SpreadLimit => Window.RingSlots - 4;
+        public const int Hysteresis = 2;
         public static IntVec3? SplitCenter;
         public Windows(Game game) { }
         public static List<Window> All => Find.Maps.Where(m => !WindowCreation.Constructing(m)).Select(m => m.GetComponent<Window>()).Where(w => w.Initialized && !w.Idle).OrderBy(w => w.map.uniqueID).ToList();
@@ -275,7 +284,10 @@ namespace OpenWorld
             c.z >= w.OriginZ + 1 && c.z < w.OriginZ + w.Slots - 1;
         static bool CanMerge(Window from, Window to) => !to.Fixed && !from.Building && !to.Building && Anchors(from).Count > 0 && Anchors(to).Count > 0 &&
             Anchors(from).All(p => Interior(to, Chunk(from, p))) &&
-            Anchors(from).Any(p => Anchors(to).Any(q => Distance(Chunk(from, p), Chunk(to, q)) <= MergeDistance));
+            Anchors(from).Any(p => Anchors(to).Any(q => Distance(Chunk(from, p), Chunk(to, q)) <= MergeRange(from)));
+        // Fixed windows can own the one-chunk margin around their loaders. A colonist
+        // approaching over owned ground must be able to trigger a merge from outside it.
+        static int MergeRange(Window from) => from.Fixed ? Math.Max(2, MergeDistance) : MergeDistance;
         public static List<Pawn> Travellers(Window w) => w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony).ToList();
         public static string CheckOwnership()
         {

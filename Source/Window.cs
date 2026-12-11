@@ -13,8 +13,12 @@ namespace OpenWorld
     // The slot table is the authority for global positions; no pawn lap state is needed.
     public sealed class Window : MapComponent
     {
-        public const int RingSlots = 15;
-        public int Slots = RingSlots;
+        // A moving window's width in chunks: the "Window size" setting, or -openWorldSize in self-tests (750 by default).
+        // Recycle work grows with the cube of this (things per list pass × passes per recycle), tick work with its square.
+        public const int DefaultRingSlots = 11, MaxRingSlots = 15;
+        public static int SettingSlots = DefaultRingSlots;
+        public static int RingSlots => SelfTest.Enabled ? Math.Clamp(SelfTest.Size / GlobalGrid.ChunkSize, 9, MaxRingSlots) : SettingSlots;
+        public int Slots = MaxRingSlots;
         public bool Fixed;
         public int Size => Slots * GlobalGrid.ChunkSize;
         public int PhaseX => Fixed ? OriginX : 0;
@@ -92,6 +96,7 @@ namespace OpenWorld
             if (Find.TickManager.TicksGame % 250 == 0) PathPoolTrim.Trim(map);
             DriveWalk();
         }
+        public override void MapComponentOnGUI() => Minimap.OnGUI(this);
         public int ClimateWanted = -1;
         public void UpdateWindow()
         {
@@ -111,7 +116,7 @@ namespace OpenWorld
             int centerX = start + (width - 1) / 2;
             centerX += (int)Math.Round((Center.x - centerX) / (double)circumference) * circumference;
             int minZ = cells.Min(c => GlobalGrid.FloorDiv(c.z, 50)), maxZ = cells.Max(c => GlobalGrid.FloorDiv(c.z, 50));
-            bool wide = width > 11, tall = maxZ - minZ + 1 > 11;
+            bool wide = width > Windows.SpreadLimit, tall = maxZ - minZ + 1 > Windows.SpreadLimit;
             if (wide || tall) WarnSpread();
             // Hysteresis: recentre only when the group is 2+ chunks off centre, so walking along a chunk border
             // doesn't recycle a whole row back and forth.
@@ -305,6 +310,7 @@ namespace OpenWorld
             var timer = Stopwatch.StartNew();
             var grid = GlobalGrid.Current;
             if (Windows.SplitCenter.HasValue) { Windows.Generate(this, Windows.SplitCenter.Value); return; }
+            Slots = map.Size.x / GlobalGrid.ChunkSize; // the start map is sized by Patch_OpenWorldStart
             var center = grid.CellOfTile(map.Tile);
             int cx = (int)center.x / GlobalGrid.ChunkSize, cz = (int)center.y / GlobalGrid.ChunkSize;
             Destinations.Current.Landing(new IntVec3(cx, 0, cz), map.Tile.tileId);
@@ -387,6 +393,16 @@ namespace OpenWorld
                 if (lifted.Contains(EdgeSlots[n])) { EdgeStashes[n].AdoptFog(map); EdgeStashes[n].Restore(map); EdgeStashes.RemoveAt(n); EdgeSlots.RemoveAt(n); }
             return lifted.ToList();
         }
+        internal List<int> LiftEdgeForRestore(ChunkSnapshot snapshot)
+        {
+            if (Fixed) return new List<int>();
+            var slots = snapshot.Things.Where(t => t.def.Size != IntVec2.One)
+                .SelectMany(t => t.OccupiedRect().Cells)
+                .Where(c => c.InBounds(map) && (c.x == EastEdge || c.z == NorthEdge))
+                .Select(c => c.z / 50 * Slots + c.x / 50)
+                .Distinct().Where(EdgeSlots.Contains).ToList();
+            return slots.Count == 0 ? slots : LiftEdge(slots);
+        }
         public void SealEdge(IEnumerable<int> slots)
         {
             foreach (var step in SealEdgeSteps(slots)) { }
@@ -434,7 +450,7 @@ namespace OpenWorld
         }
         public override void ExposeData()
         {
-            Scribe_Values.Look(ref Slots, "slots", RingSlots);
+            Scribe_Values.Look(ref Slots, "slots", MaxRingSlots);
             Scribe_Values.Look(ref Fixed, "fixedWindow");
             Scribe_Values.Look(ref Initialized, "openWorldWindow");
             Scribe_Values.Look(ref Idle, "idleShell");
@@ -464,7 +480,9 @@ namespace OpenWorld
         public OpenWorldMod(ModContentPack content) : base(content)
         {
             settings = GetSettings<OpenWorldSettings>();
-            new Harmony("matt.openworld").PatchAll(typeof(OpenWorldMod).Assembly);
+            var harmony = new Harmony("matt.openworld");
+            SelfTest.InitLog(harmony);
+            harmony.PatchAll(typeof(OpenWorldMod).Assembly);
             Log.Message($"[OpenWorld] GC server={System.Runtime.GCSettings.IsServerGC} concurrent={AppContext.GetData("System.GC.Concurrent") ?? "default"} latency={System.Runtime.GCSettings.LatencyMode}");
         }
         public override string SettingsCategory() => "Open World";
@@ -472,6 +490,9 @@ namespace OpenWorld
         public override void DoSettingsWindowContents(UnityEngine.Rect inRect)
         {
             var listing = new Listing_Standard(); listing.Begin(inRect);
+            listing.Label($"Window size: {Window.SettingSlots} chunks ({Window.SettingSlots * GlobalGrid.ChunkSize}x{Window.SettingSlots * GlobalGrid.ChunkSize} cells). Smaller is faster; new windows use it.");
+            Window.SettingSlots = (int)listing.Slider(Window.SettingSlots, 9, Window.MaxRingSlots) | 1;
+            listing.Gap();
             listing.CheckboxLabeled("Raids on outposts while away", ref AwayEvents.Enabled);
             listing.Label($"Raid chance per day: {AwayEvents.ChancePerDay:P0}");
             AwayEvents.ChancePerDay = listing.Slider(AwayEvents.ChancePerDay, 0, .25f);
@@ -488,6 +509,7 @@ namespace OpenWorld
     {
         public override void ExposeData()
         {
+            Scribe_Values.Look(ref Window.SettingSlots, "windowSlots", Window.DefaultRingSlots);
             Scribe_Values.Look(ref AwayEvents.Enabled, "awayRaids", true);
             Scribe_Values.Look(ref AwayEvents.ChancePerDay, "raidChancePerDay", .04f);
             Scribe_Values.Look(ref AwayEvents.BuildingHitChance, "buildingHitChance", .5f);

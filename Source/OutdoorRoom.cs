@@ -44,6 +44,20 @@ namespace OpenWorld
             }
         }
 
+        // RemoveRegion scans the region list twice (Contains, then Remove); once is enough. A large district
+        // keeps regions after the removal, so vanilla's empty-district cleanup can't apply.
+        [HarmonyPatch(typeof(District), nameof(District.RemoveRegion))]
+        static class Patch_RemoveRegion
+        {
+            static bool Prefix(District __instance, Region r, List<Region> ___regions, ref int ___numRegionsTouchingMapEdge)
+            {
+                if (___regions.Count < 64 || !Windows.IsWindow(__instance.Map)) return true;
+                if (!___regions.Remove(r)) Log.Error("Tried to remove region from District but this region is not here. region=" + r + ", district=" + __instance);
+                else if (r.touchesMapEdge) ___numRegionsTouchingMapEdge--;
+                return false;
+            }
+        }
+
         [HarmonyPatch(typeof(TemperatureVacuumCache), nameof(TemperatureVacuumCache.TryGetAverageCachedRoomTempVacuum))]
         static class Patch_NewRoomTemperature
         {

@@ -33,8 +33,9 @@ namespace OpenWorld
                 Find.CurrentMap.mapPawns.FreeColonistsSpawned.Count > 0;
             yield return Frames(30);
             var map = Find.CurrentMap;
-            if (!SelfTest.Check(map.Size.x == 750 && map.Size.z == 750 && map.GetComponent<Window>().Initialized && Cylinder.On(map),
-                "player: normal 750x750 torus start window")) yield break;
+            var window = map.GetComponent<Window>();
+            if (!SelfTest.Check(map.Size.x == SelfTest.Size && map.Size.z == SelfTest.Size && window.Initialized && Cylinder.On(map),
+                $"player: normal {SelfTest.Size}x{SelfTest.Size} torus start window")) yield break;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             var pawn = map.mapPawns.FreeColonistsSpawned.First();
             Find.Selector.ClearSelection();
@@ -85,13 +86,35 @@ namespace OpenWorld
             SelfTest.Check(map.lordManager.lords.Count == lords && !pawn.IsFormingCaravan(),
                 "player: direct form-caravan order creates no lord");
 
+            // These teleports separate one colonist from the rest. Keep the same window and
+            // its terrain throughout the drafted movement and camera checks.
+            bool split = Windows.AutoSplit, move = window.AutoMove;
+            Windows.AutoSplit = window.AutoMove = false;
+            try { foreach (var wait in WalkSeams(pawn, window)) yield return wait; }
+            finally { Windows.AutoSplit = split; window.AutoMove = move; }
+        }
+
+        static IEnumerable<Func<bool>> WalkSeams(Pawn pawn, Window window)
+        {
+            var map = window.map;
+            // If a physical seam is the current wrap edge, shift that edge one chunk inward.
+            if (window.EastEdge == window.Size - 1)
+            {
+                if (!SelfTest.Check(window.Recycle(-1, 0) != null, "player: shift wrap edge away from x seam")) yield break;
+                yield return () => !Loading.Busy;
+            }
+            if (window.NorthEdge == window.Size - 1)
+            {
+                if (!SelfTest.Check(window.Recycle(0, -1) != null, "player: shift wrap edge away from z seam")) yield break;
+                yield return () => !Loading.Busy;
+            }
             pawn.drafter.Drafted = true;
             FollowCam.Toggle();
             foreach (bool north in new[] { false, true })
             {
                 // A narrow, flat test lane across each physical map seam. Leave the rest of the window intact.
                 int along = north ? pawn.Position.x : pawn.Position.z;
-                along = Mathf.Clamp(along, 40, 710);
+                along = along / GlobalGrid.ChunkSize * GlobalGrid.ChunkSize + GlobalGrid.ChunkSize / 2;
                 IntVec3 C(int across, int side) => Cylinder.Wrap(north
                     ? new IntVec3(along + side, 0, across) : new IntVec3(across, 0, along + side));
                 for (int across = -35; across <= 35; across++)
@@ -126,7 +149,7 @@ namespace OpenWorld
                     previous = now;
                     int before = north ? previousCell.z : previousCell.x;
                     int after = north ? pawn.Position.z : pawn.Position.x;
-                    crossed |= before > 700 && after < 50;
+                    crossed |= before > map.Size.x - 50 && after < 50;
                     previousCell = pawn.Position;
                     if (pawn.Position == target || pawn.Dead || timer.Elapsed.TotalSeconds > 60) return true;
                     Find.TickManager.CurTimeSpeed = TimeSpeed.Ultrafast;
@@ -134,6 +157,7 @@ namespace OpenWorld
                 };
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 yield return Frames(5);
+                if (!SelfTest.Check(pawn.Spawned && pawn.Map == map, "player: seam walker remains on the test window")) yield break;
                 SelfTest.Check(pawn.Position == target && crossed, $"player: drafted 60-cell {(north ? "z" : "x")} seam walk arrived and crossed seam");
                 SelfTest.Check(Distance(Camera, pawn.DrawPos, map) <= 3 && maxCameraStep < 30,
                     $"player: {(north ? "z" : "x")} follow camera distance={Distance(Camera, pawn.DrawPos, map):F2}, max torus step={maxCameraStep:F2}");

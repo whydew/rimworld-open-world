@@ -16,7 +16,7 @@ namespace OpenWorld
             SelfTest.Check(errors.Length == 0, "loader: " + step + " ownership " + (errors.Length == 0 ? "OK" : errors));
             foreach (var w in Windows.All)
             {
-                SelfTest.Check(w.Fixed ? w.EdgeWalls.Count == 0 && !Cylinder.On(w.map) && w.map.Size.x == w.Size && w.map.Size.z == w.Size : Cylinder.On(w.map) && w.EdgeWalls.Count == 1499 && w.EdgeWalls.All(t => t.Spawned && !t.Position.Walkable(w.map)), "loader: " + step + " window geometry and wrap edge intact");
+                SelfTest.Check(w.Fixed ? w.EdgeWalls.Count == 0 && !Cylinder.On(w.map) && w.map.Size.x == w.Size && w.map.Size.z == w.Size : Cylinder.On(w.map) && w.EdgeWalls.Count == 2 * w.Size - 1 && w.EdgeWalls.All(t => t.Spawned && !t.Position.Walkable(w.map)), "loader: " + step + " window geometry and wrap edge intact");
                 var bad = w.Group.Select(p => (p, why: w.map.fogGrid.IsFogged(p.Position) ? "fogged" : p.Position.GetRegion(w.map) == null ? "no region" : p.Position.GetRoom(w.map) == null ? "no room"
                     : !p.CanReach(CylinderNeighbours.AddWrap(p.Position, new IntVec3(1, 0, 0), w.map), PathEndMode.Touch, Danger.Deadly) ? "can't reach east" : null)).Where(b => b.why != null)
                     .Select(b => $"{b.p.LabelShort}@{b.p.Position} {b.why} downed={b.p.Downed} job={b.p.CurJobDef?.defName}").ToList();
@@ -44,16 +44,18 @@ namespace OpenWorld
                 main.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); foreach (var p in main.Group) FloodFillerFog.FloodUnfog(p.Position, main.map); // ClearFixture refogs
                 int loaderId = loader.thingIDNumber, mainId = main.map.uniqueID, startParentId = main.map.Parent.ID;
                 int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
-                yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return timer.Elapsed.TotalSeconds >= 20; });
+                yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return timer.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 20); });
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; LoaderPerf(1, ticks, timer);
                 SelfTest.Check(Windows.All.Count == 1 && Windows.Loaders(main).Count == 1, "loader: nearby loader stays in one window"); LoaderInvariant("nearby");
-                foreach (var p in group) WindowTeleport(p, home + new IntVec3(6, 0, 0));
+                // Leave enough distance for the fixed window to take its east margin by hysteresis.
+                var away = home + new IntVec3(Math.Max(Windows.LinkDistance + 1, Windows.Hysteresis + 2), 0, 0);
+                foreach (var p in group) WindowTeleport(p, away);
                 yield return WindowTicks(180);
                 // Recycle completion can precede the manager's next pass, which enqueues the split.
                 // Observe the requested state and the finished job, rather than only an idle queue.
                 yield return Until(() => { KeepAlive(group); return Windows.All.Count == 2 && !Loading.Busy; });
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-                if (!SelfTest.Check(Windows.All.Count == 2, "loader: colonists six chunks east create two windows")) yield break;
+                if (!SelfTest.Check(Windows.All.Count == 2, "loader: colonists beyond link distance create two windows")) yield break;
                 var remote = Windows.All.Single(w => w != main);
                 SelfTest.Check(remote.Fixed && remote.Slots == 3 && remote.Recycles == 0 && remote.map.Size == new IntVec3(150, 1, 150) && remote.Group.Count == 0 && remote.Owns(home.x, home.z) && loader.Map == remote.map && remote.map.Parent.def.defName == "OpenWorld_Window", "loader: new groupless window owns loader chunk");
                 SelfTest.Check(main.Recycles > 0, "loader: colonist window recycled east"); LoaderInvariant("split");
@@ -70,8 +72,10 @@ namespace OpenWorld
                 var floor = meatCell + new IntVec3(1, 0, 0); FloodFillerFog.FloodUnfog(floor, remote.map);
                 SelfTest.Check(floor.Walkable(remote.map) && floor.GetRegion(remote.map) != null && floor.GetRoom(remote.map) != null && Reach(remote.map, meatCell, floor) && !remote.map.fogGrid.IsFogged(floor), "loader: groupless map pathing, regions, room and fog valid");
                 ticks = Find.TickManager.TicksGame; timer.Restart();
-                yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return timer.Elapsed.TotalSeconds >= 20; });
+                yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return timer.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 20); });
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; LoaderPerf(2, ticks, timer);
+                // Save and compare a completed ownership state. Loading continues while paused.
+                yield return () => !Loading.Busy;
                 var ownership = Windows.All.Select(w => w.DumpOwnership()).ToList();
                 var shapes = Windows.All.Select(w => (w.Slots, w.Fixed)).ToList();
                 var loaded = Windows.All.SelectMany(w => LoadedHashes(w.map)).ToList(); var stored = StoreHashes();
@@ -84,7 +88,27 @@ namespace OpenWorld
                 SelfTest.Check(loader != null && remote.Fixed && remote.Slots == 3 && remote.Recycles == 0 && remote.map.Size == new IntVec3(150, 1, 150) && remote.Group.Count == 0 && remote.Owns(home.x, home.z) && ownership.SequenceEqual(Windows.All.Select(w => w.DumpOwnership())) && shapes.SequenceEqual(Windows.All.Select(w => (w.Slots, w.Fixed))), "loader: loader, groupless window and ownership survive save/load");
                 SelfTest.Check(loaded.SequenceEqual(Windows.All.SelectMany(w => LoadedHashes(w.map))) && stored.SequenceEqual(StoreHashes()), "loader: every loaded and stored chunk hash survives save/load"); LoaderInvariant("loaded");
                 var fixedMap = remote.map;
-                main.WalkGroup(-1, 0, 5, group);
+                // The fixed window owns the chunk one step east of the loader. Approach it on
+                // ordinary walkable ground without carving a path through that foreign slot.
+                var border = home + new IntVec3(1, 0, 0);
+                var approach = home + new IntVec3(2, 0, 0);
+                var laneChunks = Enumerable.Range(approach.x, away.x - approach.x + 1).ToList();
+                if (!SelfTest.Check(remote.Owns(border.x, border.z) && laneChunks.All(x => main.Owns(x, home.z)),
+                    "loader: return lane ends beside a fixed-owned chunk")) yield break;
+                foreach (int x in laneChunks)
+                {
+                    var rect = main.SlotRect(x, home.z);
+                    ClearFixture(main.map, new CellRect(rect.minX, rect.CenterCell.z - 3, rect.Width, 7));
+                }
+                main.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                var target = main.SlotRect(approach.x, approach.z).CenterCell;
+                var start = main.SlotRect(away.x, away.z).CenterCell;
+                FloodFillerFog.FloodUnfog(start, main.map);
+                foreach (var p in group)
+                {
+                    Teleport(p, start);
+                    p.jobs.TryTakeOrderedJob(JobMaker.MakeJob(JobDefOf.Goto, target));
+                }
                 var mergeWait = Stopwatch.StartNew();
                 yield return Until(() =>
                 {
@@ -92,7 +116,8 @@ namespace OpenWorld
                     return (Windows.All.Count == 1 && !Loading.Busy) || mergeWait.Elapsed.TotalSeconds >= 180;
                 });
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-                SelfTest.Info($"loader: merge wait seconds={mergeWait.Elapsed.TotalSeconds:F1} windows={Windows.All.Count} busy={Loading.Busy} ownsLoader={main.Owns(home.x, home.z)} loaderMap={loader.Map?.uniqueID}");
+                SelfTest.Info($"loader: merge wait seconds={mergeWait.Elapsed.TotalSeconds:F1} windows={Windows.All.Count} busy={Loading.Busy} ownsLoader={main.Owns(home.x, home.z)} loaderMap={loader.Map?.uniqueID} " +
+                    $"colonist distances=[{string.Join(", ", main.Group.Select(p => Windows.Distance(Windows.Chunk(main, p), home)))}]");
                 if (!SelfTest.Check(Windows.All.Count == 1 && main.Owns(home.x, home.z) && loader.Map == main.map && !Find.Maps.Contains(fixedMap), "loader: colonists walk back, absorb fixed window and remove its map")) yield break;
                 LoaderInvariant("merged");
                 // A player animal beside the loader, in a chunk without colonists, still travels with the group.
