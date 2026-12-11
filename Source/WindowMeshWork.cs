@@ -103,20 +103,24 @@ namespace OpenWorld
             if (SelfTest.Enabled) SelfTest.Check(warmed.All(s => !Dirty(s)), "loading: warmed arrival sections have clean mesh flags");
             Log.Message($"[OWTEST] perf meshWarm sections={count} ms={total:F1} worstStepMs={worst:F1}");
         }
-        public static void Background()
+        /// <summary>Regenerates dirty sections for up to 3 ms; returns whether a backlog (a new window's worth, not the
+        /// few sections normal play dirties) remains.</summary>
+        public static bool Background()
         {
             var maps = Windows.All.Where(w => !WindowCreation.Hidden(w.map)).ToList();
-            if (maps.Count == 0) return;
+            if (maps.Count == 0) return false;
             nextMap %= maps.Count;
             var w = maps[nextMap++];
             var center = w.Group.FirstOrDefault()?.Position ?? Windows.Loaders(w).FirstOrDefault()?.Position ?? w.StartCell;
             var timer = Stopwatch.StartNew();
-            foreach (var section in Ordered(w.map, center))
+            var dirty = Ordered(w.map, center).ToList();
+            foreach (var section in dirty)
             {
                 if (!Available()) break;
                 Regenerate(section);
                 if (timer.Elapsed.TotalMilliseconds >= 3) break;
             }
+            return dirty.Count > 32;
         }
         public static IEnumerable<bool> Release(Map map)
         {

@@ -16,11 +16,16 @@ namespace OpenWorld
             .Select(t => t.GetMethod(nameof(SectionLayer.Regenerate), BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly, null, System.Type.EmptyTypes, null))
             .Where(m => m != null && !m.IsAbstract);
         static readonly AccessTools.FieldRef<SectionLayer, Section> sectionOf = AccessTools.FieldRefAccess<SectionLayer, Section>("section");
-        static void Prefix(out long __state) => __state = Stopwatch.GetTimestamp();
+        static System.TimeSpan pauseBefore; static int gen2Before;
+        static void Prefix(out long __state)
+        {
+            pauseBefore = System.GC.GetTotalPauseDuration(); gen2Before = System.GC.CollectionCount(2);
+            __state = Stopwatch.GetTimestamp();
+        }
         static void Postfix(SectionLayer __instance, long __state, MethodBase __originalMethod)
         {
             double ms = Stopwatch.GetElapsedTime(__state).TotalMilliseconds;
-            if (ms > 100) Log.Message($"[OWTEST] perf slowLayer {__originalMethod.DeclaringType.Name} ms={ms:F1} section={sectionOf(__instance)?.botLeft} map={sectionOf(__instance)?.map?.uniqueID}");
+            if (ms > 100) Log.Message($"[OWTEST] perf slowLayer {__originalMethod.DeclaringType.Name} ms={ms:F1} gcPauseMs={(System.GC.GetTotalPauseDuration() - pauseBefore).TotalMilliseconds:F1} gen2={System.GC.CollectionCount(2) - gen2Before} section={sectionOf(__instance)?.botLeft} map={sectionOf(__instance)?.map?.uniqueID}");
         }
     }
 
