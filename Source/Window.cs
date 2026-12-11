@@ -96,6 +96,7 @@ namespace OpenWorld
             if (Find.TickManager.TicksGame % 250 == 0) PathPoolTrim.Trim(map);
             DriveWalk();
         }
+        public override void MapComponentOnGUI() => Minimap.OnGUI(this);
         public int ClimateWanted = -1;
         public void UpdateWindow()
         {
