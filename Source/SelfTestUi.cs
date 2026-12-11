@@ -31,7 +31,8 @@ namespace OpenWorld
 
             var chunk = w.SlotRect(home.Chunk.x, home.Chunk.z);
             var center = chunk.CenterCell;
-            var rect = CellRect.CenteredOn(center + new IntVec3(4, 0, 4), 3);
+            // Span several minimap samples and keep the base clear of the starting pawns' markers.
+            var rect = CellRect.CenteredOn(center + new IntVec3(17, 0, -17), 13);
             ClearFixture(w.map, rect);
             foreach (var c in rect)
             {
@@ -62,9 +63,19 @@ namespace OpenWorld
             float wealth = ui.Base.Wealth; var baseChunk = ui.Base.Arrival;
 
             Minimap.Enabled = true;
-            var minimap = Minimap.Refresh(w);
+            var minimap = Minimap.Refresh(w, force: true);
             SelfTest.Check(minimap.width == w.Size / 5 && minimap.height == w.Size / 5 && Minimap.BuildMilliseconds < 20,
                 $"ui: minimap {minimap.width}x{minimap.height} built in {Minimap.BuildMilliseconds:F2} ms (< 20 ms)");
+            UnityEngine.Color PixelAt(IntVec3 cell)
+            {
+                var offset = Minimap.Offset(w, cell);
+                return minimap.GetPixel(offset.x / 5, offset.z / 5);
+            }
+            var wallPixel = PixelAt(walls[0].Position);
+            var bedPixel = PixelAt(bed.Position);
+            var floorPixel = PixelAt(rect.CenterCell + new IntVec3(4, 0, -4));
+            SelfTest.Check(wallPixel.grayscale > bedPixel.grayscale && bedPixel.grayscale > floorPixel.grayscale,
+                $"ui: minimap distinguishes walls ({wallPixel.grayscale:F2}), furniture ({bedPixel.grayscale:F2}) and floor ({floorPixel.grayscale:F2})");
             SelfTest.Check(group.All(p =>
             {
                 var offset = Minimap.Offset(w, p.Position);
