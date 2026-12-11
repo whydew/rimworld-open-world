@@ -1,0 +1,138 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using HarmonyLib;
+using RimWorld;
+using RimWorld.Planet;
+using Verse;
+using Verse.AI;
+
+namespace OpenWorld
+{
+    public static partial class SelfTestScripts
+    {
+        static Command_Action WorldTravelCommand(Window w) => w.map.Parent.GetGizmos().OfType<Command_Action>()
+            .FirstOrDefault(g => g.defaultLabel == "Fast travel");
+
+        public static IEnumerable<Func<bool>> Ui()
+        {
+            foreach (var wait in WaitForGame()) yield return wait;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            Windows.AutoSplit = Windows.AutoMerge = false; CatchUp.Enabled = false;
+            var w = Find.CurrentMap.GetComponent<Window>(); w.AutoMove = false;
+            var group = w.map.mapPawns.FreeColonistsSpawned.ToList();
+            if (!SelfTest.Check(group.Count >= 2, "ui: start group has colonists")) yield break;
+            Destinations.Current.Ensure();
+            var home = Destinations.Current.Entries.Single(d => d.Landing);
+            SelfTest.Check(group.All(p => !p.GetGizmos().OfType<Command>().Any(g => g.defaultLabel == "Fast travel")), "ui: colonists have no fast travel gizmo");
+            SelfTest.Check(WorldTravelCommand(w) != null, "ui: start window parent offers fast travel");
+            SelfTest.Check(FastTravel.GroupOptions(home).Any(o => o.Disabled && o.Label.Contains(FastTravel.Refusal(w, home))),
+                "ui: destination menu explains why the nearby group cannot travel");
+
+            var chunk = w.SlotRect(home.Chunk.x, home.Chunk.z);
+            var center = chunk.CenterCell;
+            var rect = CellRect.CenteredOn(center + new IntVec3(4, 0, 4), 3);
+            ClearFixture(w.map, rect);
+            foreach (var c in rect)
+            {
+                w.map.terrainGrid.SetTerrain(c, TerrainDefOf.Concrete);
+                w.map.fogGrid.Unfog(c);
+            }
+            var walls = rect.EdgeCells.Where(c => c.x == rect.minX || c.z == rect.maxZ)
+                .Select(c => Place(ThingDefOf.Wall, ThingDefOf.BlocksGranite, c)).ToList();
+            var bed = Place(ThingDefOf.Bed, ThingDefOf.WoodLog, rect.CenterCell);
+            var steel = ThingMaker.MakeThing(ThingDefOf.Steel); steel.stackCount = 25;
+            GenSpawn.Spawn(steel, rect.CenterCell + IntVec3.East, w.map);
+            Thing Place(ThingDef def, ThingDef material, IntVec3 c)
+            {
+                var b = ThingMaker.MakeThing(def, material);
+                b.SetFaction(Faction.OfPlayer);
+                return GenSpawn.Spawn(b, c, w.map);
+            }
+            w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            var ui = WorldMapUi.Current; ui.Refresh(true);
+            SelfTest.Check(ui.Colonists.Count == group.Count && ui.Colonists.All(m =>
+                group.Contains(m.Pawn) && m.Cell == w.GlobalCell(m.Pawn.Position) &&
+                UnityEngine.Vector3.Dot(m.Point.normalized, GlobalGrid.Current.DirectionOfCell(m.Cell.x + .5f, m.Cell.z + .5f)) > .999999f),
+                "ui: marker positions match each colonist's exact global cell");
+            float expectedWealth = walls.Sum(t => t.MarketValue) + bed.MarketValue + steel.MarketValue * steel.stackCount;
+            if (!SelfTest.Check(ui.Base?.Loaded == w && ui.Base.Buildings >= walls.Count + 1 && ui.Base.Chunks >= 1
+                && ui.Base.Colonists > 0 && ui.Base.Wealth >= expectedWealth - .01f,
+                $"ui: loaded base has fixture buildings, colonists and plausible wealth ({ui.Base?.Wealth:F2} >= {expectedWealth:F2})")) yield break;
+            float wealth = ui.Base.Wealth; var baseChunk = ui.Base.Arrival;
+
+            Minimap.Enabled = true;
+            var minimap = Minimap.Refresh(w);
+            SelfTest.Check(minimap.width == w.Size / 5 && minimap.height == w.Size / 5 && Minimap.BuildMilliseconds < 20,
+                $"ui: minimap {minimap.width}x{minimap.height} built in {Minimap.BuildMilliseconds:F2} ms (< 20 ms)");
+            SelfTest.Check(group.All(p =>
+            {
+                var offset = Minimap.Offset(w, p.Position);
+                var global = w.GlobalCell(p.Position);
+                return offset.x == global.x - w.OriginX * 50 && offset.z == global.z - w.OriginZ * 50
+                    && Minimap.Local(w, offset.x, offset.z) == p.Position;
+            }), "ui: minimap positions and camera clicks round-trip in window coordinates");
+            void OpenWorld(PlanetTile tile)
+            {
+                PlanetLayer.Selected = Find.WorldGrid.Surface;
+                Find.World.renderer.wantedMode = WorldRenderMode.Planet;
+                Find.WorldCameraDriver.JumpTo(tile);
+            }
+            OpenWorld(home.Tile);
+            Find.WorldSelector.ClearSelection(); Find.WorldSelector.Select(w.map.Parent, false);
+            ui.ShowBaseForTest = true;
+            foreach (var wait in Screenshot("ui_world", center, 40)) yield return wait;
+            ui.ShowBaseForTest = false;
+            Find.World.renderer.wantedMode = WorldRenderMode.None;
+            Messages.Clear();
+            foreach (var wait in Screenshot("ui_minimap", center, 40)) yield return wait;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+
+            Windows.Relocate(w, w.Center + new IntVec3(30, 0, 0));
+            yield return () => !Loading.Busy;
+            w = group[0].Map.GetComponent<Window>();
+            var snapshot = ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == baseChunk.x && s.Z == baseChunk.z);
+            ui.Refresh(true);
+            if (!SelfTest.Check(snapshot != null && ui.Base?.Arrival == baseChunk && ui.Base.Loaded == null &&
+                ui.Base.Colonists == 0 && Math.Abs(ui.Base.Wealth - wealth) < .1f && ui.Base.Details.Contains("last seen"),
+                $"ui: stored base retains its buildings and wealth ({ui.Base?.Wealth:F2}/{wealth:F2}) and displays last seen")) yield break;
+            SelfTest.Check(FastTravel.GroupOptions(ui.Base.Target()).Any(o => !o.Disabled), "ui: stored base offers fast travel to the active group");
+            TravelInvariant("away", "ui");
+
+            ulong hash = snapshot.ContentHash();
+            var game = Current.Game;
+            GameDataSaveLoader.SaveGame("OpenWorld_ui_selftest"); GameDataSaveLoader.LoadGame("OpenWorld_ui_selftest");
+            yield return () => Current.Game != game && Current.ProgramState == ProgramState.Playing && Find.CurrentMap?.GetComponent<Window>().Initialized == true;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            w = Find.CurrentMap.GetComponent<Window>(); w.AutoMove = false;
+            group = w.map.mapPawns.FreeColonistsSpawned.ToList();
+            snapshot = ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == baseChunk.x && s.Z == baseChunk.z);
+            SelfTest.Check(snapshot?.ContentHash() == hash, "ui: base snapshot survives save/load");
+            home = Destinations.Current.Entries.Single(d => d.Landing);
+            SelfTest.Check(FastTravel.GroupOptions(home).Any(o => !o.Disabled), "ui: destination menu offers travel for the group away from home");
+            OpenWorld(w.map.Tile);
+            yield return Frames(5);
+            var command = WorldTravelCommand(w);
+            if (!SelfTest.Check(w.map.Parent.def.defName == "OpenWorld_Window" && command != null, "ui: travelling group parent offers world command")) yield break;
+            command.action();
+            var targeter = Find.WorldTargeter;
+            if (!SelfTest.Check(targeter.IsTargeting, "ui: world command starts tile targeting")) yield break;
+            var target = new GlobalTargetInfo(new PlanetTile(home.Tile, Find.WorldGrid.Surface));
+            var selector = Traverse.Create(targeter).Field<Func<GlobalTargetInfo, bool>>("canSelectTarget").Value;
+            var action = Traverse.Create(targeter).Field<Func<GlobalTargetInfo, bool>>("action").Value;
+            SelfTest.Check(!selector(GlobalTargetInfo.Invalid) && selector(target), "ui: world targeter accepts the discovered tile and refuses an invalid target");
+            bool started = action(target);
+            targeter.StopTargeting();
+            Find.World.renderer.wantedMode = WorldRenderMode.None;
+            if (!SelfTest.Check(started, "ui: world targeter action queues fast travel")) yield break;
+            yield return () => !Loading.Busy;
+            w = group[0].Map.GetComponent<Window>();
+            SelfTest.Check(group.All(p => p.Map == w.map && Windows.Distance(Windows.Chunk(w, p), home.Chunk) <= 1), "ui: world travel brings the entire group home");
+            TravelInvariant("returned", "ui");
+            SelfTest.Check(group.All(p => p.CanReach(group[0], PathEndMode.Touch, Danger.Deadly)), "ui: returned colonists can path to one another");
+            ui = WorldMapUi.Current; ui.Refresh(true);
+            SelfTest.Check(ui.Base?.Loaded == w && ui.Base.Arrival == baseChunk && Math.Abs(ui.Base.Wealth - wealth) < .1f, "ui: returned base retains its wealth");
+            CatchUp.Enabled = true;
+        }
+    }
+}

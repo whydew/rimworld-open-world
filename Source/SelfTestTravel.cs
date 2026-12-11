@@ -51,7 +51,7 @@ namespace OpenWorld
             var landmarks = Find.World.landmarks.landmarks.Where(p => p.Key.Layer == Find.WorldGrid.Surface && !GlobalGrid.Current.IsPolar(Destinations.Address(p.Key).z)).ToList();
             SelfTest.Check(settlements.All(s => destinations.Entries.Any(d => d.Settlement == s)) && landmarks.All(p => destinations.Entries.Any(d => d.Settlement == null && !d.Landing && d.Tile == p.Key.tileId)) && destinations.Entries.Count == settlements.Count + landmarks.Count + 1,
                 "travel: every surface non-player settlement and landmark has a destination");
-            SelfTest.Check(FastTravel.Offered.SequenceEqual(destinations.Entries.Where(d => d.Discovered)), "travel: menu offers exactly discovered destinations");
+            SelfTest.Check(FastTravel.Offered.SequenceEqual(destinations.Entries.Where(d => d.Discovered)), "travel: world targeting offers exactly discovered destinations");
             SelfTest.Check(FastTravel.Refusal(w, home) != null, "travel: refuses a destination already within one chunk");
             // Pick a peaceful town far enough away to unload home; hostile towns correctly prevent the trip home.
             var town = destinations.Entries.Where(d => d.Settlement != null && !d.Settlement.Faction.HostileTo(Faction.OfPlayer) && !d.Discovered && Windows.Distance(d.Chunk, home.Chunk) > 20 && !GlobalGrid.Current.IsPolar(d.Chunk.z - 3))

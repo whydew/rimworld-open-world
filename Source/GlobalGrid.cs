@@ -81,6 +81,7 @@ namespace OpenWorld
         public static int Mod(int n, int size) => (n % size + size) % size;
         public static int FloorDiv(int n, int size) => (n - Mod(n, size)) / size;
         public Vector2 LongLatOfCell(float x, float z) => new Vector2(Mathf.Repeat(x, CircumferenceCells) * 360f / CircumferenceCells - 180f, z * 180f / LatitudeCells - 90f);
+        public Vector3 DirectionOfCell(float x, float z) { var ll = LongLatOfCell(x, z); return Direction(ll.x, ll.y); }
         public Vector2 CellOfLongLat(float longitude, float latitude) => new Vector2(Mathf.Repeat(longitude + 180f, 360f) * CircumferenceCells / 360f, (latitude + 90f) * LatitudeCells / 180f);
         public Vector2 CellOfTile(PlanetTile tile)
         {
