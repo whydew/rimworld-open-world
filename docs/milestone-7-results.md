@@ -35,7 +35,7 @@ Vanilla costs that only showed up at this scale:
 
 `runWorstFrameMs` still includes self-test script work, so it isn't a loading measure. Examples are chunk-store sweeps and generation passes timed by the test, which reach 35–140 s in gen and chunks.
 
-## Results (TemperateForest, seed `openworld`, 750², 2026-12-11, HEAD `<final>`)
+## Results (TemperateForest, seed `openworld`, 750², 2026-12-11, HEAD `ff23dc4`)
 
 TPS on this machine dropped during the session. The Milestone 6 build measured 491 tps / 1.96 ms per tick in `recycle` at 00:20, against 751 / 1.36 earlier the same day. Read TPS against "M6 today", not against the Milestone 6 table.
 
