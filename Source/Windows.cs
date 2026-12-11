@@ -14,11 +14,12 @@ namespace OpenWorld
     {
         public static void Reveal(Window w, IEnumerable<IntVec3> chunks)
         {
-            foreach (var address in chunks)
-                foreach (var c in GlobalGrid.SlotRect(address.x, address.z).EdgeCells)
-                    if (c.Walkable(w.map) && c.GetEdifice(w.map) == null && GenAdj.CardinalDirections.Select(d => Cylinder.Wrap(c + d)).Any(n => !w.map.fogGrid.IsFogged(n) && n.Walkable(w.map)))
-                        FloodFillerFog.FloodUnfog(c, w.map);
+            foreach (var step in RevealSteps(w, chunks)) { }
         }
+        public static IEnumerable<bool> RevealSteps(Window w, IEnumerable<IntVec3> chunks)
+            => FogReveal.Steps(w.map, chunks.SelectMany(a => GlobalGrid.SlotRect(a.x, a.z).EdgeCells)
+                .Where(c => c.Walkable(w.map) && c.GetEdifice(w.map) == null &&
+                    GenAdj.CardinalDirections.Any(d => !w.map.fogGrid.IsFogged(Cylinder.Wrap(c + d)) && Cylinder.Wrap(c + d).Walkable(w.map))));
         public static void Enqueue(Window from, Window to, List<IntVec3> chunks)
             => Loading.Enqueue("handover", from, Steps(from, to, chunks));
         static IEnumerable<bool> Steps(Window from, Window to, List<IntVec3> chunks)
@@ -46,9 +47,7 @@ namespace OpenWorld
                 var rect = GlobalGrid.SlotRect(c.x, c.z);
                 if (beforeSwap == null && from.Group.Any(p => rect.Contains(p.Position))) throw new InvalidOperationException("Player pawn in handover");
                 bool oldFrom = from.Transferring, oldTo = to.Transferring;
-                bool regionsFrom = from.map.regionAndRoomUpdater.Enabled, regionsTo = to.map.regionAndRoomUpdater.Enabled;
                 from.Transferring = to.Transferring = true;
-                from.map.regionAndRoomUpdater.Enabled = to.map.regionAndRoomUpdater.Enabled = false;
                 double total = 0, worst = 0; int count = 0;
                 void Run(string phase, Action action)
                 {
@@ -70,25 +69,26 @@ namespace OpenWorld
                         to.SetOwned(c.x, c.z, true); to.Pending.Remove(to.SlotIndex(c.x, c.z));
                         afterSwap?.Invoke(c);
                     }); yield return true;
-                    Run("sealFrom", () => from.SealEdge(liftFrom)); yield return true;
-                    Run("sealTo", () => to.SealEdge(liftTo)); yield return true;
-                    Run("regionsFrom", () =>
-                    {
-                        from.map.regionAndRoomUpdater.Enabled = regionsFrom;
-                        from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); from.map.regionAndRoomUpdater.Enabled = false;
-                    }); yield return true;
-                    Run("regionsTo", () =>
-                    {
-                        to.map.regionAndRoomUpdater.Enabled = regionsTo;
-                        to.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); to.map.regionAndRoomUpdater.Enabled = false;
-                    }); yield return true;
-                    Run("fog", () => Reveal(to, new[] { c })); yield return true;
+                    Run("sealFrom", () => from.SealEdge(liftFrom)); from.Transferring = oldFrom; yield return true;
+                    Run("sealTo", () => to.SealEdge(liftTo)); to.Transferring = oldTo; yield return true;
+                    Run("regionsFrom", from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms); yield return true;
+                    Run("regionsTo", to.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms); yield return true;
+                    // Each map resumes as soon as its edge is sealed; fog work needs no simulation pause.
+                    using (var reveal = RevealSteps(to, new[] { c }).GetEnumerator())
+                        while (true)
+                        {
+                            var timer = Stopwatch.StartNew(); bool more = reveal.MoveNext();
+                            double ms = timer.Elapsed.TotalMilliseconds;
+                            total += ms; worst = Math.Max(worst, ms); count++;
+                            if (ms > 75) Log.Message($"[OWTEST] perf handoverPhase phase=fog chunk={c} ms={ms:F1}");
+                            if (!more) break;
+                            yield return reveal.Current;
+                        }
                     WorldOverlay.Invalidate();
                     Log.Message($"[OWTEST] perf handover chunks=1 ms={total:F1} steps={count} worstStepMs={worst:F1}");
                 }
                 finally
                 {
-                    from.map.regionAndRoomUpdater.Enabled = regionsFrom; to.map.regionAndRoomUpdater.Enabled = regionsTo;
                     from.Transferring = oldFrom; to.Transferring = oldTo;
                 }
             }

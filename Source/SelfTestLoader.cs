@@ -48,7 +48,11 @@ namespace OpenWorld
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; LoaderPerf(1, ticks, timer);
                 SelfTest.Check(Windows.All.Count == 1 && Windows.Loaders(main).Count == 1, "loader: nearby loader stays in one window"); LoaderInvariant("nearby");
                 foreach (var p in group) WindowTeleport(p, home + new IntVec3(6, 0, 0));
-                yield return WindowTicks(180); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                yield return WindowTicks(180);
+                // Recycle completion can precede the manager's next pass, which enqueues the split.
+                // Observe the requested state and the finished job, rather than only an idle queue.
+                yield return Until(() => { KeepAlive(group); return Windows.All.Count == 2 && !Loading.Busy; });
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 if (!SelfTest.Check(Windows.All.Count == 2, "loader: colonists six chunks east create two windows")) yield break;
                 var remote = Windows.All.Single(w => w != main);
                 SelfTest.Check(remote.Group.Count == 0 && remote.Owns(home.x, home.z) && loader.Map == remote.map && remote.map.Parent.def.defName == "OpenWorld_Window", "loader: new groupless window owns loader chunk");

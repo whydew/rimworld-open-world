@@ -117,6 +117,22 @@ namespace OpenWorld
             SelfTest.Check(w.map.mapPawns.AllPawnsSpawned.Any(p => p.thingIDNumber == animalId && p.Faction == Faction.OfPlayer), "travel: travelling player animal survives save/load");
             Windows.Relocate(w, home.Chunk);
             yield return () => !Loading.Busy; w = Windows.LastBuilt; group = w.Group.Where(p => p.IsColonistPlayerControlled).ToList();
+            // Exercise normal simulation immediately after relocation as well as the later ultrafast run.
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Normal;
+            int normalTicks = Find.TickManager.TicksGame;
+            var normalTimer = Stopwatch.StartNew(); double lastNormalFrame = 0, worstNormalFrame = 0;
+            yield return () =>
+            {
+                double now = normalTimer.Elapsed.TotalMilliseconds;
+                if (lastNormalFrame > 0) worstNormalFrame = Math.Max(worstNormalFrame, now - lastNormalFrame);
+                lastNormalFrame = now;
+                KeepAlive(group); Find.TickManager.CurTimeSpeed = TimeSpeed.Normal;
+                return now >= 5000;
+            };
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            SelfTest.Info($"perf travel1x tps={(Find.TickManager.TicksGame - normalTicks) / normalTimer.Elapsed.TotalSeconds:F1} worstFrameMs={worstNormalFrame:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576}");
+            SelfTest.Check(worstNormalFrame <= 351, $"travel: post-relocate 1x worst frame {worstNormalFrame:F1} ms <= 351 ms");
+            TravelInvariant("relocate 1x");
             foreach (var p in group) WindowTeleport(p, home.Chunk);
             Windows.AutoSplit = true; Windows.AutoMerge = true;
             var b = group.Last(); WindowTeleport(b, home.Chunk + new IntVec3(6, 0, 0));

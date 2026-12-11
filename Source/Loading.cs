@@ -57,7 +57,8 @@ namespace OpenWorld
         }
         public override void GameComponentUpdate()
         {
-            if (Current.ProgramState != ProgramState.Playing || LongEventHandler.AnyEventNowOrWaiting || jobs.Count == 0) return;
+            if (Current.ProgramState != ProgramState.Playing || LongEventHandler.AnyEventNowOrWaiting) return;
+            if (jobs.Count == 0) { WindowMeshes.Background(); return; }
             var timer = Stopwatch.StartNew();
             do { if (!Step()) break; } while (jobs.Count > 0 && timer.Elapsed.TotalMilliseconds < 6);
         }

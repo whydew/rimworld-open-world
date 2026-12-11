@@ -62,12 +62,12 @@ namespace OpenWorld
             if (info != null) info.EdgePlaceMs += timer.Elapsed.TotalMilliseconds; timer.Restart();
             w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
             if (info != null) info.RegionsMs += timer.Elapsed.TotalMilliseconds;
+            yield return true; // a fill must yield even when no fog frontier is exposed
             if (!settlement)
             {
-                timer.Restart(); Handover.Reveal(w, new[] { c });
-                if (info != null) info.FogMs += timer.Elapsed.TotalMilliseconds; yield return true; yield break;
+                foreach (var step in RevealSlot(w, c, info)) yield return step;
+                yield break;
             }
-            yield return true;
             using (var generation = Settlements.Steps(w.map, c.x, c.z, rect).GetEnumerator())
                 while (Live(w))
                 {
@@ -76,8 +76,19 @@ namespace OpenWorld
                     yield return generation.Current;
                 }
             if (!Live(w)) yield break;
-            timer.Restart(); w.Pending.Remove(slot); Handover.Reveal(w, new[] { c });
-            if (info != null) info.FogMs += timer.Elapsed.TotalMilliseconds; yield return true;
+            w.Pending.Remove(slot);
+            foreach (var step in RevealSlot(w, c, info)) yield return step;
+        }
+        static IEnumerable<bool> RevealSlot(Window w, IntVec3 c, Window.RecycleInfo info)
+        {
+            using (var reveal = Handover.RevealSteps(w, new[] { c }).GetEnumerator())
+                while (true)
+                {
+                    var timer = Stopwatch.StartNew(); bool more = reveal.MoveNext();
+                    if (info != null) info.FogMs += timer.Elapsed.TotalMilliseconds;
+                    if (!more) break;
+                    yield return reveal.Current;
+                }
         }
         static IEnumerable<bool> Build(Window w, IntVec3 center)
         {
@@ -154,8 +165,8 @@ namespace OpenWorld
         {
             var receiver = All.Where(w => w != from && !w.Building && w.InRange(c.x, c.z)).OrderBy(w => w != preferred).FirstOrDefault();
             if (receiver != null) { foreach (var step in Handover.MoveSteps(from, receiver, new List<IntVec3> { c })) yield return step; yield break; }
-            bool transferring = from.Transferring, regions = from.map.regionAndRoomUpdater.Enabled;
-            from.Transferring = true; from.map.regionAndRoomUpdater.Enabled = false;
+            bool transferring = from.Transferring;
+            from.Transferring = true;
             try
             {
                 var lifted = from.LiftEdge(new[] { from.SlotIndex(c.x, c.z) }); yield return true;
@@ -163,10 +174,9 @@ namespace OpenWorld
                 ChunkSnapshot.UnloadMany(from.map, new[] { snapshot }); ChunkStore.Current.Put(c.x, c.z, snapshot);
                 from.MakeForeign(c.x, c.z); from.Pending.Add(from.SlotIndex(c.x, c.z)); yield return true;
                 from.SealEdge(lifted); yield return true;
-                from.map.regionAndRoomUpdater.Enabled = regions;
                 from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return true;
             }
-            finally { from.Transferring = transferring; from.map.regionAndRoomUpdater.Enabled = regions; }
+            finally { from.Transferring = transferring; }
         }
         public static void Merge(Window from, Window to) => Merge(from, to, false);
         static void Merge(Window from, Window to, bool automatic)
@@ -235,7 +245,11 @@ namespace OpenWorld
             if (Start(w)) { w.Idle = true; w.Building = false; w.Pending.UnionWith(Enumerable.Range(0, 225)); }
             else
             {
+                w.Building = true; // no rendering, ticking or background mesh work while releasing meshes
+                foreach (var step in WindowMeshes.Release(w.map)) yield return step;
+                var timer = Stopwatch.StartNew();
                 var parent = w.map.Parent; Cylinder.Disable(w.map); Current.Game.DeinitAndRemoveMap(w.map, false);
+                Log.Message($"[OWTEST] perf windowDispose phase=deinit ms={timer.Elapsed.TotalMilliseconds:F1}");
                 if (!parent.Destroyed) parent.Destroy();
             }
             WorldOverlay.Invalidate(); yield return true;
@@ -280,7 +294,20 @@ namespace OpenWorld
                 Messages.Message(refusal ?? "A traveller is carrying a pawn.", MessageTypeDefOf.RejectInput, false);
                 foreach (var step in CloseSteps(to)) yield return step; yield break;
             }
-            var lifted = from.LiftEdge(from.EdgeSlots.Where((slot, i) => from.EdgeStashes[i].Things.OfType<Pawn>().Any(p => p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony)).ToList());
+            // Reveal before warming: fog changes dirty the same sections the arrival camera will draw.
+            if (cells.Count == 0) cells.Add(ClearArrival(to, arrivalChunk));
+            foreach (var step in FogReveal.Steps(to.map, cells)) yield return step;
+            foreach (var step in WindowMeshes.Warm(to.map, cells[0])) yield return step;
+            if (!Live(from) || !Live(to)) yield break;
+            refusal = destination == null ? null : FastTravel.Refusal(from, destination, true);
+            if (refusal != null || Travellers(from).Any(p => p.carryTracker?.CarriedThing is Pawn))
+            {
+                Messages.Message(refusal ?? "A traveller is carrying a pawn.", MessageTypeDefOf.RejectInput, false);
+                foreach (var step in CloseSteps(to)) yield return step; yield break;
+            }
+            var lifted = new List<int>();
+            foreach (var slot in from.EdgeSlots.Where((slot, i) => from.EdgeStashes[i].Things.OfType<Pawn>().Any(p => p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony)).ToList())
+            { lifted.AddRange(from.LiftEdge(new[] { slot })); yield return true; }
             var pawns = Travellers(from).Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
             cells = cells.Where(c => c.Standable(to.map) && c.GetEdifice(to.map) == null).ToList();
             if (cells.Count == 0) cells.Add(ClearArrival(to, arrivalChunk));
@@ -288,8 +315,12 @@ namespace OpenWorld
             if (SelfTest.Enabled) SelfTest.Check(LastArrivalBuilt, "travel: destination fully built before swap");
             foreach (var p in pawns) Despawn(p.pawn);
             for (int i = 0; i < pawns.Count; i++) { var p = pawns[i]; pawns[i] = (p.pawn, cells[i % cells.Count], p.drafted, p.area); }
-            from.SealEdge(lifted); from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-            Spawn(pawns, to); WindowCreation.Publish(to); Destinations.Current.DiscoverNearby(); WorldOverlay.Invalidate();
+            foreach (var slot in lifted) { from.SealEdge(new[] { slot }); yield return true; }
+            from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return true;
+            foreach (var pawn in pawns) { Spawn(new List<(Pawn pawn, IntVec3 cell, bool drafted, Area area)> { pawn }, to); yield return true; }
+            // Spawning dirties Things layers; warm those before making the destination visible.
+            foreach (var step in WindowMeshes.Warm(to.map, cells[0])) yield return step;
+            WindowCreation.Publish(to); Destinations.Current.DiscoverNearby(); WorldOverlay.Invalidate();
             if (viewed) { Current.Game.CurrentMap = to.map; if (pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn, CameraJumper.MovementMode.Cut); }
             yield return true;
             if (Anchors(from).Count == 0) foreach (var step in CloseSteps(from)) yield return step;

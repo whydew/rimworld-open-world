@@ -138,23 +138,7 @@ namespace OpenWorld
         {
             static bool Prefix(Map __instance)
             {
-                if (Hidden(__instance)) return false;
-                if (!__instance.GetComponent<Window>().Transferring) return true;
-                // A transfer pauses simulation for a few frames, but the viewed map must keep rendering.
-                // In particular, do not let MapUpdate combine both maps' deferred region rebuilds in a frame.
-                if (WorldRendererUtility.DrawingMap && Find.CurrentMap == __instance)
-                {
-                    __instance.skyManager.SkyManagerUpdate();
-                    GlobalRendererUtility.UpdateGlobalShadersParams(); PlantFallColors.SetFallShaderGlobals(__instance);
-                    __instance.waterInfo.SetTextures();
-                    __instance.mapDrawer.MapMeshDrawerUpdate_First(); __instance.mapDrawer.DrawMapMesh();
-                    __instance.dynamicDrawManager.DrawDynamicThings();
-                    __instance.gameConditionManager.GameConditionManagerDraw(__instance);
-                    MapEdgeClipDrawer.DrawClippers(__instance); __instance.designationManager.DrawDesignations();
-                    __instance.overlayDrawer.DrawAllOverlays(); __instance.temporaryThingDrawer.Draw();
-                    __instance.flecks.FleckManagerDraw();
-                }
-                return false;
+                return !Hidden(__instance);
             }
         }
         [HarmonyPatch(typeof(Thing), nameof(Thing.DoTick))]
