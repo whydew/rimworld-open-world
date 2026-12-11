@@ -89,6 +89,7 @@ try {
     if ($Mode -eq 'baseline') { $gameArgs += '-openWorldBaseline' }
     else { $gameArgs += '-quicktest' }
     if ($Biome) { $gameArgs += "-openWorldBiome=$Biome" }
+    if ($env:OW_EXTRA_ARGS) { $gameArgs += $env:OW_EXTRA_ARGS -split ' ' } # e.g. -openWorldLeakScan
     $p = Start-Process -FilePath (Join-Path $game "RimWorld.exe") -ArgumentList $gameArgs -PassThru -WindowStyle Hidden
     $done = $false
     while (((Get-Date) - $started).TotalSeconds -lt $TimeoutSeconds) {

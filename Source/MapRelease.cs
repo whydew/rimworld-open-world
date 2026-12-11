@@ -17,6 +17,8 @@ namespace OpenWorld
             AccessTools.FieldRefAccess<WorkGiver_TakeToPen, Dictionary<Map, AnimalPenBalanceCalculator>>("balanceCalculatorsCached");
         static readonly AccessTools.FieldRef<WorkGiver_TakeToPen, Pawn> penPawn =
             AccessTools.FieldRefAccess<WorkGiver_TakeToPen, Pawn>("balanceCalculatorsCachedForPawn");
+        static readonly AccessTools.FieldRef<StudyManager, Dictionary<Map, HashSet<Thing>>> studiableThings =
+            AccessTools.FieldRefAccess<StudyManager, Dictionary<Map, HashSet<Thing>>>("studiableThingsCache");
         static readonly AccessTools.FieldRef<WorkGiver_TakeToPen, int> penTick =
             AccessTools.FieldRefAccess<WorkGiver_TakeToPen, int>("balanceCalculatorsCachedTick");
 
@@ -34,6 +36,7 @@ namespace OpenWorld
             foreach (var (id, weak) in removed) if (weak.TryGetTarget(out var m)) alive.Add(m);
             Log.Message($"[OWTEST] perf removedMaps total={removed.Count} alive={alive.Count} ids={string.Join(",", alive.Select(m => m.uniqueID))}");
             if (alive.Count == 0) return;
+            if (LeakScan.Enabled) LeakScan.Run(alive);
             foreach (var def in DefDatabase<WorkGiverDef>.AllDefsListForReading)
                 if (def.Worker is WorkGiver_TakeToPen pen && penCalculators(pen).Keys.Any(alive.Contains))
                     Log.Message($"[OWTEST] perf removedMap held by {def.defName} cache");
@@ -46,6 +49,8 @@ namespace OpenWorld
         static void Postfix(Map map)
         {
             removed.Add((map.uniqueID, new System.WeakReference<Map>(map)));
+            studiableThings(Find.StudyManager).Remove(map);
+            if (Windows.LastBuilt?.map == map) Windows.LastBuilt = null;
             // Static per-map caches (e.g. SlaveRebellionUtility's rebellion MTB) keep their key forever.
             foreach (var field in StaticMapCaches.Value) (field.GetValue(null) as System.Collections.IDictionary)?.Remove(map);
             foreach (var def in DefDatabase<WorkGiverDef>.AllDefsListForReading)
