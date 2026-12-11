@@ -20,7 +20,7 @@ All thirteen milestones of [open-world-design.md](open-world-design.md) are done
 | 9 World fidelity | [#12](https://github.com/whydew/rimworld-open-world/pull/12) | #11 |
 | 10 Fuller catch-up and settings | [#13](https://github.com/whydew/rimworld-open-world/pull/13) | #12 |
 | 11 Vanilla parity | [#14](https://github.com/whydew/rimworld-open-world/pull/14) | #13 |
-| 12 Logo, banner and README | M12_PR | #14 |
+| 12 Logo, banner and README | [#15](https://github.com/whydew/rimworld-open-world/pull/15) | #14 |
 
 Merge the open ones in order: each PR's diff is only its own milestone.
 
