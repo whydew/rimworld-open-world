@@ -133,23 +133,24 @@ namespace OpenWorld
             {
                 var food = pawn.needs.food;
                 float rate = Need_Food.BaseHungerRate(pawn.ageTracker.CurLifeStage, pawn.def), wanted = rate * elapsed;
-                float available = food.CurLevel;
+                // An animal with food at hand keeps eating, so it ends the gap as full as that food allows.
+                float available = food.CurLevel, full = wanted + food.MaxLevel;
                 var district = pawn.Position.GetDistrict(map);
                 foreach (var thing in things.OrderBy(t => t is Plant ? 1 : 0))
                 {
-                    if (available >= wanted) break;
+                    if (available >= full) break;
                     if (!thing.Spawned || thing.Map != map || thing.def.category == ThingCategory.Pawn || thing is Corpse || !thing.def.IsNutritionGivingIngestible
                         || !thing.IngestibleNow || !pawn.RaceProps.CanEverEat(thing) || !pawn.WillEat(thing) || thing.IsForbidden(pawn)
                         || district == null || thing.Position.GetDistrict(map) != district) continue;
                     if (FoodUtility.NutritionForEater(pawn, thing) <= 0) continue;
-                    while (thing.Spawned && available < wanted && thing.IngestibleNow)
+                    while (thing.Spawned && available < full && thing.IngestibleNow)
                     {
-                        float eaten = thing.Ingested(pawn, wanted - available);
+                        float eaten = thing.Ingested(pawn, full - available);
                         if (eaten <= 0) break;
                         available += eaten;
                     }
                 }
-                food.CurLevel = Mathf.Max(0, available - wanted);
+                food.CurLevel = Mathf.Clamp(available - wanted, 0, food.MaxLevel);
                 float starvingTicks = rate > 0 ? Mathf.Max(0, wanted - available) / rate : 0;
                 if (starvingTicks > 0)
                 {
