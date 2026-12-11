@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Text;
 using HarmonyLib;
 using OpenWorld.Perf;
 using RimWorld;
@@ -20,9 +22,38 @@ namespace OpenWorld
         public const string Tag = "[OWTEST]";
         public static string Mode => GenCommandLine.TryGetCommandLineArg("openWorldSelfTest", out var m) ? m : null;
         public static bool Enabled => Mode != null;
+        public static bool NoPerf => GenCommandLine.CommandLineArgPassed("openWorldNoPerf");
         public static int Size => GenCommandLine.TryGetCommandLineArg("openWorldSize", out var s) && int.TryParse(s, out int n) ? n : 750;
         public static int Passed, Failed, Errors;
         public static double MapGenSeconds;
+        static StreamWriter logWriter;
+        static readonly object logLock = new object();
+
+        public static void InitLog(Harmony harmony)
+        {
+            if (!GenCommandLine.TryGetCommandLineArg("openWorldLog", out string path) || string.IsNullOrWhiteSpace(path)) return;
+            try
+            {
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                logWriter = new StreamWriter(new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite), new UTF8Encoding(false)) { AutoFlush = true };
+                var write = AccessTools.Method("Waylith.Logging.FileLog:Write");
+                if (write != null) harmony.Patch(write, postfix: new HarmonyMethod(typeof(SelfTest), nameof(WriteLogPostfix)));
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => { lock (logLock) { logWriter?.Flush(); logWriter?.Dispose(); logWriter = null; } };
+            }
+            catch (Exception ex) { Log.Warning($"[OWTEST] failed to open -openWorldLog={path}: {ex.Message}"); }
+        }
+
+        static void WriteLogPostfix(int __0, string __1, string __2, string __3)
+        {
+            string lvl = __0 switch { 0 => "TRACE", 1 => "DEBUG", 2 => " INFO", 3 => " WARN", 4 => "ERROR", 5 => " CRIT", _ => "     " };
+            string cat = string.IsNullOrEmpty(__1) ? " " : $" [{__1}] ";
+            lock (logLock)
+            {
+                if (logWriter == null) return;
+                logWriter.Write($"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {lvl}{cat}{__2 ?? string.Empty}\n{__3}");
+            }
+        }
 
         public static bool Check(bool ok, string what)
         {
@@ -118,8 +149,14 @@ namespace OpenWorld
                     {
                         summarizing = true;
                         script.Dispose();
-                        script = PerfProbe.Summary(SelfTest.Mode).GetEnumerator();
                         Patch_ReleaseRemovedMap.ReportLeaks(); // after the test script (and its locals) is released
+                        if (SelfTest.NoPerf)
+                        {
+                            SelfTest.Info("perf summary skipped (-openWorldNoPerf)");
+                            Finish();
+                            return;
+                        }
+                        script = PerfProbe.Summary(SelfTest.Mode).GetEnumerator();
                         return;
                     }
                     Finish();
@@ -272,7 +309,7 @@ namespace OpenWorld
             int ticks0 = Find.TickManager.TicksGame, frames0 = Time.frameCount;
             var idle = Stopwatch.StartNew();
             var tickTimes = new List<float>();
-            yield return Until(() => { tickTimes.Add(Find.TickManager.MeanTickTime); return idle.Elapsed.TotalSeconds >= 30; });
+            yield return Until(() => { tickTimes.Add(Find.TickManager.MeanTickTime); return idle.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 2 : 30); });
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             using (var process = Process.GetCurrentProcess())
             {
@@ -728,7 +765,7 @@ namespace OpenWorld
             SelfTest.Check(Cylinder.On(map) && stashHashes.SequenceEqual(window.EdgeStashes.Select(s => s.ContentHash())) && edgeIds.SequenceEqual(window.EdgeWalls.Select(t => t.ThingID).OrderBy(id => id)), "chunks: torus, wrap-edge walls and stash survive save/load");
             foreach (var wait in Screenshot("chunks_loaded", center, 35)) yield return wait;
             int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
-            yield return Until(() => timer.Elapsed.TotalSeconds >= 10);
+            yield return Until(() => timer.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 10));
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf chunks tps={(Find.TickManager.TicksGame - ticks) / timer.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} recycleMeanMs={average:F1}");
             SelfTest.Check(SelfTest.Errors == 0, $"chunks: zero red errors ({SelfTest.Errors})");

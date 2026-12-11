@@ -128,7 +128,7 @@ namespace OpenWorld
             SelfTest.Check(newer.Owns(marked.x, marked.z) && SameMarked(hash, newer.map, steelCell), "windows: nearer window owns marked chunk with identical content hash");
             SelfTest.Check(newer.map.zoneManager.AllZones.Any(z => z.ID != zoneId && z.RenamableLabel == zone.RenamableLabel && z.ContainsCell(steelCell)), "windows: labelled stockpile twin holds the steel cell");
             int ticks = Find.TickManager.TicksGame; var perf = Stopwatch.StartNew();
-            yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return perf.Elapsed.TotalSeconds >= 10; });
+            yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return perf.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 10); });
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf windows=2 tps={(Find.TickManager.TicksGame - ticks) / perf.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576}");
             for (int i = 0; i < 2; i++)

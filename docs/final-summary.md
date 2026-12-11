@@ -42,7 +42,7 @@ Merge the open ones in order: each PR's diff is only its own milestone.
 
 ## How to check it yourself
 
-Close RimWorld. Build with `dotnet build -c Release` in `Source/` (and in `Baseline/` for the `baseline` mode); each build deploys to the game's Mods folder. Then from the repo root run `powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode <mode> -Biome TemperateForest`. The modes are `away`, `loader`, `travel`, `windows`, `recycle`, `catchup`, `chunks`, `seam`, `gen`, `player`, `fidelity` and `baseline`. A pass logs `[OWTEST] DONE … failed=0` with zero red errors, and `perf hitch budget … PASS` in `<OutDir>\perf-vs-baseline.txt`. `baseline` rewrites `Tools/perf-baseline-TemperateForest.txt`; don't commit that change.
+Build with `dotnet build -c Release` in `Source/` (and in `Baseline/` for the `baseline` mode); each build deploys to the game's Mods folder. Then from the repo root run `powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Modes away,loader,travel,windows,recycle,catchup,chunks,seam,gen,player,fidelity,droppods` for a parallel functional run (each mode gets an isolated `-savedatafolder` and log under `maintenance/<date>/run-*/` without touching your real `ModsConfig.xml`, and `-Modes` defaults to `-NoPerf`). Pass `-Parallel N` to override the RAM-based concurrency limit, or `-Mode <mode> -Perf` to run a single mode sequentially with `PerfProbe.Summary` and baseline comparison. A pass logs `[OWTEST] DONE … failed=0 errors=0` with zero red errors, and (when `-Perf` is active) `perf hitch budget … PASS` in `<OutDir>\<mode>\perf-vs-baseline.txt`. `baseline` rewrites `Tools/perf-baseline-TemperateForest.txt`; don't commit that change.
 
 ## Known gaps
 

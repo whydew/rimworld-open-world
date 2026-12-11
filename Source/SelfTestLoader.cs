@@ -44,7 +44,7 @@ namespace OpenWorld
                 main.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); foreach (var p in main.Group) FloodFillerFog.FloodUnfog(p.Position, main.map); // ClearFixture refogs
                 int loaderId = loader.thingIDNumber, mainId = main.map.uniqueID, startParentId = main.map.Parent.ID;
                 int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
-                yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return timer.Elapsed.TotalSeconds >= 20; });
+                yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return timer.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 20); });
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; LoaderPerf(1, ticks, timer);
                 SelfTest.Check(Windows.All.Count == 1 && Windows.Loaders(main).Count == 1, "loader: nearby loader stays in one window"); LoaderInvariant("nearby");
                 foreach (var p in group) WindowTeleport(p, home + new IntVec3(6, 0, 0));
@@ -70,7 +70,7 @@ namespace OpenWorld
                 var floor = meatCell + new IntVec3(1, 0, 0); FloodFillerFog.FloodUnfog(floor, remote.map);
                 SelfTest.Check(floor.Walkable(remote.map) && floor.GetRegion(remote.map) != null && floor.GetRoom(remote.map) != null && Reach(remote.map, meatCell, floor) && !remote.map.fogGrid.IsFogged(floor), "loader: groupless map pathing, regions, room and fog valid");
                 ticks = Find.TickManager.TicksGame; timer.Restart();
-                yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return timer.Elapsed.TotalSeconds >= 20; });
+                yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return timer.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 20); });
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; LoaderPerf(2, ticks, timer);
                 var ownership = Windows.All.Select(w => w.DumpOwnership()).ToList();
                 var shapes = Windows.All.Select(w => (w.Slots, w.Fixed)).ToList();
