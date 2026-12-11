@@ -91,6 +91,7 @@ namespace OpenWorld.Perf
             double worst = worstFrameMs;
 
             Find.TickManager.CurTimeSpeed = TimeSpeed.Ultrafast;
+            Log.Message("[OWTEST] perf ultrafast start"); // profiler hook: Tools/profile.ps1 attaches here
             int ticks = Find.TickManager.TicksGame;
             timer.Restart();
             yield return () => timer.Elapsed.TotalSeconds >= 10;
@@ -105,6 +106,7 @@ namespace OpenWorld.Perf
                 workingSetMB = process.WorkingSet64 / 1048576d;
             }
 
+            Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf memory gcMB={0:F1} privateMB={1:F1}", gcMB, privateMB));
             string save = "OpenWorld_perf_" + mode;
             timer.Restart();
             GameDataSaveLoader.SaveGame(save);
