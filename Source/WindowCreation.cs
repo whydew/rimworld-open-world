@@ -22,6 +22,22 @@ namespace OpenWorld
         public static bool Hidden(Map map) => map != null && (Constructing(map) || map.GetComponent<Window>() is Window w && (w.Building || w.Idle));
         public static bool Suspended(Map map) => Hidden(map) || map?.GetComponent<Window>()?.Transferring == true;
         public static void Clear() => constructing.Clear();
+        // Thing.DoTick runs this for every ticking thing; Map.GetComponent scans the component list each time, which
+        // doubled ms/tick. Suspension changes only in job steps between ticks, so cache the suspended set per tick/frame.
+        static readonly HashSet<Map> suspendedNow = new HashSet<Map>();
+        static int suspendedTick = -1, suspendedFrame = -1;
+        static bool SuspendedCached(Map map)
+        {
+            if (suspendedTick != GenTicks.TicksGame || suspendedFrame != UnityEngine.Time.frameCount)
+            {
+                suspendedTick = GenTicks.TicksGame; suspendedFrame = UnityEngine.Time.frameCount;
+                suspendedNow.Clear();
+                foreach (var m in Find.Maps) if (Suspended(m)) suspendedNow.Add(m);
+                foreach (var m in constructing) suspendedNow.Add(m);
+            }
+            return suspendedNow.Count > 0 && map != null && suspendedNow.Contains(map);
+        }
+        static bool AnySuspended(Thing thing) { SuspendedCached(null); return suspendedNow.Count > 0 && suspendedNow.Contains(thing.MapHeld); }
 
         public static IEnumerable<bool> Steps(MapParent parent, IntVec3 center, Action<Window> created)
         {
@@ -144,7 +160,7 @@ namespace OpenWorld
             }
         }
         [HarmonyPatch(typeof(Thing), nameof(Thing.DoTick))]
-        static class Patch_ThingWork { static bool Prefix(Thing __instance) => !Suspended(__instance.MapHeld); }
+        static class Patch_ThingWork { static bool Prefix(Thing __instance) => !AnySuspended(__instance); }
 
         // ColonistBar also creates an entry for maps without pawns; filter before it calculates its layout.
         [HarmonyPatch(typeof(ColonistBar), "CheckRecacheEntries")]

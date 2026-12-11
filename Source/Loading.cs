@@ -1,4 +1,5 @@
 using System;
+using System.Runtime;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -72,6 +73,10 @@ namespace OpenWorld
         {
             if (Current.ProgramState != ProgramState.Playing || LongEventHandler.AnyEventNowOrWaiting) return;
             if (settleFrames > 0) { settleFrames--; return; }
+            // Loading jobs allocate heavily on a ~4 GB heap, where a blocking gen-2 collection paused 1.5-2.2 s.
+            // Ask for background gen-2 collections only while they run; the mode costs ~15% ms/tick in normal play.
+            var latency = jobs.Count > 0 ? GCLatencyMode.SustainedLowLatency : GCLatencyMode.Interactive;
+            if (GCSettings.LatencyMode != latency) GCSettings.LatencyMode = latency;
             if (jobs.Count == 0) { WindowMeshes.Background(); return; }
             var timer = Stopwatch.StartNew();
             do { if (!Step()) break; } while (jobs.Count > 0 && timer.Elapsed.TotalMilliseconds < 6);
