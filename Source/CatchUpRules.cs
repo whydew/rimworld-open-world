@@ -126,8 +126,10 @@ namespace OpenWorld
 
         static void FeedAnimals(Map map, ChunkSnapshot snapshot, int elapsed)
         {
+            var animals = snapshot.Things.OfType<Pawn>().Where(p => p.Spawned && !p.Dead && p.Map == map && p.RaceProps.Animal && p.Faction == Faction.OfPlayer && p.needs?.food != null).OrderBy(p => p.thingIDNumber).ToList();
+            if (animals.Count == 0) return;
             var things = snapshot.Cells.SelectMany(c => c.GetThingList(map)).Distinct().OrderBy(t => t.thingIDNumber).ToList();
-            foreach (var pawn in snapshot.Things.OfType<Pawn>().Where(p => p.Spawned && !p.Dead && p.Map == map && p.RaceProps.Animal && p.Faction == Faction.OfPlayer && p.needs?.food != null).OrderBy(p => p.thingIDNumber))
+            foreach (var pawn in animals)
             {
                 var food = pawn.needs.food;
                 float rate = Need_Food.BaseHungerRate(pawn.ageTracker.CurLifeStage, pawn.def), wanted = rate * elapsed;
