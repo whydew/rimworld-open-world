@@ -57,6 +57,26 @@ namespace OpenWorld
             foreach (var c in rect) { ChunkSnapshot.ClearCell(map, c); map.terrainGrid.SetTerrain(c, DefDatabase<TerrainDef>.GetNamed("OpenWorld_Void")); }
             map.fogGrid.Refog(rect);
         }
+        // Vanilla validates terrain when it queues nextCell, then pays the movement cost over
+        // several ticks. Entry only rechecks buildings: the slot may have become void meanwhile.
+        [HarmonyPatch(typeof(Pawn_PathFollower), "TryEnterNextPathCell")]
+        static class Patch_SlotEntry
+        {
+            static bool Prefix(Pawn_PathFollower __instance, Pawn ___pawn)
+            {
+                var map = ___pawn.Map;
+                if (!Cylinder.On(map)) return true;
+                var w = map.GetComponent<Window>(); var cell = __instance.nextCell;
+                if (!w.Initialized || !cell.InBounds(map)) return true;
+                int slot = cell.z / 50 * 15 + cell.x / 50;
+                if ((w.Owned.Count == 0 || w.Owned[slot]) && !w.Pending.Contains(slot) &&
+                    cell.GetTerrain(map).defName != "OpenWorld_Void") return true;
+                if (SelfTest.Enabled)
+                    Log.Message($"[OWTEST] blockedEntry pawn={___pawn.ThingID} map={map.uniqueID} cell={cell} chunk=({w.ChunkX[slot]},{w.ChunkZ[slot]}) pending={w.Pending.Contains(slot)}");
+                __instance.ResetToCurrentPosition();
+                return false;
+            }
+        }
         public override void MapComponentTick()
         {
             if (!Initialized || Idle || Building) return;

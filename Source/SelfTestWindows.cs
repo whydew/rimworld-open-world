@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using HarmonyLib;
 using RimWorld;
 using Verse;
 using Verse.AI;
@@ -55,6 +56,41 @@ namespace OpenWorld
             pawn.Map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Teleport(pawn, c);
             foreach (var p in w.Group) FloodFillerFog.FloodUnfog(p.Position, pawn.Map); // later fixture clears may refog earlier teleports
         }
+        static void QueuedSlotEntry(Window w, Pawn pawn)
+        {
+            var enter = AccessTools.Method(typeof(Pawn_PathFollower), "TryEnterNextPathCell");
+            bool Owned(IntVec3 c) => w.Owned.Count == 0 || w.Owned[c.z / 50 * 15 + c.x / 50];
+            var border = Windows.Addresses(w).Where(c => !w.Owns(c.x, c.z))
+                .SelectMany(c => GlobalGrid.SlotRect(c.x, c.z).EdgeCells)
+                .SelectMany(to => GenAdj.CardinalDirections.Select(d => (from: Cylinder.Wrap(to + d), to)))
+                .Where(p => Owned(p.from) && p.from.Standable(w.map) && p.to.GetEdifice(w.map) == null).Take(1).ToList();
+            if (!SelfTest.Check(border.Count == 1, "windows: queued entry fixture has an owned/foreign border")) return;
+            var original = pawn.Position;
+            void CheckEntry(IntVec3 from, IntVec3 to, string state)
+            {
+                Teleport(pawn, from);
+                // Model a move already queued before unloading, at the actual vanilla entry seam.
+                // No path calculation follows: blocked entry must discard this cached nextCell first.
+                pawn.pather.nextCell = to;
+                string error = "";
+                try { enter.Invoke(pawn.pather, null); }
+                catch (System.Reflection.TargetInvocationException e) { error = " threw " + e.InnerException?.GetType().Name; }
+                SelfTest.Check(error.Length == 0 && pawn.Position == from && pawn.pather.nextCell == from,
+                    "windows: queued movement cannot enter " + state + " slot" + error);
+            }
+            try
+            {
+                CheckEntry(border[0].from, border[0].to, "foreign void");
+                var target = GenAdj.CardinalDirections.Select(d => Cylinder.Wrap(original + d))
+                    .Where(c => Owned(c) && c.Standable(w.map) && c.GetEdifice(w.map) == null).Take(1).ToList();
+                if (!SelfTest.Check(target.Count == 1, "windows: queued entry fixture has an owned pending target")) return;
+                int slot = target[0].z / 50 * 15 + target[0].x / 50;
+                bool added = w.Pending.Add(slot);
+                try { CheckEntry(original, target[0], "pending owned"); }
+                finally { if (added) w.Pending.Remove(slot); }
+            }
+            finally { Teleport(pawn, original); }
+        }
         public static IEnumerable<Func<bool>> ManyWindows()
         {
             foreach (var wait in WaitForGame()) yield return wait;
@@ -84,6 +120,7 @@ namespace OpenWorld
             var newer = b.Map.GetComponent<Window>(); int newId = newer.map.uniqueID, parentId = newer.map.Parent.ID;
             SelfTest.Check(Windows.All.All(w => Cylinder.On(w.map)) && Find.CurrentMap == old.map, "windows: both maps are toruses and current map unchanged");
             WindowsInvariant("split");
+            QueuedSlotEntry(newer, b);
             SelfTest.Check(newer.Owns(marked.x, marked.z) && SameMarked(hash, newer.map, steelCell), "windows: nearer window owns marked chunk with identical content hash");
             SelfTest.Check(newer.map.zoneManager.AllZones.Any(z => z.ID != zoneId && z.RenamableLabel == zone.RenamableLabel && z.ContainsCell(steelCell)), "windows: labelled stockpile twin holds the steel cell");
             int ticks = Find.TickManager.TicksGame; var perf = Stopwatch.StartNew();

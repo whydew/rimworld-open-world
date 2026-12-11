@@ -87,7 +87,14 @@ namespace OpenWorld
                 if (remote.Owns(back.x, back.z)) Handover.Enqueue(remote, main, new List<IntVec3> { back });
                 yield return () => !Loading.Busy;
                 foreach (var p in group) WindowTeleport(p, back);
-                yield return WindowTicks(120); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                var mergeWait = Stopwatch.StartNew();
+                yield return Until(() =>
+                {
+                    KeepAlive(Windows.All.SelectMany(w => w.Group).ToList());
+                    return (Windows.All.Count == 1 && !Loading.Busy) || mergeWait.Elapsed.TotalSeconds >= 120;
+                });
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                SelfTest.Info($"loader: merge wait seconds={mergeWait.Elapsed.TotalSeconds:F1} windows={Windows.All.Count} busy={Loading.Busy} ownsLoader={main.Owns(home.x, home.z)} loaderMap={loader.Map?.uniqueID}");
                 if (!SelfTest.Check(Windows.All.Count == 1 && main.Owns(home.x, home.z) && loader.Map == main.map, "loader: colonists return next to loader and windows merge")) yield break;
                 LoaderInvariant("merged");
                 // A player animal beside the loader, in a chunk without colonists, still travels with the group.
