@@ -74,6 +74,8 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | 2026-12-11 | 12 | The banner and icon are original flat art (title, chunk grid, road to the horizon) in teal and gold, with the subtitle "Walk to the horizon". | `About/Preview.png`, `About/ModIcon.png` |
 | 2026-12-11 | 12 | The README doubles as the Workshop page as-is (Markdown, to be converted to Steam BBCode when uploading). It doesn't cover adding the mod to an existing save, since the code doesn't define that case. | `README.md` |
 | 2026-12-11 | fix | On a window map, a room over 10,000 cells with at least 2,500 unroofed cells (one chunk of sky) uses outdoor temperature. Vanilla needs 25% unroofed, so a huge roofed cave with a large opening now counts as outdoors. | `Source/OutdoorRoom.cs` |
+| 2026-12-11 | perf | Window size is a mod setting (9–15 chunks, odd), default **11** (550²) instead of the fixed 15 (750²). Recycle work scales with the cube of the width and tick work with its square, so 11 is the middle ground: still 2× vanilla's 250² view, with groups splitting at 3+ chunks apart instead of 6. Split distance = (size−5)/2, merge = max(1, split−2), spread limit = size−4 (15 gives the old 5/3/11). Existing windows keep their saved size. Self-tests still default to 750² (`-Size`). | `Source/Window.cs`, `Source/Windows.cs` |
+| 2026-12-11 | UI | Fast travel moved from the pawn gizmo to the world map: select the travelling group → Fast travel → click a discovered destination, or right-click a destination. The "base" on the world map is the largest cluster of chunks holding player buildings (loaded or stored). | `Source/FastTravel.cs`, `Source/WorldBase.cs` |
 
 ## Decisions from review (2026-12-10)
 

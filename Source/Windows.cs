@@ -114,7 +114,11 @@ namespace OpenWorld
         internal static void Register(Window w) { components.Remove(w.map); components.Add(w.map, w); }
         public static bool IsWindow(Map map) => map != null && components.TryGetValue(map, out var w) && w.Initialized;
         public static bool AutoSplit = true, AutoMerge = true;
-        public const int LinkDistance = 5, MergeDistance = 3, Hysteresis = 2;
+        // Scaled from the ring size; a 15-chunk window gives the original 5 / 3 / 11.
+        public static int LinkDistance => (Window.RingSlots - 5) / 2;
+        public static int MergeDistance => Math.Max(1, LinkDistance - 2);
+        public static int SpreadLimit => Window.RingSlots - 4;
+        public const int Hysteresis = 2;
         public static IntVec3? SplitCenter;
         public Windows(Game game) { }
         public static List<Window> All => Find.Maps.Where(m => !WindowCreation.Constructing(m)).Select(m => m.GetComponent<Window>()).Where(w => w.Initialized && !w.Idle).OrderBy(w => w.map.uniqueID).ToList();

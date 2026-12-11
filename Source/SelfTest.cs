@@ -150,7 +150,7 @@ namespace OpenWorld
             foreach (var w in WaitForGame()) yield return w;
             var map = Find.CurrentMap;
             var window = map.GetComponent<Window>();
-            if (!SelfTest.Check(window.Initialized && map.Size.x == 750 && map.Size.z == 750,
+            if (!SelfTest.Check(window.Initialized && map.Size.x == SelfTest.Size && map.Size.z == SelfTest.Size,
                 "gen: quicktest used the 750x750 OpenWorld start generator")) yield break;
             var grid = GlobalGrid.Current;
             var generator = window.Generator;
@@ -583,7 +583,7 @@ namespace OpenWorld
             CatchUp.Enabled = false;
             foreach (var wait in WaitForGame()) yield return wait;
             var map = Find.CurrentMap; var window = map.GetComponent<Window>();
-            if (!SelfTest.Check(window.Initialized && Cylinder.On(map) && map.Size.x == 750, "chunks: normal 750x750 start window")) yield break;
+            if (!SelfTest.Check(window.Initialized && Cylinder.On(map) && map.Size.x == SelfTest.Size, "chunks: normal 750x750 start window")) yield break;
             window.AutoMove = false;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             var group = window.Group.Where(p => p.IsColonistPlayerControlled).ToList();
@@ -967,7 +967,7 @@ namespace OpenWorld
             SelfTest.Check(FogFrontier(map) == 0, $"recycle: start window has no fog frontier ({FogFrontier(map)})");
             foreach (var (dx, dz) in new[] { (1, 0), (1, 0), (1, 0), (-1, 0), (-1, 0), (-1, 0), (0, 1), (0, 1), (0, 1), (0, -1), (0, -1), (0, -1) })
             {
-                Array.Clear(BatchRemoval.PhaseMs, 0, BatchRemoval.PhaseMs.Length);
+                Array.Clear(BatchRemoval.PhaseMs, 0, BatchRemoval.PhaseMs.Length); Array.Clear(BatchRemoval.ListMs, 0, 5); Array.Clear(BatchRemoval.ListEntries, 0, 5); BatchRemoval.Passes = 0;
                 int drawsBefore = WindowCreation.SuspendedDraws;
                 var info = window.Recycle(dx, dz);
                 if (!SelfTest.Check(info != null, $"recycle: forced dx={dx} dz={dz}")) yield break;
@@ -980,7 +980,7 @@ namespace OpenWorld
                 SelfTest.Check(WindowCreation.SuspendedDraws > drawsBefore, $"recycle: map drawn while slots loaded ({WindowCreation.SuspendedDraws - drawsBefore} frames)");
                 info = window.LastRecycle;
                 SelfTest.Check(info.WorstStepMs <= 351, $"recycle: worst step {info.WorstStepMs:F1} ms <= 351 ms");
-                SelfTest.Info($"perf recyclePerf dx={dx} dz={dz} totalMs={info.TotalMs:F0} unloadMs={info.UnloadMs:F0} unloaded={info.Unloaded.Count} listScanMs={BatchRemoval.PhaseMs[0]:F0} despawnMs={BatchRemoval.PhaseMs[1]:F0}");
+                SelfTest.Info($"perf recyclePerf dx={dx} dz={dz} totalMs={info.TotalMs:F0} unloadMs={info.UnloadMs:F0} unloaded={info.Unloaded.Count} listScanMs={BatchRemoval.PhaseMs[0]:F0} despawnMs={BatchRemoval.PhaseMs[1]:F0} passes={BatchRemoval.Passes} listMs(spawned,draw,def,group,haul)={string.Join("/", BatchRemoval.ListMs.Select(v => v.ToString("F0")))} entriesK={string.Join("/", BatchRemoval.ListEntries.Select(v => (v / 1000).ToString()))}");
                 all.Add(info);
                 yield return Frames(5);
             }

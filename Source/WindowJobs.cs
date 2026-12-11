@@ -17,8 +17,9 @@ namespace OpenWorld
         static bool Start(Window w) => w.map.generatorDef?.defName == "OpenWorld_Start";
         static void Queue(string op, Window owner, IEnumerable<bool> steps)
             => Loading.Enqueue(op, owner, steps);
-        static IEnumerable<bool> Create(IntVec3 center, Action<Window> created, int slots = Window.RingSlots, bool fixedWindow = false)
+        static IEnumerable<bool> Create(IntVec3 center, Action<Window> created, int slots = 0, bool fixedWindow = false)
         {
+            if (slots == 0) slots = Window.RingSlots;
             var parent = (MapParent)WorldObjectMaker.MakeWorldObject(DefDatabase<WorldObjectDef>.GetNamed("OpenWorld_Window"));
             parent.Tile = FreeTile(GlobalGrid.Current.TileAtChunk(center.x, center.z)); parent.SetFaction(Faction.OfPlayer); Find.WorldObjects.Add(parent);
             foreach (var step in WindowCreation.Steps(parent, center, slots, fixedWindow, w => { LastBuilt = w; created(w); })) yield return step;

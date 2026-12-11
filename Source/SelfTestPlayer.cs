@@ -33,7 +33,7 @@ namespace OpenWorld
                 Find.CurrentMap.mapPawns.FreeColonistsSpawned.Count > 0;
             yield return Frames(30);
             var map = Find.CurrentMap;
-            if (!SelfTest.Check(map.Size.x == 750 && map.Size.z == 750 && map.GetComponent<Window>().Initialized && Cylinder.On(map),
+            if (!SelfTest.Check(map.Size.x == SelfTest.Size && map.Size.z == SelfTest.Size && map.GetComponent<Window>().Initialized && Cylinder.On(map),
                 "player: normal 750x750 torus start window")) yield break;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             var pawn = map.mapPawns.FreeColonistsSpawned.First();
