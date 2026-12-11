@@ -70,6 +70,8 @@ namespace OpenWorld
             Scribe_Values.Look(ref X, "x"); Scribe_Values.Look(ref Z, "z"); Scribe_Values.Look(ref UnloadTick, "unloadTick");
             int cellCount = Cells.Count;
             Scribe_Values.Look(ref cellCount, "cellCount");
+            // Saved cell addresses retain the original 750 stride for backwards compatibility.
+            // This encoding also covers every smaller fixed map; Rebase supplies its live coordinates.
             byte[] indices = Scribe.mode == LoadSaveMode.Saving ? DataSerializeUtility.SerializeInt(cellCount, i => Cells[i].z * 750 + Cells[i].x) : null;
             DataExposeUtility.LookByteArray(ref indices, "cellIndices");
             if (Scribe.mode == LoadSaveMode.LoadingVars)
@@ -275,6 +277,7 @@ namespace OpenWorld
             yield return "remap";
             using (new SnapshotScope()) RestoreGrids(map);
             yield return "grids";
+            bool fixedWindow = map.GetComponent<Window>()?.Fixed == true;
             var things = Things.OrderBy(t => t is Building ? 0 : t.def.category == ThingCategory.Item ? 2 : 1).ToList();
             int next = 0;
             while (next < things.Count)
@@ -285,6 +288,17 @@ namespace OpenWorld
                 {
                     var t = things[next++];
                     var rotation = t.Rotation; var position = t.Position;
+                    if (fixedWindow)
+                    {
+                        var rect = t.OccupiedRect();
+                        int dx = rect.minX < 0 ? -rect.minX : rect.maxX >= map.Size.x ? map.Size.x - 1 - rect.maxX : 0;
+                        int dz = rect.minZ < 0 ? -rect.minZ : rect.maxZ >= map.Size.z ? map.Size.z - 1 - rect.maxZ : 0;
+                        if (dx != 0 || dz != 0)
+                        {
+                            position += new IntVec3(dx, 0, dz);
+                            Log.Message($"[OpenWorld] Shifted {t.ThingID} inward from {t.Position} to {position} to fit fixed window {map.uniqueID}.");
+                        }
+                    }
                     bool randomRotation = t.def.randomizeRotationOnSpawn;
                     try
                     {
@@ -538,7 +552,7 @@ namespace OpenWorld
     {
         static void Prefix(IntVec3 c, Map ___map, Dictionary<IntVec3, WaterBody> ___bodiesByCell)
         {
-            if (!Cylinder.On(___map) || c.GetWaterBodyType(___map) != WaterBodyType.None || !___bodiesByCell.TryGetValue(c, out var body)) return;
+            if (!Windows.IsWindow(___map) || c.GetWaterBodyType(___map) != WaterBodyType.None || !___bodiesByCell.TryGetValue(c, out var body)) return;
             if (body.rootCell == c && body.CellCount > 1 && !___bodiesByCell.Any(kv => kv.Value == body && kv.Key != c))
             {
                 Log.Message($"[OpenWorld] stale water body at {c} (count {body.CellCount}); dropping it");

@@ -20,7 +20,7 @@ namespace OpenWorld
             var global = window.GlobalCell(group[0].Position);
             int x = GlobalGrid.FloorDiv(global.x, 50) + 2, z = GlobalGrid.FloorDiv(global.z, 50);
             int canonicalX = GlobalGrid.Mod(x, GlobalGrid.Current.CircumferenceChunks);
-            var rect = GlobalGrid.SlotRect(x, z); var controlRect = GlobalGrid.SlotRect(x, z + 1);
+            var rect = window.SlotRect(x, z); var controlRect = window.SlotRect(x, z + 1);
             List<Thing> Fixture(CellRect area, bool player)
             {
                 ClearFixture(map, area);
@@ -53,7 +53,7 @@ namespace OpenWorld
             try
             {
                 AwayEvents.ChancePerDay = 1;
-                var ahead = GlobalGrid.SlotRect(x + 3, z).CenterCell;
+                var ahead = window.SlotRect(x + 3, z).CenterCell;
                 for (int i = 0; i < group.Count; i++) Teleport(group[i], ahead + new IntVec3(i, 0, 0));
                 ChunkSnapshot Stored(int cz) => ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == canonicalX && s.Z == cz);
                 int steps = 0;

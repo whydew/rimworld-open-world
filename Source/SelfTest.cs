@@ -171,16 +171,16 @@ namespace OpenWorld
 
             IntVec3 tileBorder = window.StartCell;
             bool foundBorder = false;
-            for (int index = 0; index < 225; index++)
+            for (int index = 0; index < window.Slots * window.Slots; index++)
             {
                 int cx = window.ChunkX[index], cz = window.ChunkZ[index];
-                var rect = GlobalGrid.SlotRect(cx, cz);
+                var rect = window.SlotRect(cx, cz);
                 var dominant = rect.Cells.GroupBy(c => c.GetTerrain(map)).OrderByDescending(g => g.Count()).First().Key;
                 var key = new IntVec3(cx, 0, cz);
                 SelfTest.Check(generator.AllowedTerrains[key].Contains(dominant),
-                    $"gen: slot ({index % 15},{index / 15}) chunk ({cx},{cz}) dominant {dominant.defName} is in sampled biome terrain/rock/road palette");
+                    $"gen: slot ({index % window.Slots},{index / window.Slots}) chunk ({cx},{cz}) dominant {dominant.defName} is in sampled biome terrain/rock/road palette");
                 // Look near the centre, so the close-up isn't dominated by the wrap edge. Keep the border cell nearest the start.
-                if (Math.Abs(cx - (window.OriginX + 7)) <= 4 && Math.Abs(cz - (window.OriginZ + 7)) <= 4)
+                if (Math.Abs(cx - (window.Center.x)) <= 4 && Math.Abs(cz - (window.Center.z)) <= 4)
                     foreach (var c in rect)
                     {
                         int gx = cx * 50 + c.x - rect.minX, gz = cz * 50 + c.z - rect.minZ;
@@ -193,8 +193,8 @@ namespace OpenWorld
 
             double elevationBorder = 0, elevationInside = 0, fertilityBorder = 0, fertilityInside = 0;
             int borders = 0, inside = 0;
-            for (int x = window.OriginX * 50; x < (window.OriginX + 15) * 50 - 1; x++)
-                for (int z = window.OriginZ * 50; z < (window.OriginZ + 15) * 50 - 1; z += 5)
+            for (int x = window.OriginX * 50; x < (window.OriginX + window.Slots) * 50 - 1; x++)
+                for (int z = window.OriginZ * 50; z < (window.OriginZ + window.Slots) * 50 - 1; z += 5)
                 {
                     Measure(x, z, x + 1, z, GlobalGrid.Mod(x + 1, 50) == 0);
                     if (GlobalGrid.Mod(z, 50) == 0) Measure(x, z - 1, x, z, true);
@@ -217,7 +217,7 @@ namespace OpenWorld
 
             // Reuse a non-central, non-edge slot as scratch. Compare to its hash captured before simulation.
             int testX = window.OriginX + 2, testZ = window.OriginZ + 2;
-            var scratch = GlobalGrid.SlotRect(testX, testZ);
+            var scratch = window.SlotRect(testX, testZ);
             var address = new IntVec3(testX, 0, testZ);
             ulong first = generator.InitialHashes[address];
             foreach (var t in map.listerThings.AllThings.Where(t => scratch.Contains(t.Position)).ToList()) t.Destroy(DestroyMode.Vanish);
@@ -232,7 +232,7 @@ namespace OpenWorld
             generator.Generate(map, testX, testZ, scratch);
 
             bool blocked = true;
-            for (int n = 0; n < 750; n++)
+            for (int n = 0; n < window.Size; n++)
                 blocked &= !new IntVec3(window.EastEdge, 0, n).Standable(map) && !new IntVec3(n, 0, window.NorthEdge).Standable(map);
             SelfTest.Check(blocked, "gen: wrap edge is a complete impassable wall column and wall row");
             map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
@@ -242,7 +242,7 @@ namespace OpenWorld
 
             yield return Until(() => map.mapPawns.FreeColonistsSpawned.Count > 0);
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-            var centerChunk = GlobalGrid.SlotRect(window.OriginX + 7, window.OriginZ + 7);
+            var centerChunk = window.SlotRect(window.Center.x, window.Center.z);
             SelfTest.Check(map.mapPawns.FreeColonistsSpawned.All(p => centerChunk.Contains(p.Position) && p.Position.Standable(map)),
                 $"gen: {map.mapPawns.FreeColonistsSpawned.Count} colonists spawned and standing in the centre chunk");
             // The wrap walls cut the torus into one rectangle, so the start's flood unfog must reach all open ground,
@@ -577,7 +577,7 @@ namespace OpenWorld
             window.PlaceWrapEdge();
             var global = window.GlobalCell(group[0].Position);
             int markX = GlobalGrid.FloorDiv(global.x, 50) + 2, markZ = GlobalGrid.FloorDiv(global.z, 50);
-            var marked = GlobalGrid.SlotRect(markX, markZ); var center = marked.CenterCell;
+            var marked = window.SlotRect(markX, markZ); var center = marked.CenterCell;
             // A small prepared fixture avoids mountain/water starts invalidating the markers.
             ClearFixture(map, CellRect.CenteredOn(center, 8));
             GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), center, map);
@@ -719,7 +719,7 @@ namespace OpenWorld
             var positions = group.Select(p => p.Position).ToList();
             var global = window.GlobalCell(group[0].Position);
             int x = GlobalGrid.FloorDiv(global.x, 50) + 2, z = GlobalGrid.FloorDiv(global.z, 50);
-            var rect = GlobalGrid.SlotRect(x, z); var center = rect.CenterCell;
+            var rect = window.SlotRect(x, z); var center = rect.CenterCell;
             ClearFixture(map, CellRect.CenteredOn(center, 8));
             foreach (var c in rect) map.fogGrid.Unfog(c);
             Thing Spawn(string def, int dx, int dz) => GenSpawn.Spawn(ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed(def)), center + new IntVec3(dx, 0, dz), map);
@@ -755,7 +755,7 @@ namespace OpenWorld
                 "catchup: potato lifespan exceeds ten-day fixture gap");
 
             // A second chunk proves the actual catch-up entry is an exact no-op at zero elapsed.
-            var immediateRect = GlobalGrid.SlotRect(x, z + 1);
+            var immediateRect = window.SlotRect(x, z + 1);
             var immediate = ChunkSnapshot.Capture(map, immediateRect.Cells);
             immediate.X = GlobalGrid.Mod(x, GlobalGrid.Current.CircumferenceChunks); immediate.Z = z + 1;
             ulong hash = immediate.ContentHash();
@@ -765,7 +765,7 @@ namespace OpenWorld
             SelfTest.Check(hash == ChunkSnapshot.Capture(map, immediateRect.Cells).ContentHash(), "catchup: zero-elapsed exact round trip");
 
             // Move the group ahead once so direct east recycles can unload the fixture without the straggler guard.
-            var ahead = GlobalGrid.SlotRect(x + 3, z).CenterCell;
+            var ahead = window.SlotRect(x + 3, z).CenterCell;
             for (int i = 0; i < group.Count; i++) Teleport(group[i], ahead + new IntVec3(i, 0, 0));
             ChunkSnapshot stored = null; int steps = 0;
             while (stored == null && steps < 15)
@@ -865,7 +865,8 @@ namespace OpenWorld
         static List<ulong> LoadedHashes(Map map)
         {
             var result = new List<ulong>();
-            for (int i = 0; i < 225; i++) result.Add(ChunkSnapshot.Capture(map, new CellRect(i % 15 * 50, i / 15 * 50, 50, 50).Cells).ContentHash());
+            var w = map.GetComponent<Window>();
+            foreach (var c in Windows.Addresses(w)) result.Add(ChunkSnapshot.Capture(map, w.SlotRect(c.x, c.z).Cells).ContentHash());
             return result;
         }
         static List<string> StoreHashes() => ChunkStore.Current.Snapshots.OrderBy(s => s.X).ThenBy(s => s.Z).Select(s => $"{s.X},{s.Z}:{s.UnloadTick}:{s.ContentHash():X16}").ToList();

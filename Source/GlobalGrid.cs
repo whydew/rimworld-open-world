@@ -10,7 +10,7 @@ namespace OpenWorld
     // Coordinates are global cells, with (0, 0) at longitude -180 / latitude -90.
     public sealed class GlobalGrid
     {
-        public const int ChunkSize = 50, Slots = 15, WindowSize = ChunkSize * Slots;
+        public const int ChunkSize = 50;
         public const int CellsPerTile = 250;
         public const float PolarLatitude = 85f;
         static readonly ConditionalWeakTable<World, GlobalGrid> worlds = new ConditionalWeakTable<World, GlobalGrid>();
@@ -80,12 +80,6 @@ namespace OpenWorld
 
         public static int Mod(int n, int size) => (n % size + size) % size;
         public static int FloorDiv(int n, int size) => (n - Mod(n, size)) / size;
-        public static IntVec3 SlotOf(int cx, int cz) => new IntVec3(Mod(cx, Slots), 0, Mod(cz, Slots));
-        public static CellRect SlotRect(int cx, int cz)
-        {
-            var slot = SlotOf(cx, cz);
-            return new CellRect(slot.x * ChunkSize, slot.z * ChunkSize, ChunkSize, ChunkSize);
-        }
         public Vector2 LongLatOfCell(float x, float z) => new Vector2(Mathf.Repeat(x, CircumferenceCells) * 360f / CircumferenceCells - 180f, z * 180f / LatitudeCells - 90f);
         public Vector2 CellOfLongLat(float longitude, float latitude) => new Vector2(Mathf.Repeat(longitude + 180f, 360f) * CircumferenceCells / 360f, (latitude + 90f) * LatitudeCells / 180f);
         public Vector2 CellOfTile(PlanetTile tile)

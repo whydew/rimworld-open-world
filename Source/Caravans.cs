@@ -11,7 +11,7 @@ namespace OpenWorld
     // World controls also run while the window map is hidden by the world view.
     public static class Caravans
     {
-        public static bool Off => Current.Game != null && Find.Maps.Any(Cylinder.On);
+        public static bool Off => Current.Game != null && Find.Maps.Any(Windows.IsWindow);
 
         public static bool IsFormCommand(Gizmo gizmo) => gizmo is Command command &&
             (command.tutorTag == "FormCaravan" || command.tutorTag == "ReformCaravan" ||
@@ -63,7 +63,7 @@ namespace OpenWorld
         {
             static bool Prefix(Pawn pawn, ref IEnumerable<Gizmo> __result)
             {
-                if (!Cylinder.On(pawn.Map)) return true;
+                if (!Windows.IsWindow(pawn.Map)) return true;
                 __result = Enumerable.Empty<Gizmo>();
                 return false;
             }
@@ -79,7 +79,7 @@ namespace OpenWorld
         [HarmonyPatch(typeof(CaravanFormingUtility), nameof(CaravanFormingUtility.StartFormingCaravan))]
         static class StartForming
         {
-            static bool Prefix(List<Pawn> pawns) => !pawns.Any(p => Cylinder.On(p.Map));
+            static bool Prefix(List<Pawn> pawns) => !pawns.Any(p => Windows.IsWindow(p.Map));
         }
 
         // Both public overloads converge here, before any despawn, tale or world-pawn changes.
@@ -89,7 +89,7 @@ namespace OpenWorld
         {
             static bool Prefix(IEnumerable<Pawn> pawns, ref Caravan __result)
             {
-                if (!pawns.Any(p => Cylinder.On(p.Map))) return true;
+                if (!pawns.Any(p => Windows.IsWindow(p.Map))) return true;
                 __result = null;
                 return false;
             }
@@ -98,7 +98,7 @@ namespace OpenWorld
         [HarmonyPatch(typeof(CaravanExitMapUtility), nameof(CaravanExitMapUtility.ExitMapAndJoinOrCreateCaravan))]
         static class JoinOnExit
         {
-            static bool Prefix(Pawn pawn) => !Cylinder.On(pawn.Map);
+            static bool Prefix(Pawn pawn) => !Windows.IsWindow(pawn.Map);
         }
 
         [HarmonyPatch(typeof(ExitMapGrid), "get_MapUsesExitGrid")]
@@ -106,7 +106,7 @@ namespace OpenWorld
         {
             static bool Prefix(Map ___map, ref bool __result)
             {
-                if (!Cylinder.On(___map)) return true;
+                if (!Windows.IsWindow(___map)) return true;
                 __result = false;
                 return false;
             }
@@ -116,7 +116,7 @@ namespace OpenWorld
         [HarmonyPatch(typeof(Pawn), nameof(Pawn.ExitMap))]
         static class ExitPawn
         {
-            static bool Prefix(Pawn __instance) => !Cylinder.On(__instance.Map);
+            static bool Prefix(Pawn __instance) => !Windows.IsWindow(__instance.Map);
         }
 
         [HarmonyPatch(typeof(FloatMenuOptionProvider_CarryPawnToExit), "GetSingleOptionFor", typeof(Pawn), typeof(FloatMenuContext))]
@@ -124,7 +124,7 @@ namespace OpenWorld
         {
             static bool Prefix(FloatMenuContext context, ref FloatMenuOption __result)
             {
-                if (!Cylinder.On(context.map)) return true;
+                if (!Windows.IsWindow(context.map)) return true;
                 __result = null;
                 return false;
             }
@@ -135,7 +135,7 @@ namespace OpenWorld
         {
             static bool Prefix(FloatMenuContext context, ref IEnumerable<FloatMenuOption> __result)
             {
-                if (!Cylinder.On(context.map)) return true;
+                if (!Windows.IsWindow(context.map)) return true;
                 __result = Enumerable.Empty<FloatMenuOption>();
                 return false;
             }

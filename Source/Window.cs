@@ -13,6 +13,15 @@ namespace OpenWorld
     // The slot table is the authority for global positions; no pawn lap state is needed.
     public sealed class Window : MapComponent
     {
+        public const int RingSlots = 15;
+        public int Slots = RingSlots;
+        public bool Fixed;
+        public int Size => Slots * GlobalGrid.ChunkSize;
+        public int PhaseX => Fixed ? OriginX : 0;
+        public int PhaseZ => Fixed ? OriginZ : 0;
+        public IntVec3 Center => new IntVec3(OriginX + Slots / 2, 0, OriginZ + Slots / 2);
+        public IntVec3 SlotOf(int x, int z) => new IntVec3(GlobalGrid.Mod(x - PhaseX, Slots), 0, GlobalGrid.Mod(z - PhaseZ, Slots));
+        public CellRect SlotRect(int x, int z) { var slot = SlotOf(x, z); return SlotRect(slot.z * Slots + slot.x); }
         public int OriginX, OriginZ;
         public bool Initialized, Idle, Building, LazyMeshes, Transferring;
         public List<bool> Owned = new List<bool>();
@@ -42,18 +51,18 @@ namespace OpenWorld
         public List<Pawn> Group => map.mapPawns.AllPawnsSpawned.Where(p => PlayerPawn(p)).ToList();
         public IntVec3 GlobalCell(IntVec3 cell)
         {
-            int index = cell.z / 50 * 15 + cell.x / 50;
+            int index = cell.z / 50 * Slots + cell.x / 50;
             return new IntVec3(ChunkX[index] * 50 + cell.x % 50, 0, ChunkZ[index] * 50 + cell.z % 50);
         }
-        public IntVec3 LocalCell(IntVec3 global) => new IntVec3(GlobalGrid.Mod(global.x, 750), 0, GlobalGrid.Mod(global.z, 750));
-        public bool InRange(int x, int z) => x >= OriginX && x < OriginX + 15 && z >= OriginZ && z < OriginZ + 15;
-        public int SlotIndex(int x, int z) { var slot = GlobalGrid.SlotOf(x, z); return slot.z * 15 + slot.x; }
+        public IntVec3 LocalCell(IntVec3 global) => new IntVec3(GlobalGrid.Mod(global.x - PhaseX * 50, Size), 0, GlobalGrid.Mod(global.z - PhaseZ * 50, Size));
+        public bool InRange(int x, int z) => x >= OriginX && x < OriginX + Slots && z >= OriginZ && z < OriginZ + Slots;
+        public int SlotIndex(int x, int z) { var slot = SlotOf(x, z); return slot.z * Slots + slot.x; }
         public bool Owns(int x, int z) => InRange(x, z) && (Owned.Count == 0 || Owned[SlotIndex(x, z)]);
-        public void SetOwned(int x, int z, bool value) { if (Owned.Count == 0) Owned = Enumerable.Repeat(true, 225).ToList(); Owned[SlotIndex(x, z)] = value; }
+        public void SetOwned(int x, int z, bool value) { if (Owned.Count == 0) Owned = Enumerable.Repeat(true, Slots * Slots).ToList(); Owned[SlotIndex(x, z)] = value; }
         public void MakeForeign(int x, int z)
         {
             SetOwned(x, z, false);
-            var rect = GlobalGrid.SlotRect(x, z);
+            var rect = SlotRect(x, z);
             foreach (var c in rect) { ChunkSnapshot.ClearCell(map, c); map.terrainGrid.SetTerrain(c, DefDatabase<TerrainDef>.GetNamed("OpenWorld_Void")); }
             map.fogGrid.Refog(rect);
         }
@@ -65,10 +74,10 @@ namespace OpenWorld
             static bool Prefix(Pawn_PathFollower __instance, Pawn ___pawn)
             {
                 var map = ___pawn.Map;
-                if (!Cylinder.On(map)) return true;
+                if (!Windows.IsWindow(map)) return true;
                 var w = map.GetComponent<Window>(); var cell = __instance.nextCell;
                 if (!w.Initialized || !cell.InBounds(map)) return true;
-                int slot = cell.z / 50 * 15 + cell.x / 50;
+                int slot = cell.z / 50 * w.Slots + cell.x / 50;
                 if ((w.Owned.Count == 0 || w.Owned[slot]) && !w.Pending.Contains(slot) &&
                     cell.GetTerrain(map).defName != "OpenWorld_Void") return true;
                 if (SelfTest.Enabled)
@@ -84,7 +93,7 @@ namespace OpenWorld
         }
         public void UpdateWindow()
         {
-            if (Idle || Building || Loading.ForWindow(this)) return;
+            if (Fixed || Idle || Building || Loading.ForWindow(this)) return;
             // Loaders hold the window like colonists, so a chain of loaders linked to the group is never recycled away.
             var cells = Windows.Anchors(this).Select(p => GlobalCell(p.Position)).ToList();
             if (cells.Count == 0) return;
@@ -98,13 +107,13 @@ namespace OpenWorld
             }
             int width = circumference - gap + 1;
             int centerX = start + (width - 1) / 2;
-            centerX += (int)Math.Round((OriginX + 7 - centerX) / (double)circumference) * circumference;
+            centerX += (int)Math.Round((Center.x - centerX) / (double)circumference) * circumference;
             int minZ = cells.Min(c => GlobalGrid.FloorDiv(c.z, 50)), maxZ = cells.Max(c => GlobalGrid.FloorDiv(c.z, 50));
             bool wide = width > 11, tall = maxZ - minZ + 1 > 11;
             if (wide || tall) WarnSpread();
             // Hysteresis: recentre only when the group is 2+ chunks off centre, so walking along a chunk border
             // doesn't recycle a whole row back and forth.
-            int offX = centerX - 7 - OriginX, offZ = GlobalGrid.FloorDiv(minZ + maxZ, 2) - 7 - OriginZ;
+            int offX = centerX - Center.x, offZ = GlobalGrid.FloorDiv(minZ + maxZ, 2) - Center.z;
             int dx = wide || Math.Abs(offX) < 2 ? 0 : Math.Sign(offX);
             int dz = tall || Math.Abs(offZ) < 2 ? 0 : Math.Sign(offZ);
             if (dx != 0) Recycle(dx, 0);
@@ -118,16 +127,16 @@ namespace OpenWorld
         }
         public RecycleInfo Recycle(int dx, int dz)
         {
-            if (Idle || Building) return null;
+            if (Fixed || Idle || Building) return null;
             if (Math.Abs(dx) + Math.Abs(dz) != 1) throw new ArgumentException("Recycle needs one cardinal step");
             var leaving = new List<IntVec3>();
-            for (int i = 0; i < 15; i++) leaving.Add(dx != 0
-                ? new IntVec3(dx > 0 ? OriginX : OriginX + 14, 0, OriginZ + i)
-                : new IntVec3(OriginX + i, 0, dz > 0 ? OriginZ : OriginZ + 14));
+            for (int i = 0; i < Slots; i++) leaving.Add(dx != 0
+                ? new IntVec3(dx > 0 ? OriginX : OriginX + Slots - 1, 0, OriginZ + i)
+                : new IntVec3(OriginX + i, 0, dz > 0 ? OriginZ : OriginZ + Slots - 1));
             var anchors = Windows.Anchors(this);
-            if (anchors.Any(p => leaving.Any(c => GlobalGrid.SlotRect(c.x, c.z).Contains(p.Position)))) { WarnSpread(); return null; }
-            int nextEast = GlobalGrid.Mod((OriginX + dx + 15) * 50 - 1, 750);
-            int nextNorth = GlobalGrid.Mod((OriginZ + dz + 15) * 50 - 1, 750);
+            if (anchors.Any(p => leaving.Any(c => SlotRect(c.x, c.z).Contains(p.Position)))) { WarnSpread(); return null; }
+            int nextEast = GlobalGrid.Mod((OriginX + dx + Slots) * 50 - 1, Size);
+            int nextNorth = GlobalGrid.Mod((OriginZ + dz + Slots) * 50 - 1, Size);
             if (Group.Any(p => p.Position.x == nextEast || p.Position.z == nextNorth)) { WarnSpread(); return null; }
             if (Loading.ForWindow(this)) return null;
             var info = new RecycleInfo { Dx = dx, Dz = dz };
@@ -136,8 +145,8 @@ namespace OpenWorld
         }
         bool RecycleBlocked(List<IntVec3> leaving, int dx, int dz)
         {
-            int east = GlobalGrid.Mod((OriginX + dx + 15) * 50 - 1, 750), north = GlobalGrid.Mod((OriginZ + dz + 15) * 50 - 1, 750);
-            return Windows.Anchors(this).Any(p => leaving.Any(c => GlobalGrid.SlotRect(c.x, c.z).Contains(p.Position))) ||
+            int east = GlobalGrid.Mod((OriginX + dx + Slots) * 50 - 1, Size), north = GlobalGrid.Mod((OriginZ + dz + Slots) * 50 - 1, Size);
+            return Windows.Anchors(this).Any(p => leaving.Any(c => SlotRect(c.x, c.z).Contains(p.Position))) ||
                 Group.Any(p => p.Position.x == east || p.Position.z == north);
         }
         IEnumerable<bool> RecycleSteps(int dx, int dz, List<IntVec3> leaving, RecycleInfo info)
@@ -167,7 +176,7 @@ namespace OpenWorld
                     PlaceWrapEdge(); map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); WarnSpread(); yield break;
                 }
                 timer.Restart();
-                var rect = GlobalGrid.SlotRect(address.x, address.z); info.Slots.Add(rect);
+                var rect = SlotRect(address.x, address.z); info.Slots.Add(rect);
                 var receiver = Windows.All.FirstOrDefault(w => w != this && !w.Building && w.InRange(address.x, address.z));
                 if (receiver != null && Owns(address.x, address.z))
                 {
@@ -214,10 +223,10 @@ namespace OpenWorld
             OriginX += dx; OriginZ += dz;
             foreach (var address in leaving)
             {
-                int i = SlotIndex(address.x, address.z); ChunkX[i] = address.x + dx * 15; ChunkZ[i] = address.z + dz * 15;
+                int i = SlotIndex(address.x, address.z); ChunkX[i] = address.x + dx * Slots; ChunkZ[i] = address.z + dz * Slots;
             }
             var moved = EdgeSlots.Where((slot, n) => !new HashSet<IntVec3>(EdgeStashes[n].Cells).SetEquals(EdgeCells(slot))).ToList();
-            var unsealed = Enumerable.Range(0, 225).Where(slot => !Pending.Contains(slot) && !EdgeSlots.Contains(slot) && EdgeCells(slot).Any());
+            var unsealed = Enumerable.Range(0, Slots * Slots).Where(slot => !Pending.Contains(slot) && !EdgeSlots.Contains(slot) && EdgeCells(slot).Any());
             foreach (int slot in moved.Concat(unsealed).Distinct().ToList())
             {
                 timer.Restart();
@@ -231,7 +240,7 @@ namespace OpenWorld
             foreach (var address in leaving)
             {
                 timer.Restart();
-                int nx = address.x + dx * 15, nz = address.z + dz * 15, index = SlotIndex(nx, nz);
+                int nx = address.x + dx * Slots, nz = address.z + dz * Slots, index = SlotIndex(nx, nz);
                 foreach (var step in Windows.FillSlot(this, new IntVec3(nx, 0, nz), info))
                 {
                     FinishStep(); yield return step; timer.Restart();
@@ -242,7 +251,7 @@ namespace OpenWorld
             FinishStep(); yield return true;
         }
         public string DumpOwnership() => $"origin=({OriginX},{OriginZ}) snapshots={ChunkStore.Current.Snapshots.Count} recycles={Recycles} " +
-            string.Join(" ", Enumerable.Range(0, ChunkX.Count).Select(i => $"slot({i % 15},{i / 15})=({ChunkX[i]},{ChunkZ[i]}){(Owned.Count == 0 || Owned[i] ? "owned" : "foreign")}"));
+            string.Join(" ", Enumerable.Range(0, ChunkX.Count).Select(i => $"slot({i % Slots},{i / Slots})=({ChunkX[i]},{ChunkZ[i]}){(Owned.Count == 0 || Owned[i] ? "owned" : "foreign")}"));
         readonly Dictionary<Pawn, IntVec3> walkTargets = new Dictionary<Pawn, IntVec3>();
         public void WalkGroup(int dx, int dz, int chunks, IEnumerable<Pawn> walkers = null)
         {
@@ -284,9 +293,9 @@ namespace OpenWorld
         public bool Walking => walkTargets.Count > 0;
         readonly Dictionary<Pawn, (int best, int stalls)> walkProgress = new Dictionary<Pawn, (int, int)>();
 
-        public int EastEdge => GlobalGrid.Mod((OriginX + GlobalGrid.Slots) * GlobalGrid.ChunkSize - 1, GlobalGrid.WindowSize);
-        public int NorthEdge => GlobalGrid.Mod((OriginZ + GlobalGrid.Slots) * GlobalGrid.ChunkSize - 1, GlobalGrid.WindowSize);
-        public Window(Map map) : base(map) { }
+        public int EastEdge => Fixed ? -1 : GlobalGrid.Mod((OriginX + Slots) * GlobalGrid.ChunkSize - 1, Size);
+        public int NorthEdge => Fixed ? -1 : GlobalGrid.Mod((OriginZ + Slots) * GlobalGrid.ChunkSize - 1, Size);
+        public Window(Map map) : base(map) { Windows.Register(this); }
 
         public void Generate()
         {
@@ -296,25 +305,25 @@ namespace OpenWorld
             var center = grid.CellOfTile(map.Tile);
             int cx = (int)center.x / GlobalGrid.ChunkSize, cz = (int)center.y / GlobalGrid.ChunkSize;
             Destinations.Current.Landing(new IntVec3(cx, 0, cz), map.Tile.tileId);
-            OriginX = cx - 7; OriginZ = cz - 7;
-            ChunkX = Enumerable.Repeat(0, 225).ToList(); ChunkZ = Enumerable.Repeat(0, 225).ToList();
+            OriginX = cx - Slots / 2; OriginZ = cz - Slots / 2;
+            ChunkX = Enumerable.Repeat(0, Slots * Slots).ToList(); ChunkZ = Enumerable.Repeat(0, Slots * Slots).ToList();
             Generator = new ChunkGenerator(grid);
-            for (int z = OriginZ; z < OriginZ + 15; z++)
-                for (int x = OriginX; x < OriginX + 15; x++)
+            for (int z = OriginZ; z < OriginZ + Slots; z++)
+                for (int x = OriginX; x < OriginX + Slots; x++)
                 {
-                    var slot = GlobalGrid.SlotOf(x, z); int index = slot.z * 15 + slot.x;
+                    var slot = SlotOf(x, z); int index = slot.z * Slots + slot.x;
                     ChunkX[index] = x; ChunkZ[index] = z;
-                    Generator.Generate(map, x, z, GlobalGrid.SlotRect(x, z));
-                    foreach (var step in Settlements.Steps(map, x, z, GlobalGrid.SlotRect(x, z))) { }
+                    Generator.Generate(map, x, z, SlotRect(x, z));
+                    foreach (var step in Settlements.Steps(map, x, z, SlotRect(x, z))) { }
                 }
-            StartCell = new IntVec3(GlobalGrid.Mod((int)center.x, 750), 0, GlobalGrid.Mod((int)center.y, 750));
-            var centerRect = GlobalGrid.SlotRect(cx, cz).ContractedBy(12);
+            StartCell = LocalCell(new IntVec3((int)center.x, 0, (int)center.y));
+            var centerRect = SlotRect(cx, cz).ContractedBy(12);
             var candidates = centerRect.Cells.Where(c => c.Standable(map) && !c.Roofed(map) && c.GetTerrain(map).affordances.Contains(TerrainAffordanceDefOf.Heavy)).OrderBy(c => c.DistanceToSquared(StartCell)).ToList();
             if (candidates.Count > 0) StartCell = candidates[0];
             else
             {
                 // Even a coastal/mountain start must have space for the scenario's arrivals.
-                StartCell = GlobalGrid.SlotRect(cx, cz).CenterCell;
+                StartCell = SlotRect(cx, cz).CenterCell;
                 foreach (var cell in CellRect.CenteredOn(StartCell, 8))
                 {
                     foreach (var thing in cell.GetThingList(map).ToList()) thing.Destroy(DestroyMode.Vanish);
@@ -326,12 +335,12 @@ namespace OpenWorld
             MapGenerator.PlayerStartSpot = StartCell;
             Initialized = true;
             // Enable before vanilla start/fog steps rebuild regions and reveal the arrival area.
-            Cylinder.Enable(map);
+            if (!Fixed) Cylinder.Enable(map);
             GenerationMilliseconds = timer.Elapsed.TotalMilliseconds;
-            Log.Message($"[OWTEST] perf generation chunks=225 meanMs={Generator.TotalMilliseconds / 225:F2} maxMs={Generator.MaxMilliseconds:F2} totalMs={GenerationMilliseconds:F0} thingsPerChunk={Generator.GeneratedThings / 225f:F1}");
+            Log.Message($"[OWTEST] perf generation chunks={Slots * Slots} meanMs={Generator.TotalMilliseconds / (Slots * Slots):F2} maxMs={Generator.MaxMilliseconds:F2} totalMs={GenerationMilliseconds:F0} thingsPerChunk={Generator.GeneratedThings / (float)(Slots * Slots):F1}");
         }
 
-        CellRect SlotRect(int slot) => new CellRect(slot % 15 * 50, slot / 15 * 50, 50, 50);
+        CellRect SlotRect(int slot) => new CellRect(slot % Slots * 50, slot / Slots * 50, 50, 50);
         IEnumerable<IntVec3> EdgeCells(int slot) => EdgeCells(slot, EastEdge, NorthEdge);
         IEnumerable<IntVec3> EdgeCells(int slot, int east, int north)
         {
@@ -343,6 +352,7 @@ namespace OpenWorld
         }
         public List<int> LiftEdge(IEnumerable<int> slots)
         {
+            if (Fixed) return new List<int>();
             var lifted = new HashSet<int>(slots);
             bool changed;
             do
@@ -359,7 +369,7 @@ namespace OpenWorld
                                 if (EdgeCells(other).Any(c => t.OccupiedRect().Contains(c))) changed |= lifted.Add(other);
                 }
             } while (changed);
-            var walls = EdgeWalls.Where(t => lifted.Contains(t.Position.z / 50 * 15 + t.Position.x / 50)).ToList();
+            var walls = EdgeWalls.Where(t => lifted.Contains(t.Position.z / 50 * Slots + t.Position.x / 50)).ToList();
             if (walls.Count > 0)
                 using (new SnapshotScope())
                     BatchRemoval.Run(map, walls, () => { foreach (var wall in walls) if (wall.Spawned) wall.DeSpawn(); });
@@ -375,6 +385,7 @@ namespace OpenWorld
         // Staged callers keep the map suspended until all walls and regions are ready.
         public IEnumerable<string> SealEdgeSteps(IEnumerable<int> slots)
         {
+            if (Fixed) yield break;
             foreach (int slot in slots.Distinct())
             {
                 if (Pending.Contains(slot) || EdgeSlots.Contains(slot)) continue;
@@ -394,12 +405,12 @@ namespace OpenWorld
             }
         }
         public void RemoveWrapEdge() => LiftEdge(EdgeSlots.ToList());
-        public void PlaceWrapEdge() => SealEdge(Enumerable.Range(0, 225));
+        public void PlaceWrapEdge() => SealEdge(Enumerable.Range(0, Slots * Slots));
         public override void FinalizeInit()
         {
             if (Initialized)
             {
-                Cylinder.Enable(map);
+                if (!Fixed) Cylinder.Enable(map);
                 if (savedSnow != null)
                 {
                     DataSerializeUtility.LoadInt(savedSnow, map.Area, (i, bits) =>
@@ -414,9 +425,11 @@ namespace OpenWorld
         }
         public override void ExposeData()
         {
+            Scribe_Values.Look(ref Slots, "slots", RingSlots);
+            Scribe_Values.Look(ref Fixed, "fixedWindow");
             Scribe_Values.Look(ref Initialized, "openWorldWindow");
             Scribe_Values.Look(ref Idle, "idleShell");
-            if (Scribe.mode == LoadSaveMode.PostLoadInit && Idle) Pending.UnionWith(Enumerable.Range(0, 225));
+            if (Scribe.mode == LoadSaveMode.PostLoadInit && Idle) Pending.UnionWith(Enumerable.Range(0, Slots * Slots));
             Scribe_Values.Look(ref AutoMove, "autoMove", true);
             if (Initialized)
             {
@@ -480,7 +493,7 @@ namespace OpenWorld
         {
             // M0 tests deliberately create/recycle their own synthetic terrain and seam fixtures.
             if (SelfTest.Enabled && SelfTest.Mode == "seam") return;
-            Find.GameInitData.mapSize = GlobalGrid.WindowSize;
+            Find.GameInitData.mapSize = Window.RingSlots * GlobalGrid.ChunkSize;
             Find.GameInitData.mapGeneratorDef = DefDatabase<MapGeneratorDef>.GetNamed("OpenWorld_Start");
         }
     }

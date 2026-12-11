@@ -13,13 +13,13 @@ namespace OpenWorld
         public static Window LastBuilt;
         public static bool LastArrivalBuilt;
         static bool Live(Window w) => w != null && Find.Maps.Contains(w.map) && !w.Idle;
-        static bool Safe(Window w, IntVec3 c) => !Travellers(w).Any(p => GlobalGrid.SlotRect(c.x, c.z).Contains(p.Position));
+        static bool Safe(Window w, IntVec3 c) => !Travellers(w).Any(p => w.SlotRect(c.x, c.z).Contains(p.Position));
         static bool Start(Window w) => w.map.generatorDef?.defName == "OpenWorld_Start";
         static void Queue(string op, Window owner, IEnumerable<bool> steps)
             => Loading.Enqueue(op, owner, steps);
-        static IEnumerable<bool> Create(IntVec3 center, Action<Window> created)
+        static IEnumerable<bool> Create(IntVec3 center, Action<Window> created, int slots = Window.RingSlots, bool fixedWindow = false)
         {
-            var shell = Find.Maps.Select(m => m.GetComponent<Window>()).FirstOrDefault(w => w.Idle);
+            var shell = fixedWindow ? null : Find.Maps.Select(m => m.GetComponent<Window>()).FirstOrDefault(w => w.Idle);
             if (shell != null)
             {
                 var timer = Stopwatch.StartNew(); Generate(shell, center); LastBuilt = shell; created(shell);
@@ -28,7 +28,7 @@ namespace OpenWorld
             }
             var parent = (MapParent)WorldObjectMaker.MakeWorldObject(DefDatabase<WorldObjectDef>.GetNamed("OpenWorld_Window"));
             parent.Tile = FreeTile(GlobalGrid.Current.TileAtChunk(center.x, center.z)); parent.SetFaction(Faction.OfPlayer); Find.WorldObjects.Add(parent);
-            foreach (var step in WindowCreation.Steps(parent, center, w => { LastBuilt = w; created(w); })) yield return step;
+            foreach (var step in WindowCreation.Steps(parent, center, slots, fixedWindow, w => { LastBuilt = w; created(w); })) yield return step;
         }
         // Recycle and window construction share the same restore/generate/settlement/finalize sequence.
         // Self-test hook: a stored chunk was just restored and caught up, before anything ticks or its edge is sealed.
@@ -55,7 +55,7 @@ namespace OpenWorld
         {
             if (!Live(w) || !w.InRange(c.x, c.z)) yield break;
             w.Generator ??= new ChunkGenerator(GlobalGrid.Current);
-            int slot = w.SlotIndex(c.x, c.z); var rect = GlobalGrid.SlotRect(c.x, c.z);
+            int slot = w.SlotIndex(c.x, c.z); var rect = w.SlotRect(c.x, c.z);
             bool foreign = All.Any(other => other != w && other.Owns(c.x, c.z));
             if (foreign)
             {
@@ -157,37 +157,50 @@ namespace OpenWorld
             }
         }
         public static void Split(Window from, List<Pawn> group) => Split(from, group.Cast<Thing>().ToList());
-        static void Split(Window from, List<Thing> anchors)
+        static void Split(Window from, List<Thing> anchors, bool shrink = false)
         {
-            if (Loading.Busy || !Live(from) || anchors.Count == 0 || anchors.Count == Anchors(from).Count ||
+            if (Loading.Busy || !Live(from) || anchors.Count == 0 || (!shrink && anchors.Count == Anchors(from).Count) ||
                 anchors.OfType<Pawn>().Any(p => p.carryTracker?.CarriedThing is Pawn)) return;
-            Queue("split", from, SplitSteps(from, anchors));
+            Queue("split", from, SplitSteps(from, anchors, shrink));
         }
-        static bool SplitValid(Window from, Window to, List<Thing> anchors)
+        static bool SplitValid(Window from, Window to, List<Thing> anchors, bool shrink)
         {
-            if (!Live(from) || !Live(to) || anchors.Any(a => !a.Spawned || a.Map != from.map) ||
+            if (!Live(from) || !Live(to) || (shrink && !LoaderOnly(from)) || anchors.Any(a => !a.Spawned || a.Map != from.map) ||
                 anchors.OfType<Pawn>().Any(p => p.carryTracker?.CarriedThing is Pawn)) return false;
             var clusters = Clusters(from);
-            if (clusters.Count < 2 || !clusters.Any(c => c.Count == anchors.Count && c.All(anchors.Contains))) return false;
+            if ((!shrink && clusters.Count < 2) || !clusters.Any(c => (c.Count == anchors.Count && c.All(anchors.Contains) || to.Fixed && c.All(a => !(a is Pawn)) && anchors.All(c.Contains)))) return false;
             var chunks = anchors.Select(a => Chunk(from, a)).Distinct().ToList();
             return chunks.All(c => to.InRange(c.x, c.z)) &&
                 !from.Group.Except(anchors.OfType<Pawn>()).Any(p => chunks.Contains(Chunk(from, p))) &&
-                anchors.All(a => a.Position.x != to.EastEdge && a.Position.z != to.NorthEdge);
+                anchors.All(a => { var cell = to.LocalCell(from.GlobalCell(a.Position)); return cell.x != to.EastEdge && cell.z != to.NorthEdge; });
         }
-        static IEnumerable<bool> SplitSteps(Window from, List<Thing> anchors)
+        static IEnumerable<bool> SplitSteps(Window from, List<Thing> anchors, bool shrink)
         {
             if (!Live(from) || anchors.Any(a => !a.Spawned || a.Map != from.map)) yield break;
             var center = Center(anchors.Select(a => Chunk(from, a))); Window to = null;
-            foreach (var step in Create(center, w => to = w)) yield return step;
+            bool fixedWindow = anchors.All(a => !(a is Pawn));
+            int slots = Window.RingSlots;
+            if (fixedWindow)
+            {
+                var bounds = anchors.Select(a => Chunk(from, a)).ToList();
+                int minX = bounds.Min(c => c.x), minZ = bounds.Min(c => c.z);
+                int width = bounds.Max(c => c.x) - minX + 1, height = bounds.Max(c => c.z) - minZ + 1;
+                slots = Math.Clamp(Math.Max(width, height) + 2, 3, Window.RingSlots);
+                center = new IntVec3(minX - 1 - Math.Max(0, (slots - width - 2) / 2) + slots / 2, 0,
+                    minZ - 1 - Math.Max(0, (slots - height - 2) / 2) + slots / 2);
+                // Retain far anchors in the old window when a chain exceeds the largest fixed map.
+                anchors = anchors.Where(a => { var c = Chunk(from, a); return c.x >= center.x - slots / 2 && c.x < center.x - slots / 2 + slots && c.z >= center.z - slots / 2 && c.z < center.z - slots / 2 + slots; }).ToList();
+            }
+            foreach (var step in Create(center, w => to = w, slots, fixedWindow)) yield return step;
             foreach (var step in Build(to, center)) yield return step;
-            if (!SplitValid(from, to, anchors))
+            if (!SplitValid(from, to, anchors, shrink))
             { foreach (var step in CloseSteps(to)) yield return step; yield break; }
             var current = Find.CurrentMap;
             var pawns = anchors.OfType<Pawn>().Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
             var chunks = anchors.Select(a => Chunk(from, a)).Distinct().ToList();
             foreach (var step in Handover.MoveSteps(from, to, chunks,
-                c => { foreach (var p in pawns.Where(p => GlobalGrid.SlotRect(c.x, c.z).Contains(p.cell))) Despawn(p.pawn); },
-                c => Spawn(pawns.Where(p => GlobalGrid.SlotRect(c.x, c.z).Contains(p.cell)).ToList(), to))) yield return step;
+                c => { foreach (var p in pawns.Where(p => from.SlotRect(c.x, c.z).Contains(p.cell))) Despawn(p.pawn); },
+                c => Spawn(pawns.Where(p => from.SlotRect(c.x, c.z).Contains(p.cell)).ToList(), to, from))) yield return step;
             WindowCreation.Publish(to); Current.Game.CurrentMap = current; yield return true;
             foreach (var step in RebalanceSteps(to)) yield return step;
         }
@@ -212,7 +225,7 @@ namespace OpenWorld
         static IEnumerable<bool> RebalanceSteps(Window preferred, List<(Window from, Window to, IntVec3 chunk)> planned = null)
         {
             var moves = planned ?? RebalanceMoves();
-            foreach (var m in moves.OrderBy(m => preferred == null ? Near(m.to, m.chunk) : Distance(m.chunk, new IntVec3(preferred.OriginX + 7, 0, preferred.OriginZ + 7))))
+            foreach (var m in moves.OrderBy(m => preferred == null ? Near(m.to, m.chunk) : Distance(m.chunk, preferred.Center)))
             {
                 if (!Live(m.from) || !Live(m.to) || !m.from.Owns(m.chunk.x, m.chunk.z) || !m.to.InRange(m.chunk.x, m.chunk.z) ||
                     m.to.Owns(m.chunk.x, m.chunk.z) || !Safe(m.from, m.chunk) || Near(m.to, m.chunk) + Hysteresis > Near(m.from, m.chunk)) continue;
@@ -228,7 +241,7 @@ namespace OpenWorld
             try
             {
                 var lifted = from.LiftEdge(new[] { from.SlotIndex(c.x, c.z) }); yield return true;
-                var snapshot = ChunkSnapshot.Capture(from.map, GlobalGrid.SlotRect(c.x, c.z).Cells);
+                var snapshot = ChunkSnapshot.Capture(from.map, from.SlotRect(c.x, c.z).Cells);
                 ChunkSnapshot.UnloadMany(from.map, new[] { snapshot }); ChunkStore.Current.Put(c.x, c.z, snapshot);
                 from.MakeForeign(c.x, c.z); from.Pending.Add(from.SlotIndex(c.x, c.z)); yield return true;
                 from.SealEdge(lifted); yield return true;
@@ -239,7 +252,7 @@ namespace OpenWorld
         public static void Merge(Window from, Window to) => Merge(from, to, false);
         static void Merge(Window from, Window to, bool automatic)
         {
-            if (Loading.Busy || !Live(from) || !Live(to) || from == to || from.Building || to.Building) return;
+            if (Loading.Busy || !Live(from) || !Live(to) || from == to || to.Fixed || from.Building || to.Building) return;
             Queue("merge", from, MergeSteps(from, to, automatic));
         }
         static IEnumerable<bool> MergeSteps(Window from, Window to, bool automatic)
@@ -252,7 +265,7 @@ namespace OpenWorld
                 { foreach (var step in EvacuateOne(from, c, to)) yield return step; }
             }
             if (!Live(from) || !Live(to) || (automatic && !CanMerge(from, to)) ||
-                Anchors(from).Any(a => !to.InRange(Chunk(from, a).x, Chunk(from, a).z) || a.Position.x == to.EastEdge || a.Position.z == to.NorthEdge) ||
+                Anchors(from).Any(a => !Interior(to, Chunk(from, a)) || to.LocalCell(from.GlobalCell(a.Position)).x == to.EastEdge || to.LocalCell(from.GlobalCell(a.Position)).z == to.NorthEdge) ||
                 from.Group.Concat(to.Group).Any(p => p.carryTracker?.CarriedThing is Pawn))
             {
                 Log.Message($"[OWTEST] mergeCancelled from={from.map.uniqueID} to={to.map.uniqueID} canMerge={CanMerge(from, to)} anchors=" +
@@ -267,8 +280,8 @@ namespace OpenWorld
             foreach (var c in remaining.Where(c => !to.InRange(c.x, c.z)))
                 foreach (var step in EvacuateOne(from, c)) yield return step;
             foreach (var step in Handover.MoveSteps(from, to, remaining.Where(c => to.InRange(c.x, c.z)).ToList(),
-                c => { foreach (var p in pawns.Where(p => GlobalGrid.SlotRect(c.x, c.z).Contains(p.cell))) Despawn(p.pawn); },
-                c => Spawn(pawns.Where(p => GlobalGrid.SlotRect(c.x, c.z).Contains(p.cell)).ToList(), to))) yield return step;
+                c => { foreach (var p in pawns.Where(p => from.SlotRect(c.x, c.z).Contains(p.cell))) Despawn(p.pawn); },
+                c => Spawn(pawns.Where(p => from.SlotRect(c.x, c.z).Contains(p.cell)).ToList(), to, from))) yield return step;
             if (viewed) { Current.Game.CurrentMap = to.map; if (pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn, CameraJumper.MovementMode.Cut); }
             yield return true;
             foreach (var step in CloseSteps(from)) yield return step;
@@ -302,7 +315,7 @@ namespace OpenWorld
             if (!Live(w) || Anchors(w).Count > 0) yield break;
             Perf.PerfProbe.Hitch("close"); var viewed = Find.CurrentMap == w.map;
             if (viewed && next != null) Current.Game.CurrentMap = next.map;
-            if (Start(w)) { w.Idle = true; w.Building = false; w.Pending.UnionWith(Enumerable.Range(0, 225)); }
+            if (Start(w)) { w.Idle = true; w.Building = false; w.Pending.UnionWith(Enumerable.Range(0, w.Slots * w.Slots)); }
             else
             {
                 w.Building = true; // no rendering, ticking or background mesh work while releasing meshes
@@ -387,7 +400,7 @@ namespace OpenWorld
         }
         static IEnumerable<bool> ArrivalSteps(Window w, IntVec3 arrivalChunk, int count, Action<List<IntVec3>> found)
         {
-            var center = GlobalGrid.SlotRect(arrivalChunk.x, arrivalChunk.z).CenterCell;
+            var center = w.SlotRect(arrivalChunk.x, arrivalChunk.z).CenterCell;
             var outdoors = new Dictionary<District, bool>();
             var candidates = new Dictionary<District, List<IntVec3>>();
             District nearest = null; int distance = int.MaxValue;
@@ -396,7 +409,7 @@ namespace OpenWorld
             {
                 if (!Live(w)) yield break;
                 if (!w.Owns(chunk.x, chunk.z)) continue;
-                foreach (var c in GlobalGrid.SlotRect(chunk.x, chunk.z).Cells)
+                foreach (var c in w.SlotRect(chunk.x, chunk.z).Cells)
                 {
                     if (!c.Standable(w.map) || c.GetEdifice(w.map) != null) continue;
                     var district = c.GetDistrict(w.map); if (!Open(district)) continue;
@@ -415,7 +428,7 @@ namespace OpenWorld
         static IntVec3 ClearArrival(Window w, IntVec3 arrivalChunk)
         {
             var owned = Addresses(w).Where(c => w.Owns(c.x, c.z)).OrderBy(c => Distance(c, arrivalChunk)).First();
-            var cell = GlobalGrid.SlotRect(owned.x, owned.z).CenterCell;
+            var cell = w.SlotRect(owned.x, owned.z).CenterCell;
             var things = CellRect.CenteredOn(cell, 3).Cells.SelectMany(c => c.GetThingList(w.map)).Distinct().ToList();
             BatchRemoval.Run(w.map, things, () => { foreach (var t in things) t.Destroy(DestroyMode.Vanish); });
             foreach (var c in CellRect.CenteredOn(cell, 3)) { w.map.roofGrid.SetRoof(c, null); w.map.terrainGrid.SetTerrain(c, TerrainDefOf.Soil); }

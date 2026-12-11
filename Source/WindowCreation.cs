@@ -39,11 +39,11 @@ namespace OpenWorld
         }
         static bool AnySuspended(Thing thing) { SuspendedCached(null); return suspendedNow.Count > 0 && suspendedNow.Contains(thing.MapHeld); }
 
-        public static IEnumerable<bool> Steps(MapParent parent, IntVec3 center, Action<Window> created)
+        public static IEnumerable<bool> Steps(MapParent parent, IntVec3 center, int slots, bool fixedWindow, Action<Window> created)
         {
             var map = new Map(); constructing.Add(map);
             map.uniqueID = Find.UniqueIDsManager.GetNextMapID(); map.generationTick = GenTicks.TicksGame;
-            map.events = new MapEvents(map); map.info.Size = new IntVec3(750, 1, 750); map.info.parent = parent;
+            map.events = new MapEvents(map); map.info.Size = new IntVec3(slots * 50, 1, slots * 50); map.info.parent = parent;
             map.generatorDef = DefDatabase<MapGeneratorDef>.GetNamed("OpenWorld_Window");
             map.info.disableSunShadows = map.generatorDef.disableShadows;
             int seed = Gen.HashCombineInt(Find.World.info.Seed, parent.Tile.GetHashCode());
@@ -65,11 +65,12 @@ namespace OpenWorld
             Run("layout", () =>
             {
                 map.areaManager.AddStartingAreas(); map.weatherDecider.StartInitialWeather();
-                Windows.Generate(map.GetComponent<Window>(), center);
+                var w = map.GetComponent<Window>(); w.Slots = slots; w.Fixed = fixedWindow;
+                Windows.Generate(w, center);
             }); yield return true;
             Run("scenario", () => Find.Scenario.PostMapGenerate(map)); yield return true;
             Run("pathCosts", map.pathing.RecalculateAllPerceivedPathCosts); yield return true;
-            Run("cylinder", () => Cylinder.Enable(map)); yield return true;
+            Run("cylinder", () => { if (!fixedWindow) Cylinder.Enable(map); }); yield return true;
             Run("emptyRegions", () =>
             {
                 // Our void rule suppresses vanilla's ImpassableFreeAirExchange regions. There have
@@ -132,7 +133,7 @@ namespace OpenWorld
         {
             static bool Prefix(IntVec3 c, Map map, ref RegionType __result)
             {
-                if (!Cylinder.On(map) || !c.InBounds(map) || c.GetTerrain(map)?.defName != "OpenWorld_Void") return true;
+                if (!Windows.IsWindow(map) || !c.InBounds(map) || c.GetTerrain(map)?.defName != "OpenWorld_Void") return true;
                 __result = RegionType.None; return false;
             }
         }
