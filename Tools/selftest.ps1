@@ -1,9 +1,10 @@
-# Runs the in-game self-test: launches RimWorld with -quicktest -openWorldSelfTest=<mode> -openWorldSize=<n>,
+# Runs the in-game self-test (baseline starts vanilla directly; other modes use -quicktest),
 # waits for "[OWTEST] DONE", then prints the [OWTEST] lines and any errors. Your mod list is backed up and restored.
 #
 #   powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode chunks -OutDir maintenance\2026-12-09\m1-snapshots\run
 #
-# Modes: loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
+# Modes: baseline (vanilla map with shared FPS, TPS, memory and save/load probe),
+#        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
 #        travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
 #        windows (split, ownership handovers, two-window recycle/save/load, merge, twins and perf),
 #        chunks (four-direction recycling, exact snapshots, straggler rule, save/load and perf),
@@ -14,15 +15,43 @@
 #        recycle (six forced recycles in place: fast perf check of the 1 s recycle budget),
 #        gen (our 750x750 start window: tile lookup, biomes, determinism, continuity, poles, wrap walls, idle perf).
 #   powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode gen -OutDir maintenance\2026-12-09\m1-gen\run
-# -Biome <BiomeDef> (e.g. TemperateForest) starts on that biome, for comparable perf runs.
-# Build first: dotnet build -c Release (in Source\), which deploys to the game's Mods\OpenWorld.
+# -Biome <BiomeDef> (default TemperateForest) and -Seed (default openworld) make perf runs comparable.
+# Build first: dotnet build -c Release in Source\ (or Baseline\ for baseline); each deploys its mod.
 param(
     [Parameter(Mandatory = $true)][string]$Mode,
     [int]$Size = 750,
     [string]$OutDir = "",
     [int]$TimeoutSeconds = 1200,
-    [string]$Biome = ""
+    [string]$Biome = "TemperateForest",
+    [string]$Seed = "openworld"
 )
+
+function ConvertFrom-PerfSummary([string]$Line) {
+    $values = @{}
+    foreach ($match in [regex]::Matches($Line, '(\w+)=([^\s]+)')) {
+        $values[$match.Groups[1].Value] = $match.Groups[2].Value
+    }
+    return $values
+}
+
+function Compare-PerfSummary([string]$Line, [string]$BaselineLine) {
+    $current = ConvertFrom-PerfSummary $Line
+    $baseline = ConvertFrom-PerfSummary $BaselineLine
+    $culture = [System.Globalization.CultureInfo]::InvariantCulture
+    foreach ($key in @('biome', 'seed', 'size')) {
+        if ($current[$key] -ne $baseline[$key]) { throw "Baseline $key is $($baseline[$key]) but this run's is $($current[$key]); not comparable." }
+    }
+    foreach ($key in @('fps', 'worstFrameMs', 'runWorstFrameMs', 'tps', 'msPerTick',
+                       'gcMB', 'privateMB', 'workingSetMB', 'saveMB', 'saveS', 'loadS')) {
+        if (-not $current.ContainsKey($key) -or -not $baseline.ContainsKey($key)) {
+            throw "Missing perf summary metric: $key"
+        }
+        $value = [double]::Parse($current[$key], $culture)
+        $reference = [double]::Parse($baseline[$key], $culture)
+        $ratio = if ($reference -eq 0) { 'n/a' } else { ($value / $reference).ToString('F2', $culture) }
+        "[OWTEST] perf vs baseline ${key}: $($current[$key]) vs $($baseline[$key]) (x$ratio)"
+    }
+}
 
 $ErrorActionPreference = "Stop"
 $game = "C:\Program Files (x86)\Steam\steamapps\common\RimWorld"
@@ -42,15 +71,19 @@ $started = Get-Date
 try {
     [xml]$cfg = Get-Content $modsConfig -Raw
     $active = $cfg.ModsConfigData.activeMods
-    $wanted = @("brrainz.harmony", "ludeon.rimworld", "ludeon.rimworld.royalty", "ludeon.rimworld.ideology",
-                "ludeon.rimworld.biotech", "ludeon.rimworld.anomaly", "ludeon.rimworld.odyssey", "matt.openworld")
+    $wanted = @("ludeon.rimworld", "ludeon.rimworld.royalty", "ludeon.rimworld.ideology",
+                "ludeon.rimworld.biotech", "ludeon.rimworld.anomaly", "ludeon.rimworld.odyssey")
+    if ($Mode -eq 'baseline') { $wanted += 'matt.openworld.baseline' }
+    else { $wanted = @('brrainz.harmony') + $wanted + @('matt.openworld') }
     $active.RemoveAll()
     foreach ($id in $wanted) { $li = $cfg.CreateElement("li"); $li.InnerText = $id; [void]$active.AppendChild($li) }
     $cfg.Save($modsConfig)
 
-    $gameArgs = @("-quicktest", "-openWorldSelfTest=$Mode", "-openWorldSize=$Size")
+    $gameArgs = @("-openWorldSelfTest=$Mode", "-openWorldSize=$Size", "-openWorldSeed=$Seed")
+    if ($Mode -eq 'baseline') { $gameArgs += '-openWorldBaseline' }
+    else { $gameArgs += '-quicktest' }
     if ($Biome) { $gameArgs += "-openWorldBiome=$Biome" }
-    $p = Start-Process -FilePath (Join-Path $game "RimWorld.exe") -ArgumentList $gameArgs -PassThru
+    $p = Start-Process -FilePath (Join-Path $game "RimWorld.exe") -ArgumentList $gameArgs -PassThru -WindowStyle Hidden
     $done = $false
     while (((Get-Date) - $started).TotalSeconds -lt $TimeoutSeconds) {
         Start-Sleep -Seconds 3
@@ -72,9 +105,26 @@ Select-String -Path $log -Pattern "\[OWTEST\]" | ForEach-Object { $_.Line }
 Write-Output "---- errors in log ----"
 Select-String -Path $log -Pattern " ERROR |Exception" -Context 0, 6 | Select-Object -First 20 | ForEach-Object { $_.Line; $_.Context.PostContext }
 
+$comparison = @()
+$summary = Select-String -Path $log -Pattern '\[OWTEST\] perf summary ' | Select-Object -Last 1
+$baselineFile = Join-Path $PSScriptRoot "perf-baseline-$Biome.txt"
+$clean = $done -and (Get-Item $log).LastWriteTime -gt $started -and
+    (Select-String -Path $log -Pattern '\[OWTEST\] DONE .*failed=0 errors=0' -Quiet)
+if ($summary) {
+    if ($Mode -eq 'baseline') {
+        if ($clean) { Set-Content -Path $baselineFile -Value $summary.Line -Encoding UTF8 }
+        else { Write-Output "[OWTEST] baseline run not clean; $baselineFile left unchanged" }
+    }
+    elseif (Test-Path $baselineFile) {
+        $comparison = @(Compare-PerfSummary $summary.Line (Get-Content $baselineFile -Raw))
+        $comparison | Write-Output
+    }
+}
+
 if ($OutDir) {
     New-Item -ItemType Directory -Force $OutDir | Out-Null
     Copy-Item $log (Join-Path $OutDir "Player-$Mode-$Size.log") -Force
+    if ($comparison.Count) { $comparison | Set-Content (Join-Path $OutDir 'perf-vs-baseline.txt') -Encoding UTF8 }
     Get-ChildItem $shots -Filter "owtest_*.png" -ErrorAction SilentlyContinue |
         Where-Object { $_.LastWriteTime -gt $started } |
         ForEach-Object { Move-Item $_.FullName (Join-Path $OutDir $_.Name) -Force }

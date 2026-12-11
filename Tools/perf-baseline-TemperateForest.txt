@@ -1,0 +1,1 @@
+﻿2026-12-10 15:00:36.915  INFO [Verse] [OWTEST] perf summary mode=baseline biome=TemperateForest seed=openworld size=750 maps=1 things=306643 fps=230.2 worstFrameMs=18.04 runWorstFrameMs=351.38 tps=812.9 msPerTick=1.07 gcMB=2422.4 privateMB=6717.9 workingSetMB=5028.9 saveMB=112.66 saveS=1.84 loadS=64.29

@@ -23,12 +23,13 @@ namespace OpenWorld
                 SelfTest.Check(w.map.mapPawns.AllPawnsSpawned.All(p => p.CurJob == null || new[] { p.CurJob.targetA, p.CurJob.targetB, p.CurJob.targetC }.All(t => !t.HasThing || !t.Thing.Spawned || t.Thing.Map == w.map)), "travel: " + step + " jobs have no foreign spawned targets");
             }
         }
+        // A 1x1 door's rotation is redrawn from its walls every frame (Building_Door.DoorPreDraw), so it is not compared.
         static List<string> SettlementLines(Map map, IntVec3 chunk)
         {
             var rect = GlobalGrid.SlotRect(chunk.x, chunk.z);
             return rect.Cells.Select(c => $"{c}:{c.GetTerrain(map).defName}:{c.GetRoof(map)?.defName}")
                 .Concat(map.listerThings.AllThings.OfType<Building>().Where(b => rect.Contains(b.Position)).OrderBy(b => b.thingIDNumber)
-                    .Select(b => $"{b.ThingID}:{b.def.defName}:{b.Stuff?.defName}:{b.Position}:{b.Rotation.AsInt}:{b.HitPoints}")).ToList();
+                    .Select(b => $"{b.ThingID}:{b.def.defName}:{b.Stuff?.defName}:{b.Position}:{(b is Building_Door && b.def.size == IntVec2.One ? "door" : b.Rotation.AsInt.ToString())}:{b.HitPoints}")).ToList();
         }
         static bool Defended(Window w, Destination d, bool defend = true)
         {
@@ -92,7 +93,9 @@ namespace OpenWorld
                 TravelInvariant("home");
                 SelfTest.Check(FastTravel.Go(w, town), "travel: fast travel to discovered town accepted");
                 SelfTest.Check(group.All(p => Windows.Chunk(w, p) == town.Arrival), "travel: travellers arrive in chunk south of settlement");
-                SelfTest.Check(townLines.SequenceEqual(SettlementLines(w.map, town.Chunk)), "travel: settlement buildings and terrain identical after restore");
+                var restoredLines = SettlementLines(w.map, town.Chunk);
+                if (!SelfTest.Check(townLines.SequenceEqual(restoredLines), "travel: settlement buildings and terrain identical after restore"))
+                    SelfTest.Info($"travel: settlement diff before-only: {string.Join(" | ", townLines.Except(restoredLines).Take(8))}; after-only: {string.Join(" | ", restoredLines.Except(townLines).Take(8))}");
                 SelfTest.Check(Defended(w, town), "travel: restored settlement pawns regain defend lord");
                 TravelInvariant("town restored");
             }

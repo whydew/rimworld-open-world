@@ -35,6 +35,9 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | 2026-12-10 | 5 | Chunk loader: a 1×1 building (100 steel, 4 components, no power, no research). It is an anchor of its window like a colonist; 6+ chunks from every colonist it splits into a groupless window (a whole 750² map), which merges back when colonists return and closes when the loader is gone. Fast travel splits loaders off first. No cap on loaders. | `Defs/ChunkLoader.xml`, `Source/Windows.cs` |
 | 2026-12-10 | 5 | A window with no colonists and no loader closes (chunks stored), except the start map, which always survives. | `Source/Windows.cs` |
 | 2026-12-10 | 5 | Self-tests keep away raids on except `catchup`, which asserts exact catch-up numbers. | `Source/SelfTest.cs` |
+| 2026-12-10 | 6 | The vanilla baseline runs with one measurement-only mod (`matt.openworld.baseline`: no Harmony, no patches, no defs; a `GameComponent` and a start-up hook). Vanilla `-quicktest` can't give a 750², fixed-seed map without a patch, and log/dev-mode timing can't give TPS, frame times or save/load numbers. All official DLCs stay on in both runs. | `Baseline/`, `docs/milestone-6-log.md` |
+| 2026-12-10 | 6 | Every self-test (and the baseline) now uses a fixed world seed `openworld` (30% coverage, Crashlanded, Cassandra Rough) and `Tools/selftest.ps1` defaults to `-Biome TemperateForest`; before, the seed was random. | `Source/Perf/QuickStart.cs`, `Tools/selftest.ps1` |
+| 2026-12-10 | 6 | The comparable numbers come from one probe at the end of each mode: 10 s at 1× (fps, worst frame), 10 s at Ultrafast (TPS, ms/tick), memory after a GC, then save and reload. "Run worst frame" covers the whole test outside loading screens. The baseline file is per biome and machine-specific (`Tools/perf-baseline-<Biome>.txt`). | `Source/Perf/PerfProbe.cs` |
 
 ## Decisions from review (2026-12-10)
 
