@@ -44,7 +44,10 @@ namespace OpenWorld.Perf
             if (pendingFrame >= 0)
             {
                 if (hitchFrames.TryGetValue(pendingFrame, out var ops) && lastScriptFrame != pendingFrame - 1)
+                {
                     foreach (string op in ops) { var stats = hitches[op]; stats.Frames++; stats.Worst = Math.Max(stats.Worst, pendingDelta); }
+                    if (pendingDelta > 300) Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf slowframe ms={0:F1} ops={1}", pendingDelta, string.Join(",", ops)));
+                }
                 pendingFrame = -1;
             }
             foreach (int frame in hitchFrames.Keys.Where(f => f < Time.frameCount - 1).ToList()) hitchFrames.Remove(frame);

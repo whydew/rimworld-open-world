@@ -37,6 +37,7 @@ namespace OpenWorld
             bool more = job.Steps.MoveNext();
             double ms = timer.Elapsed.TotalMilliseconds;
             job.Worst = Math.Max(job.Worst, ms); job.Total += ms;
+            if (ms > 100) Log.Message($"[OWTEST] perf slowstep op={job.Op} step={job.Count} ms={ms:F1}");
             if (more) job.Count++;
             else
             {
