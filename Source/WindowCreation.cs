@@ -22,6 +22,7 @@ namespace OpenWorld
         public static bool Hidden(Map map) => map != null && (Constructing(map) || map.GetComponent<Window>() is Window w && (w.Building || w.Idle));
         public static bool Suspended(Map map) => Hidden(map) || map?.GetComponent<Window>()?.Transferring == true;
         public static void Clear() => constructing.Clear();
+        public static int SuspendedDraws;
         // Thing.DoTick runs this for every ticking thing; Map.GetComponent scans the component list each time, which
         // doubled ms/tick. Suspension changes only in job steps between ticks, so cache the suspended set per tick/frame.
         static readonly HashSet<Map> suspendedNow = new HashSet<Map>();
@@ -157,9 +158,25 @@ namespace OpenWorld
         {
             static bool Prefix(Map __instance)
             {
-                // A staged restore must not run the automatic region rebuild, lord update or draw
-                // between its terrain and thing batches.
-                return !Suspended(__instance);
+                // A staged restore must not run the automatic region rebuild, lord update or section
+                // mesh regeneration between its terrain and thing batches.
+                if (!Suspended(__instance)) return true;
+                // Still draw the existing meshes: skipping the draw blanks the whole screen for every
+                // frame a slot is loading.
+                if (!Hidden(__instance) && WorldRendererUtility.DrawingMap && Find.CurrentMap == __instance)
+                {
+                    GlobalRendererUtility.UpdateGlobalShadersParams();
+                    PlantFallColors.SetFallShaderGlobals(__instance);
+                    __instance.waterInfo.SetTextures();
+                    __instance.mapDrawer.DrawMapMesh();
+                    __instance.dynamicDrawManager.DrawDynamicThings();
+                    __instance.designationManager.DrawDesignations();
+                    __instance.overlayDrawer.DrawAllOverlays();
+                    __instance.flecks.FleckManagerDraw();
+                    __instance.weatherManager.WeatherManagerUpdate();
+                    SuspendedDraws++;
+                }
+                return false;
             }
         }
         [HarmonyPatch(typeof(Thing), nameof(Thing.DoTick))]

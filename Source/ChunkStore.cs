@@ -448,6 +448,14 @@ namespace OpenWorld
             foreach (var e in entries) if (!cells.Contains(e.cell)) map.tempTerrain.QueueRemoveTerrain(e.cell, e.tick);
         }
 
+        // An edge stash is captured before its slot is revealed; the wall standing on each cell has
+        // tracked reveals since. Adopt the live fog so lifting the edge doesn't refog a revealed line.
+        public void AdoptFog(Map map)
+        {
+            var values = new int[Cells.Count * 8]; DataSerializeUtility.LoadInt(Grids, values.Length, (i, v) => values[i] = v);
+            for (int n = 0; n < Cells.Count; n++) values[n * 8 + 7] = map.fogGrid.IsFogged(Cells[n]) ? 1 : 0;
+            Grids = DataSerializeUtility.SerializeInt(values);
+        }
         void RestoreGrids(Map map)
         {
             var values = new int[Cells.Count * 8]; DataSerializeUtility.LoadInt(Grids, values.Length, (i, v) => values[i] = v);

@@ -639,7 +639,8 @@ namespace OpenWorld
                 SelfTest.Check(info.Leftovers == 0, "chunks: reused slots were empty before loading/generating");
                 var stored = ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == GlobalGrid.Mod(markX, GlobalGrid.Current.CircumferenceChunks) && s.Z == markZ);
                 if (stored != null && !wasUnloaded) { frozenHash = stored.ContentHash(); wasUnloaded = true; SelfTest.Info($"chunks: frozen marked hash={frozenHash:X16} initial={initialHash:X16}"); }
-                SelfTest.Check(info.Unloaded.All(t => !t.Spawned && !map.listerThings.AllThings.Contains(t)), "chunks: unloaded things absent from map listers");
+                var listed = new HashSet<Thing>(map.listerThings.AllThings);
+                SelfTest.Check(info.Unloaded.All(t => !t.Spawned && !listed.Contains(t)), "chunks: unloaded things absent from map listers");
                 SelfTest.Check(map.listerThings.AllThings.All(t => t.Spawned) && ((ThingOwner<Thing>)map.spawnedThings).InnerListForReading.All(t => t.Spawned), "chunks: no despawned things in listers");
                 SelfTest.Check(!map.reservationManager.ReservationsReadOnly.Any(r => r.Target.HasThing && info.Unloaded.Contains(r.Target.Thing)), "chunks: no reservations on unloaded things");
                 SelfTest.Check(map.mapPawns.AllPawnsSpawned.All(p => p.CurJob == null || new[] { p.CurJob.targetA, p.CurJob.targetB, p.CurJob.targetC }.All(t => !t.HasThing || !info.Unloaded.Contains(t.Thing))), "chunks: no jobs on unloaded things");
@@ -963,15 +964,23 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"recycle: biome={map.Biome.defName} thingsPerChunk={map.listerThings.AllThings.Count / 225f:F1}");
             var all = new List<Window.RecycleInfo>();
-            foreach (int dx in new[] { 1, 1, 1, -1, -1, -1 })
+            SelfTest.Check(FogFrontier(map) == 0, $"recycle: start window has no fog frontier ({FogFrontier(map)})");
+            foreach (var (dx, dz) in new[] { (1, 0), (1, 0), (1, 0), (-1, 0), (-1, 0), (-1, 0), (0, 1), (0, 1), (0, 1), (0, -1), (0, -1), (0, -1) })
             {
                 Array.Clear(BatchRemoval.PhaseMs, 0, BatchRemoval.PhaseMs.Length);
-                var info = window.Recycle(dx, 0);
-                if (!SelfTest.Check(info != null, $"recycle: forced dx={dx}")) yield break;
-                yield return () => !Loading.Busy;
+                int drawsBefore = WindowCreation.SuspendedDraws;
+                var info = window.Recycle(dx, dz);
+                if (!SelfTest.Check(info != null, $"recycle: forced dx={dx} dz={dz}")) yield break;
+                var frameMs = new List<double>();
+                yield return () => { frameMs.Add(Time.unscaledDeltaTime * 1000.0); return !Loading.Busy; };
+                frameMs.Sort();
+                SelfTest.Info($"perf recycleFrames dx={dx} dz={dz} frames={frameMs.Count} p50={frameMs[frameMs.Count / 2]:F1} p90={frameMs[frameMs.Count * 9 / 10]:F1} worst={frameMs[^1]:F1} over33={frameMs.Count(f => f > 33.4)}");
+                int frontier = FogFrontier(map);
+                SelfTest.Check(frontier == 0, $"recycle: dx={dx} dz={dz} revealed every walkable cell next to revealed ground (frontier={frontier})");
+                SelfTest.Check(WindowCreation.SuspendedDraws > drawsBefore, $"recycle: map drawn while slots loaded ({WindowCreation.SuspendedDraws - drawsBefore} frames)");
                 info = window.LastRecycle;
                 SelfTest.Check(info.WorstStepMs <= 351, $"recycle: worst step {info.WorstStepMs:F1} ms <= 351 ms");
-                SelfTest.Info($"perf recyclePerf dx={dx} totalMs={info.TotalMs:F0} unloadMs={info.UnloadMs:F0} unloaded={info.Unloaded.Count} listScanMs={BatchRemoval.PhaseMs[0]:F0} despawnMs={BatchRemoval.PhaseMs[1]:F0}");
+                SelfTest.Info($"perf recyclePerf dx={dx} dz={dz} totalMs={info.TotalMs:F0} unloadMs={info.UnloadMs:F0} unloaded={info.Unloaded.Count} listScanMs={BatchRemoval.PhaseMs[0]:F0} despawnMs={BatchRemoval.PhaseMs[1]:F0}");
                 all.Add(info);
                 yield return Frames(5);
             }
@@ -981,6 +990,21 @@ namespace OpenWorld
             var seamRooms = map.regionGrid.AllRooms.Where(r => r.Cells.Any(c => c.x == 0 || c.z == 0 || c.x == map.Size.x - 1 || c.z == map.Size.z - 1)).ToList();
             SelfTest.Check(seamRooms.All(r => r.BorderCells.All(c => c.InBounds(map))), $"recycle: border cells of {seamRooms.Count} seam rooms are wrapped in bounds");
             SelfTest.Check(SelfTest.Errors == 0, $"recycle: zero red errors ({SelfTest.Errors})");
+        }
+        // Fogged walkable cells beside revealed walkable ground: a reveal that stopped short.
+        static int FogFrontier(Map map)
+        {
+            int count = 0; bool torus = Cylinder.On(map);
+            foreach (var c in map.AllCells)
+            {
+                if (!map.fogGrid.IsFogged(c) || !c.Walkable(map)) continue;
+                foreach (var d in GenAdj.CardinalDirections)
+                {
+                    var n = torus ? Cylinder.Wrap(c + d) : c + d;
+                    if (n.InBounds(map) && !map.fogGrid.IsFogged(n) && n.Walkable(map)) { count++; break; }
+                }
+            }
+            return count;
         }
         static void Teleport(Pawn pawn, IntVec3 cell)
         {
