@@ -203,6 +203,7 @@ namespace OpenWorld
             int canonicalX = GlobalGrid.Mod(cx, grid.CircumferenceChunks);
             Rand.PushState(unchecked((int)Hash(canonicalX, cz, grid.Seed)));
             int countBefore = map.listerThings.AllThings.Count;
+            var clearing = Settlements.Clearing(cx, cz, rect);
             var allowed = new HashSet<TerrainDef>();
             var sampledTiles = new HashSet<int>();
             try
@@ -219,6 +220,7 @@ namespace OpenWorld
                     var rock = RockAt(tile, x, z);
                     float elevation = Elevation(x, z);
                     bool polar = grid.IsPolar(cz), clearRock;
+                    bool settlement = clearing.HasValue && clearing.Value.Contains(cell);
                     TerrainDef terrain = TerrainAt(x, z, tile, rock, elevation, out clearRock);
                     if (polar) terrain = TerrainDefOf.Ice;
                     if (sampledTiles.Add(tile)) allowed.UnionWith(TerrainsFor(tile));
@@ -232,8 +234,8 @@ namespace OpenWorld
                     map.roofGrid.SetRoof(cell, polar ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.798f ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.728f ? RoofDefOf.RoofRockThin : null);
                     map.snowGrid.SetDepth(cell, polar ? 1f : 0f);
                     PhaseMs[1] += Lap();
-                    if (polar || (!clearRock && elevation > 0.7f)) { GenSpawn.Spawn(rock, cell, map); PhaseMs[2] += Lap(); continue; }
-                    if (!terrain.passability.Equals(Traversability.Impassable) && terrain.fertility > 0 && !cell.Roofed(map) && Rand.Value < biome.plantDensity * data.PlantDensityFactor * terrain.fertility)
+                    if (polar || (!settlement && !clearRock && elevation > 0.7f)) { GenSpawn.Spawn(rock, cell, map); PhaseMs[2] += Lap(); continue; }
+                    if (!settlement && !terrain.passability.Equals(Traversability.Impassable) && terrain.fertility > 0 && !cell.Roofed(map) && Rand.Value < biome.plantDensity * data.PlantDensityFactor * terrain.fertility)
                     {
                         // As vanilla CanEverPlantAt (chunks are never polluted): a wild plant off its terrain tags or pollution dies, and each death scans whole-map lists.
                         var plants = biome.AllWildPlants.Where(p => p.plant.fertilityMin <= terrain.fertility && !p.plant.cavePlant && !p.plant.RequiresPollution &&
@@ -251,7 +253,7 @@ namespace OpenWorld
                     }
                 }
                 PhaseMs[3] += Lap();
-                if (!grid.IsPolar(cz)) { GenerateOre(map, rect, canonicalX, cz); GenerateAnimals(map, rect, canonicalX, cz); Settlements.Generate(map, cx, cz, rect); }
+                if (!grid.IsPolar(cz)) { GenerateOre(map, rect, canonicalX, cz); GenerateAnimals(map, rect, canonicalX, cz); }
             }
             finally { Rand.PopState(); }
             PhaseMs[4] += timer.Elapsed.TotalMilliseconds;

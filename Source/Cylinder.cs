@@ -47,11 +47,12 @@ namespace OpenWorld
         public static void Enable(Map map)
         {
             maps = maps.Where(m => Find.Maps.Contains(m)).ToArray();
+            if (On(map)) return;
             if (maps.Any(m => m.Size != map.Size)) throw new InvalidOperationException("Torus maps must share dimensions");
             if (!On(map)) maps = maps.Concat(new[] { map }).ToArray();
             var connectivity = AccessTools.FieldRefAccess<PathFinderMapData, ConnectivitySource>("connectivity")(map.pathFinder.MapData);
             connectivity.ComputeAll(null);
-            AccessTools.Method(typeof(RegionDirtyer), "SetAllDirty").Invoke(map.regionDirtyer, null);
+            if (!WindowCreation.Constructing(map)) AccessTools.Method(typeof(RegionDirtyer), "SetAllDirty").Invoke(map.regionDirtyer, null);
             map.reachability.ClearCache();
             Log.Message($"[OpenWorld] map is now a torus (W={Width}, H={Height})");
         }
@@ -62,7 +63,7 @@ namespace OpenWorld
         [HarmonyPatch(typeof(Verse.Profile.MemoryUtility), nameof(Verse.Profile.MemoryUtility.ClearAllMapsAndWorld))]
         static class Patch_ForgetMaps
         {
-            static void Postfix() => maps = Array.Empty<Map>();
+            static void Postfix() { Loading.Clear(); maps = Array.Empty<Map>(); }
         }
 
         static class Patches

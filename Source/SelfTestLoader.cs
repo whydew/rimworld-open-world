@@ -41,14 +41,18 @@ namespace OpenWorld
                 ClearFixture(main.map, CellRect.CenteredOn(center + new IntVec3(5, 0, 0), 3));
                 var loader = ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed("OpenWorld_ChunkLoader")); loader.SetFaction(Faction.OfPlayer);
                 GenSpawn.Spawn(loader, center + new IntVec3(5, 0, 0), main.map);
-                main.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); FloodFillerFog.FloodUnfog(center, main.map); // ClearFixture refogs
+                main.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); foreach (var p in main.Group) FloodFillerFog.FloodUnfog(p.Position, main.map); // ClearFixture refogs
                 int loaderId = loader.thingIDNumber, mainId = main.map.uniqueID;
                 int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
                 yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return timer.Elapsed.TotalSeconds >= 20; });
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; LoaderPerf(1, ticks, timer);
                 SelfTest.Check(Windows.All.Count == 1 && Windows.Loaders(main).Count == 1, "loader: nearby loader stays in one window"); LoaderInvariant("nearby");
                 foreach (var p in group) WindowTeleport(p, home + new IntVec3(6, 0, 0));
-                yield return WindowTicks(180); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                yield return WindowTicks(180);
+                // Recycle completion can precede the manager's next pass, which enqueues the split.
+                // Observe the requested state and the finished job, rather than only an idle queue.
+                yield return Until(() => { KeepAlive(group); return Windows.All.Count == 2 && !Loading.Busy; });
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 if (!SelfTest.Check(Windows.All.Count == 2, "loader: colonists six chunks east create two windows")) yield break;
                 var remote = Windows.All.Single(w => w != main);
                 SelfTest.Check(remote.Group.Count == 0 && remote.Owns(home.x, home.z) && loader.Map == remote.map && remote.map.Parent.def.defName == "OpenWorld_Window", "loader: new groupless window owns loader chunk");
@@ -80,20 +84,29 @@ namespace OpenWorld
                 SelfTest.Check(loaded.SequenceEqual(Windows.All.SelectMany(w => LoadedHashes(w.map))) && stored.SequenceEqual(StoreHashes()), "loader: every loaded and stored chunk hash survives save/load"); LoaderInvariant("loaded");
                 // Borrow an empty adjacent chunk before teleporting: never place pawns into a foreign slot.
                 var back = home + new IntVec3(1, 0, 0);
-                if (remote.Owns(back.x, back.z)) Handover.Move(remote, main, new List<IntVec3> { back });
+                if (remote.Owns(back.x, back.z)) Handover.Enqueue(remote, main, new List<IntVec3> { back });
+                yield return () => !Loading.Busy;
                 foreach (var p in group) WindowTeleport(p, back);
-                yield return WindowTicks(120); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                var mergeWait = Stopwatch.StartNew();
+                yield return Until(() =>
+                {
+                    KeepAlive(Windows.All.SelectMany(w => w.Group).ToList());
+                    return (Windows.All.Count == 1 && !Loading.Busy) || mergeWait.Elapsed.TotalSeconds >= 120;
+                });
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                SelfTest.Info($"loader: merge wait seconds={mergeWait.Elapsed.TotalSeconds:F1} windows={Windows.All.Count} busy={Loading.Busy} ownsLoader={main.Owns(home.x, home.z)} loaderMap={loader.Map?.uniqueID}");
                 if (!SelfTest.Check(Windows.All.Count == 1 && main.Owns(home.x, home.z) && loader.Map == main.map, "loader: colonists return next to loader and windows merge")) yield break;
                 LoaderInvariant("merged");
                 // A player animal beside the loader, in a chunk without colonists, still travels with the group.
                 var pet = PawnGenerator.GeneratePawn(PawnKindDefOf.Muffalo, Faction.OfPlayer);
                 GenSpawn.Spawn(pet, CellFinder.StandableCellNear(loader.Position, main.map, 3), main.map);
                 Windows.Relocate(main, home + new IntVec3(20, 0, 0));
+                yield return () => !Loading.Busy; main = group[0].Map.GetComponent<Window>();
                 SelfTest.Check(pet.Spawned && pet.Map == main.map, "loader: a player animal beside the loader travels with the group");
-                SelfTest.Check(Windows.All.Count == 2 && loader.Spawned && loader.Map != main.map && loader.Map.GetComponent<Window>().Owns(home.x, home.z) && !ChunkStore.Current.Snapshots.Any(s => s.X == GlobalGrid.Mod(home.x, GlobalGrid.Current.CircumferenceChunks) && s.Z == home.z), "loader: fast travel splits off loader and keeps its chunk loaded"); LoaderInvariant("relocated");
+                SelfTest.Check(Windows.All.Count == 2 && loader.Spawned && loader.Map != main.map && loader.Map.GetComponent<Window>().Owns(home.x, home.z) && !ChunkStore.Current.Snapshots.Any(s => s.X == GlobalGrid.Mod(home.x, GlobalGrid.Current.CircumferenceChunks) && s.Z == home.z), "loader: fast travel leaves old loader window and keeps its chunk loaded"); LoaderInvariant("relocated");
                 var closed = loader.Map; Current.Game.CurrentMap = closed; loader.Destroy(DestroyMode.Vanish);
                 yield return WindowTicks(120); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-                SelfTest.Check(Windows.All.Count == 1 && Windows.All[0] == main && !Find.Maps.Contains(closed) && Find.CurrentMap == main.map && ChunkStore.Current.Snapshots.Any(s => s.X == GlobalGrid.Mod(home.x, GlobalGrid.Current.CircumferenceChunks) && s.Z == home.z), "loader: destroyed loader closes its viewed window, stores chunk and returns to start map"); LoaderInvariant("closed");
+                SelfTest.Check(Windows.All.Count == 1 && Windows.All[0] == main && Find.Maps.Contains(closed) && closed.GetComponent<Window>().Idle && closed.GetComponent<Window>().Pending.Count == 225 && Find.CurrentMap == main.map && ChunkStore.Current.Snapshots.Any(s => s.X == GlobalGrid.Mod(home.x, GlobalGrid.Current.CircumferenceChunks) && s.Z == home.z), "loader: destroyed loader idles the start shell, stores chunk and selects the travelling map"); LoaderInvariant("closed");
                 SelfTest.Check(SelfTest.Errors == 0, $"loader: zero red errors ({SelfTest.Errors})");
             }
             finally { CatchUp.Enabled = catchup; Windows.AutoSplit = split; Windows.AutoMerge = merge; }

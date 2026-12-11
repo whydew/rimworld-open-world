@@ -1,0 +1,41 @@
+using System.Collections.Generic;
+using Verse;
+
+namespace OpenWorld
+{
+    // FloodFillerFog's cardinal flood and eight-cell wall border, yielded in small batches.
+    // Keep FogGrid.Unfog's notifications; never reveal or flood through an unowned void slot.
+    static class FogReveal
+    {
+        public static IEnumerable<bool> Steps(Map map, IEnumerable<IntVec3> roots)
+        {
+            var queue = new Queue<IntVec3>();
+            var visited = new HashSet<IntVec3>();
+            bool Pass(IntVec3 c) => map.fogGrid.IsFogged(c) && c.GetTerrain(map)?.defName != "OpenWorld_Void" &&
+                c.GetEdifice(map)?.def.MakeFog != true;
+            foreach (var root in roots)
+                if (Pass(root) && visited.Add(root)) queue.Enqueue(root);
+            int batch = 0;
+            while (queue.Count > 0)
+            {
+                var c = queue.Dequeue();
+                map.fogGrid.Unfog(c);
+                foreach (var thing in c.GetThingList(map))
+                    if (thing is Pawn pawn) pawn.mindState.Active = true;
+                foreach (var d in GenAdj.CardinalDirections)
+                {
+                    var next = Cylinder.Wrap(c + d);
+                    if (Pass(next) && visited.Add(next)) queue.Enqueue(next);
+                }
+                foreach (var d in GenAdj.AdjacentCells)
+                {
+                    var next = Cylinder.Wrap(c + d);
+                    if (map.fogGrid.IsFogged(next) && next.GetEdifice(map)?.def.MakeFog == true)
+                        map.fogGrid.Unfog(next);
+                }
+                if (++batch == 256) { batch = 0; yield return true; }
+            }
+            if (batch > 0) yield return true;
+        }
+    }
+}

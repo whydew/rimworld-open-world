@@ -60,6 +60,7 @@ namespace OpenWorld
                 while ((Stored(z) == null || Stored(z + 1) == null) && steps < 15)
                 {
                     if (!SelfTest.Check(window.Recycle(1, 0) != null, "away: forced east recycle")) yield break;
+                    yield return () => !Loading.Busy;
                     steps++;
                 }
                 var snapshot = Stored(z); var controlSnapshot = Stored(z + 1);
@@ -70,7 +71,10 @@ namespace OpenWorld
                 var order = snapshot.Things.Select(t => outpost.IndexOf(t)).ToList();
                 if (!SelfTest.Check(order.All(i => i >= 0) && order.Count == outpost.Count, "away: stored fixture contains exactly the original things")) yield break;
                 for (int i = 0; i < steps; i++)
+                {
                     if (!SelfTest.Check(window.Recycle(-1, 0) != null, "away: forced west recycle")) yield break;
+                    yield return () => !Loading.Busy;
+                }
                 SelfTest.Check(AwayEvents.Pending.Count == 1 && AwayEvents.Pending[0].X == canonicalX && AwayEvents.Pending[0].Z == z,
                     "away: exactly one report for the outpost, none for the control");
                 var report = AwayEvents.Last;

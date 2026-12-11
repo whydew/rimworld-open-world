@@ -14,13 +14,16 @@ namespace OpenWorld
     public sealed class Window : MapComponent
     {
         public int OriginX, OriginZ;
-        public bool Initialized;
+        public bool Initialized, Idle, Building, LazyMeshes, Transferring;
         public List<bool> Owned = new List<bool>();
         public List<int> ChunkX = new List<int>(), ChunkZ = new List<int>();
         public ChunkGenerator Generator;
         public IntVec3 StartCell;
         public double GenerationMilliseconds;
-        public ChunkSnapshot EdgeStash;
+        public List<ChunkSnapshot> EdgeStashes = new List<ChunkSnapshot>();
+        public List<int> EdgeSlots = new List<int>();
+        public readonly HashSet<int> Pending = new HashSet<int>();
+        public RecycleInfo LastRecycle;
         public List<Thing> EdgeWalls = new List<Thing>();
         public int Recycles, SpreadMessages;
         int lastSpreadMessage = -100000;
@@ -29,7 +32,8 @@ namespace OpenWorld
         byte[] savedSnow;
         public sealed class RecycleInfo
         {
-            public int Dx, Dz, ThingsMoved, Leftovers;
+            public int Dx, Dz, ThingsMoved, Leftovers, Steps;
+            public double WorstStepMs;
             public double TotalMs, UnloadMs, LoadMs, GenerateMs, EdgeRemoveMs, CaptureMs, EdgePlaceMs, RegionsMs, FogMs, CatchUpMs;
             public List<CellRect> Slots = new List<CellRect>();
             public List<Thing> Unloaded = new List<Thing>();
@@ -53,13 +57,34 @@ namespace OpenWorld
             foreach (var c in rect) { ChunkSnapshot.ClearCell(map, c); map.terrainGrid.SetTerrain(c, DefDatabase<TerrainDef>.GetNamed("OpenWorld_Void")); }
             map.fogGrid.Refog(rect);
         }
+        // Vanilla validates terrain when it queues nextCell, then pays the movement cost over
+        // several ticks. Entry only rechecks buildings: the slot may have become void meanwhile.
+        [HarmonyPatch(typeof(Pawn_PathFollower), "TryEnterNextPathCell")]
+        static class Patch_SlotEntry
+        {
+            static bool Prefix(Pawn_PathFollower __instance, Pawn ___pawn)
+            {
+                var map = ___pawn.Map;
+                if (!Cylinder.On(map)) return true;
+                var w = map.GetComponent<Window>(); var cell = __instance.nextCell;
+                if (!w.Initialized || !cell.InBounds(map)) return true;
+                int slot = cell.z / 50 * 15 + cell.x / 50;
+                if ((w.Owned.Count == 0 || w.Owned[slot]) && !w.Pending.Contains(slot) &&
+                    cell.GetTerrain(map).defName != "OpenWorld_Void") return true;
+                if (SelfTest.Enabled)
+                    Log.Message($"[OWTEST] blockedEntry pawn={___pawn.ThingID} map={map.uniqueID} cell={cell} chunk=({w.ChunkX[slot]},{w.ChunkZ[slot]}) pending={w.Pending.Contains(slot)}");
+                __instance.ResetToCurrentPosition();
+                return false;
+            }
+        }
         public override void MapComponentTick()
         {
-            if (!Initialized) return;
+            if (!Initialized || Idle || Building) return;
             DriveWalk();
         }
         public void UpdateWindow()
         {
+            if (Idle || Building || Loading.ForWindow(this)) return;
             // Loaders hold the window like colonists, so a chain of loaders linked to the group is never recycled away.
             var cells = Windows.Anchors(this).Select(p => GlobalCell(p.Position)).ToList();
             if (cells.Count == 0) return;
@@ -83,7 +108,7 @@ namespace OpenWorld
             int dx = wide || Math.Abs(offX) < 2 ? 0 : Math.Sign(offX);
             int dz = tall || Math.Abs(offZ) < 2 ? 0 : Math.Sign(offZ);
             if (dx != 0) Recycle(dx, 0);
-            if (dz != 0) Recycle(0, dz);
+            else if (dz != 0) Recycle(0, dz);
         }
         void WarnSpread()
         {
@@ -93,6 +118,7 @@ namespace OpenWorld
         }
         public RecycleInfo Recycle(int dx, int dz)
         {
+            if (Idle || Building) return null;
             if (Math.Abs(dx) + Math.Abs(dz) != 1) throw new ArgumentException("Recycle needs one cardinal step");
             var leaving = new List<IntVec3>();
             for (int i = 0; i < 15; i++) leaving.Add(dx != 0
@@ -103,74 +129,117 @@ namespace OpenWorld
             int nextEast = GlobalGrid.Mod((OriginX + dx + 15) * 50 - 1, 750);
             int nextNorth = GlobalGrid.Mod((OriginZ + dz + 15) * 50 - 1, 750);
             if (Group.Any(p => p.Position.x == nextEast || p.Position.z == nextNorth)) { WarnSpread(); return null; }
-            var timer = Stopwatch.StartNew(); var info = new RecycleInfo { Dx = dx, Dz = dz };
-            RemoveWrapEdge();
-            info.EdgeRemoveMs = timer.Elapsed.TotalMilliseconds;
+            if (Loading.ForWindow(this)) return null;
+            var info = new RecycleInfo { Dx = dx, Dz = dz };
+            Loading.Enqueue("recycle", this, RecycleSteps(dx, dz, leaving, info), (steps, worst) => { info.Steps = steps; info.WorstStepMs = worst; AfterRecycle?.Invoke(this, info); });
+            return info;
+        }
+        bool RecycleBlocked(List<IntVec3> leaving, int dx, int dz)
+        {
+            int east = GlobalGrid.Mod((OriginX + dx + 15) * 50 - 1, 750), north = GlobalGrid.Mod((OriginZ + dz + 15) * 50 - 1, 750);
+            return Windows.Anchors(this).Any(p => leaving.Any(c => GlobalGrid.SlotRect(c.x, c.z).Contains(p.Position))) ||
+                Group.Any(p => p.Position.x == east || p.Position.z == north);
+        }
+        IEnumerable<bool> RecycleSteps(int dx, int dz, List<IntVec3> leaving, RecycleInfo info)
+        {
             Generator ??= new ChunkGenerator(GlobalGrid.Current);
             var genBefore = (double[])Generator.PhaseMs.Clone();
             var unloadBefore = (double[])ChunkSnapshot.UnloadPhaseMs.Clone();
-            // Capture and unload the whole leaving strip at once (one batched removal), then fill the freed slots.
-            double t0 = timer.Elapsed.TotalMilliseconds;
-            var leavingSnapshots = new List<ChunkSnapshot>();
-            var restored = new List<(ChunkSnapshot snapshot, int elapsed)>();
-            foreach (var other in Windows.All.Where(w => w != this))
-                Handover.Move(this, other, leaving.Where(c => Owns(c.x, c.z) && other.InRange(c.x, c.z)).ToList());
-            var captured = new List<IntVec3>();
+            var timer = new Stopwatch();
+            void FinishStep()
+            {
+                info.Steps++; info.TotalMs += timer.Elapsed.TotalMilliseconds;
+                info.WorstStepMs = Math.Max(info.WorstStepMs, timer.Elapsed.TotalMilliseconds);
+            }
             foreach (var address in leaving)
             {
+                // A pawn can enter a later slot while earlier slots are being emptied. Roll back instead of evicting it.
+                if (RecycleBlocked(leaving, dx, dz))
+                {
+                    foreach (var old in leaving.Where(c => Pending.Contains(SlotIndex(c.x, c.z))).ToList())
+                    {
+                        var snapshot = ChunkStore.Current.Take(old.x, old.z);
+                        if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick); SetOwned(old.x, old.z, true); }
+                        Pending.Remove(SlotIndex(old.x, old.z)); SealEdge(new[] { SlotIndex(old.x, old.z) });
+                        map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                        yield return true;
+                    }
+                    PlaceWrapEdge(); map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); WarnSpread(); yield break;
+                }
+                timer.Restart();
                 var rect = GlobalGrid.SlotRect(address.x, address.z); info.Slots.Add(rect);
-                if (Owns(address.x, address.z)) { captured.Add(address); leavingSnapshots.Add(ChunkSnapshot.Capture(map, rect.Cells)); }
-            }
-            info.CaptureMs = timer.Elapsed.TotalMilliseconds - t0;
-            ChunkSnapshot.UnloadMany(map, leavingSnapshots);
-            for (int i = 0; i < captured.Count; i++)
-            {
-                var rect = GlobalGrid.SlotRect(captured[i].x, captured[i].z);
-                info.Leftovers += rect.Cells.SelectMany(c => c.GetThingList(map)).Distinct().Count(t => rect.Contains(t.Position));
-                ChunkStore.Current.Put(captured[i].x, captured[i].z, leavingSnapshots[i]);
-                info.Unloaded.AddRange(leavingSnapshots[i].Things); info.ThingsMoved += leavingSnapshots[i].Things.Count;
-            }
-            info.UnloadMs = timer.Elapsed.TotalMilliseconds - t0;
-            for (int i = 0; i < leaving.Count; i++)
-            {
-                int x = leaving[i].x, z = leaving[i].z; var rect = info.Slots[i];
-                int nx = x + dx * 15, nz = z + dz * 15;
-                double t = timer.Elapsed.TotalMilliseconds;
-                bool foreign = Windows.All.Any(w => w != this && w.Owns(nx, nz));
-                SetOwned(nx, nz, !foreign);
-                if (foreign) { MakeForeign(nx, nz); var foreignSlot = SlotIndex(nx, nz); ChunkX[foreignSlot] = nx; ChunkZ[foreignSlot] = nz; continue; }
-                var arriving = ChunkStore.Current.Take(nx, nz);
-                if (arriving != null)
+                var receiver = Windows.All.FirstOrDefault(w => w != this && !w.Building && w.InRange(address.x, address.z));
+                if (receiver != null && Owns(address.x, address.z))
                 {
-                    restored.Add((arriving, Find.TickManager.TicksGame - arriving.UnloadTick));
-                    arriving.Rebase(rect); arriving.Restore(map); Settlements.Defend(map, new IntVec3(nx, 0, nz)); info.ThingsMoved += arriving.Things.Count;
-                    info.LoadMs += timer.Elapsed.TotalMilliseconds - t;
+                    Pending.Add(SlotIndex(address.x, address.z));
+                    foreach (var step in Handover.MoveSteps(this, receiver, new List<IntVec3> { address }))
+                    { FinishStep(); yield return step; timer.Restart(); }
+                    continue;
                 }
-                else
+                double phase = timer.Elapsed.TotalMilliseconds;
+                var lifted = LiftEdge(new[] { SlotIndex(address.x, address.z) });
+                info.EdgeRemoveMs += timer.Elapsed.TotalMilliseconds - phase;
+                Pending.Add(SlotIndex(address.x, address.z));
+                if (Owns(address.x, address.z))
                 {
-                    map.fogGrid.Refog(rect); Generator.Generate(map, nx, nz, rect);
-                    info.GenerateMs += timer.Elapsed.TotalMilliseconds - t;
+                    phase = timer.Elapsed.TotalMilliseconds;
+                    var snapshot = ChunkSnapshot.Capture(map, rect.Cells);
+                    info.CaptureMs += timer.Elapsed.TotalMilliseconds - phase;
+                    ChunkSnapshot.UnloadMany(map, new[] { snapshot });
+                    info.Leftovers += rect.Cells.SelectMany(c => c.GetThingList(map)).Distinct().Count(t => rect.Contains(t.Position));
+                    ChunkStore.Current.Put(address.x, address.z, snapshot);
+                    info.Unloaded.AddRange(snapshot.Things); info.ThingsMoved += snapshot.Things.Count;
+                    info.UnloadMs += timer.Elapsed.TotalMilliseconds - phase;
                 }
-                var slot = GlobalGrid.SlotOf(nx, nz); int index = slot.z * 15 + slot.x;
-                ChunkX[index] = nx; ChunkZ[index] = nz;
+                MakeForeign(address.x, address.z);
+                SealEdge(lifted); phase = timer.Elapsed.TotalMilliseconds;
+                map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                info.RegionsMs += timer.Elapsed.TotalMilliseconds - phase;
+                FinishStep(); yield return true;
             }
+            // The next edge can acquire a pawn after the last leaving step. Restore the old strip if so.
+            if (RecycleBlocked(leaving, dx, dz))
+            {
+                foreach (var old in leaving)
+                {
+                    var snapshot = ChunkStore.Current.Take(old.x, old.z);
+                    if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick); SetOwned(old.x, old.z, true); }
+                    Pending.Remove(SlotIndex(old.x, old.z)); SealEdge(new[] { SlotIndex(old.x, old.z) });
+                    map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return true;
+                }
+                WarnSpread(); yield break;
+            }
+            // Move the edge lines one slot per step. Every old or new edge cell outside the pending strip borders it,
+            // and the pending strip is void, so a half-moved edge never opens a path across the wrap.
             OriginX += dx; OriginZ += dz;
-            double phase = timer.Elapsed.TotalMilliseconds;
-            PlaceWrapEdge();
-            info.EdgePlaceMs = timer.Elapsed.TotalMilliseconds - phase; phase = timer.Elapsed.TotalMilliseconds;
-            map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-            info.RegionsMs = timer.Elapsed.TotalMilliseconds - phase; phase = timer.Elapsed.TotalMilliseconds;
-            foreach (var entry in restored) CatchUp.Apply(map, entry.snapshot, entry.elapsed);
-            info.CatchUpMs = timer.Elapsed.TotalMilliseconds - phase; phase = timer.Elapsed.TotalMilliseconds;
-            // Vanilla flood reveal, seeded only by already-visible open neighbours of the arriving strip.
-            foreach (var rect in info.Slots)
-                foreach (var c in rect.EdgeCells)
-                    if (c.Walkable(map) && c.GetEdifice(map) == null && GenAdj.CardinalDirections.Select(d => c + d).Any(n => !map.fogGrid.IsFogged(Cylinder.Wrap(n)) && Cylinder.Wrap(n).Walkable(map)))
-                        FloodFillerFog.FloodUnfog(c, map);
-            info.FogMs = timer.Elapsed.TotalMilliseconds - phase;
-            Recycles++; info.TotalMs = timer.Elapsed.TotalMilliseconds;
-            Log.Message($"[OWTEST] perf recycle={Recycles} dx={dx} dz={dz} totalMs={info.TotalMs:F1} unloadMs={info.UnloadMs:F1} loadMs={info.LoadMs:F1} generateMs={info.GenerateMs:F1} thingsMoved={info.ThingsMoved} phases: edgeRemove={info.EdgeRemoveMs:F0} capture={info.CaptureMs:F0} edgePlace={info.EdgePlaceMs:F0} regions={info.RegionsMs:F0} fog={info.FogMs:F0} catchUp={info.CatchUpMs:F0}; generate: sample={Generator.PhaseMs[0] - genBefore[0]:F0} grids={Generator.PhaseMs[1] - genBefore[1]:F0} rock={Generator.PhaseMs[2] - genBefore[2]:F0} plants={Generator.PhaseMs[3] - genBefore[3]:F0} total={Generator.PhaseMs[4] - genBefore[4]:F0}; unload: meta={ChunkSnapshot.UnloadPhaseMs[0] - unloadBefore[0]:F0} jobs={ChunkSnapshot.UnloadPhaseMs[1] - unloadBefore[1]:F0} despawn={ChunkSnapshot.UnloadPhaseMs[2] - unloadBefore[2]:F0} clear={ChunkSnapshot.UnloadPhaseMs[3] - unloadBefore[3]:F0}");
-            AfterRecycle?.Invoke(this, info); return info;
+            foreach (var address in leaving)
+            {
+                int i = SlotIndex(address.x, address.z); ChunkX[i] = address.x + dx * 15; ChunkZ[i] = address.z + dz * 15;
+            }
+            var moved = EdgeSlots.Where((slot, n) => !new HashSet<IntVec3>(EdgeStashes[n].Cells).SetEquals(EdgeCells(slot))).ToList();
+            var unsealed = Enumerable.Range(0, 225).Where(slot => !Pending.Contains(slot) && !EdgeSlots.Contains(slot) && EdgeCells(slot).Any());
+            foreach (int slot in moved.Concat(unsealed).Distinct().ToList())
+            {
+                timer.Restart();
+                var lifted = EdgeSlots.Contains(slot) ? LiftEdge(new[] { slot }) : new List<int> { slot };
+                info.EdgeRemoveMs += timer.Elapsed.TotalMilliseconds;
+                double edgeStart = timer.Elapsed.TotalMilliseconds; SealEdge(lifted); info.EdgePlaceMs += timer.Elapsed.TotalMilliseconds - edgeStart;
+                double regions = timer.Elapsed.TotalMilliseconds; map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                info.RegionsMs += timer.Elapsed.TotalMilliseconds - regions;
+                FinishStep(); yield return true;
+            }
+            foreach (var address in leaving)
+            {
+                timer.Restart();
+                int nx = address.x + dx * 15, nz = address.z + dz * 15, index = SlotIndex(nx, nz);
+                foreach (var step in Windows.FillSlot(this, new IntVec3(nx, 0, nz), info))
+                {
+                    FinishStep(); yield return step; timer.Restart();
+                }
+            }
+            timer.Restart(); Recycles++; LastRecycle = info;
+            Log.Message($"[OWTEST] perf recycle={Recycles} dx={dx} dz={dz} totalMs={info.TotalMs:F1} unloadMs={info.UnloadMs:F1} loadMs={info.LoadMs:F1} generateMs={info.GenerateMs:F1} thingsMoved={info.ThingsMoved} phases: edgeRemove={info.EdgeRemoveMs:F0} capture={info.CaptureMs:F0} edgePlace={info.EdgePlaceMs:F0} regions={info.RegionsMs:F0} fog={info.FogMs:F0} catchUp={info.CatchUpMs:F0}; generate: sample={Generator.PhaseMs[0] - genBefore[0]:F0} grids={Generator.PhaseMs[1] - genBefore[1]:F0} rock={Generator.PhaseMs[2] - genBefore[2]:F0} plants={Generator.PhaseMs[3] - genBefore[3]:F0} total={Generator.PhaseMs[4] - genBefore[4]:F0}; unload: meta={ChunkSnapshot.UnloadPhaseMs[0] - unloadBefore[0]:F0} jobs={ChunkSnapshot.UnloadPhaseMs[1] - unloadBefore[1]:F0} despawn={ChunkSnapshot.UnloadPhaseMs[2] - unloadBefore[2]:F0} clear={ChunkSnapshot.UnloadPhaseMs[3] - unloadBefore[3]:F0} steps={info.Steps} worstStepMs={info.WorstStepMs:F1}");
+            FinishStep(); yield return true;
         }
         public string DumpOwnership() => $"origin=({OriginX},{OriginZ}) snapshots={ChunkStore.Current.Snapshots.Count} recycles={Recycles} " +
             string.Join(" ", Enumerable.Range(0, ChunkX.Count).Select(i => $"slot({i % 15},{i / 15})=({ChunkX[i]},{ChunkZ[i]}){(Owned.Count == 0 || Owned[i] ? "owned" : "foreign")}"));
@@ -236,6 +305,7 @@ namespace OpenWorld
                     var slot = GlobalGrid.SlotOf(x, z); int index = slot.z * 15 + slot.x;
                     ChunkX[index] = x; ChunkZ[index] = z;
                     Generator.Generate(map, x, z, GlobalGrid.SlotRect(x, z));
+                    foreach (var step in Settlements.Steps(map, x, z, GlobalGrid.SlotRect(x, z))) { }
                 }
             StartCell = new IntVec3(GlobalGrid.Mod((int)center.x, 750), 0, GlobalGrid.Mod((int)center.y, 750));
             var centerRect = GlobalGrid.SlotRect(cx, cz).ContractedBy(12);
@@ -261,27 +331,70 @@ namespace OpenWorld
             Log.Message($"[OWTEST] perf generation chunks=225 meanMs={Generator.TotalMilliseconds / 225:F2} maxMs={Generator.MaxMilliseconds:F2} totalMs={GenerationMilliseconds:F0} thingsPerChunk={Generator.GeneratedThings / 225f:F1}");
         }
 
-        public void RemoveWrapEdge()
+        CellRect SlotRect(int slot) => new CellRect(slot % 15 * 50, slot / 15 * 50, 50, 50);
+        IEnumerable<IntVec3> EdgeCells(int slot) => EdgeCells(slot, EastEdge, NorthEdge);
+        IEnumerable<IntVec3> EdgeCells(int slot, int east, int north)
         {
-            if (EdgeStash == null) return;
-            using (new SnapshotScope())
-                BatchRemoval.Run(map, EdgeWalls, () => { foreach (var wall in EdgeWalls) if (wall.Spawned) wall.DeSpawn(); });
-            EdgeWalls.Clear(); EdgeStash.Restore(map); EdgeStash = null;
+            var rect = SlotRect(slot);
+            if (east >= rect.minX && east <= rect.maxX)
+                for (int z = rect.minZ; z <= rect.maxZ; z++) yield return new IntVec3(east, 0, z);
+            if (north >= rect.minZ && north <= rect.maxZ)
+                for (int x = rect.minX; x <= rect.maxX; x++) if (x != east) yield return new IntVec3(x, 0, north);
         }
-        public void PlaceWrapEdge()
+        public List<int> LiftEdge(IEnumerable<int> slots)
         {
-            var cells = new List<IntVec3>();
-            for (int i = 0; i < 750; i++)
+            var lifted = new HashSet<int>(slots);
+            bool changed;
+            do
             {
-                cells.Add(new IntVec3(EastEdge, 0, i));
-                if (i != EastEdge) cells.Add(new IntVec3(i, 0, NorthEdge));
-            }
-            EdgeStash = ChunkSnapshot.Capture(map, cells, intersecting: true);
-            EdgeStash.Unload(map);
-            using (new SnapshotScope())
-                foreach (var c in cells)
-                    EdgeWalls.Add(GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), c, map));
+                changed = false;
+                for (int n = 0; n < EdgeSlots.Count; n++)
+                {
+                    int slot = EdgeSlots[n];
+                    if (!lifted.Contains(slot) && EdgeStashes[n].Things.Any(t => lifted.Any(i => t.OccupiedRect().Overlaps(SlotRect(i)))))
+                        changed |= lifted.Add(slot);
+                    if (lifted.Contains(slot))
+                        foreach (var t in EdgeStashes[n].Things)
+                            foreach (int other in EdgeSlots)
+                                if (EdgeCells(other).Any(c => t.OccupiedRect().Contains(c))) changed |= lifted.Add(other);
+                }
+            } while (changed);
+            var walls = EdgeWalls.Where(t => lifted.Contains(t.Position.z / 50 * 15 + t.Position.x / 50)).ToList();
+            if (walls.Count > 0)
+                using (new SnapshotScope())
+                    BatchRemoval.Run(map, walls, () => { foreach (var wall in walls) if (wall.Spawned) wall.DeSpawn(); });
+            EdgeWalls.RemoveAll(walls.Contains);
+            for (int n = EdgeSlots.Count - 1; n >= 0; n--)
+                if (lifted.Contains(EdgeSlots[n])) { EdgeStashes[n].Restore(map); EdgeStashes.RemoveAt(n); EdgeSlots.RemoveAt(n); }
+            return lifted.ToList();
         }
+        public void SealEdge(IEnumerable<int> slots)
+        {
+            foreach (var step in SealEdgeSteps(slots)) { }
+        }
+        // Staged callers keep the map suspended until all walls and regions are ready.
+        public IEnumerable<string> SealEdgeSteps(IEnumerable<int> slots)
+        {
+            foreach (int slot in slots.Distinct())
+            {
+                if (Pending.Contains(slot) || EdgeSlots.Contains(slot)) continue;
+                var cells = EdgeCells(slot).ToList(); if (cells.Count == 0) continue;
+                var stash = ChunkSnapshot.Capture(map, cells, intersecting: true);
+                yield return "edgeCapture";
+                stash.Unload(map);
+                yield return "edgeUnload";
+                EdgeSlots.Add(slot); EdgeStashes.Add(stash);
+                for (int start = 0; start < cells.Count; start += 16)
+                {
+                    using (new SnapshotScope())
+                        for (int n = start; n < Math.Min(start + 16, cells.Count); n++)
+                            EdgeWalls.Add(GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), cells[n], map));
+                    yield return "edgeWalls";
+                }
+            }
+        }
+        public void RemoveWrapEdge() => LiftEdge(EdgeSlots.ToList());
+        public void PlaceWrapEdge() => SealEdge(Enumerable.Range(0, 225));
         public override void FinalizeInit()
         {
             if (Initialized)
@@ -302,6 +415,8 @@ namespace OpenWorld
         public override void ExposeData()
         {
             Scribe_Values.Look(ref Initialized, "openWorldWindow");
+            Scribe_Values.Look(ref Idle, "idleShell");
+            if (Scribe.mode == LoadSaveMode.PostLoadInit && Idle) Pending.UnionWith(Enumerable.Range(0, 225));
             Scribe_Values.Look(ref AutoMove, "autoMove", true);
             if (Initialized)
             {
@@ -309,7 +424,8 @@ namespace OpenWorld
                 DataExposeUtility.LookByteArray(ref savedSnow, "exactSnow");
             }
             Scribe_Values.Look(ref Recycles, "recycles");
-            Scribe_Deep.Look(ref EdgeStash, "edgeStash");
+            Scribe_Collections.Look(ref EdgeStashes, "edgeStashes", LookMode.Deep);
+            Scribe_Collections.Look(ref EdgeSlots, "edgeSlots", LookMode.Value);
             Scribe_Collections.Look(ref EdgeWalls, "edgeWalls", LookMode.Reference);
             Scribe_Values.Look(ref OriginX, "originX"); Scribe_Values.Look(ref OriginZ, "originZ");
             Scribe_Values.Look(ref StartCell, "startCell");
@@ -322,7 +438,11 @@ namespace OpenWorld
 
     public class OpenWorldMod : Mod
     {
-        public OpenWorldMod(ModContentPack content) : base(content) => new Harmony("matt.openworld").PatchAll(typeof(OpenWorldMod).Assembly);
+        public OpenWorldMod(ModContentPack content) : base(content)
+        {
+            new Harmony("matt.openworld").PatchAll(typeof(OpenWorldMod).Assembly);
+            Log.Message($"[OpenWorld] GC server={System.Runtime.GCSettings.IsServerGC} concurrent={AppContext.GetData("System.GC.Concurrent") ?? "default"} latency={System.Runtime.GCSettings.LatencyMode}");
+        }
     }
     public static class OpenWorldDebugActions
     {

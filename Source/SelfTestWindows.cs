@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using HarmonyLib;
 using RimWorld;
 using Verse;
 using Verse.AI;
@@ -39,14 +40,56 @@ namespace OpenWorld
         static Func<bool> WindowTicks(int count)
         {
             int target = Find.TickManager.TicksGame + count;
-            return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return Find.TickManager.TicksGame >= target; });
+            return Until(() =>
+            {
+                KeepAlive(Windows.All.SelectMany(w => w.Group).ToList());
+                // A recycle can finish at the tick target; the manager still needs its next 30-tick pass.
+                if (Loading.Busy) { target = Math.Max(target, Find.TickManager.TicksGame + 31); return false; }
+                return Find.TickManager.TicksGame >= target;
+            });
         }
         static void WindowTeleport(Pawn pawn, IntVec3 chunk)
         {
             var w = pawn.Map.GetComponent<Window>(); var c = GlobalGrid.SlotRect(chunk.x, chunk.z).CenterCell;
+            if (!w.Owns(chunk.x, chunk.z)) throw new InvalidOperationException("Window teleport fixture requires an owned chunk: " + chunk);
             ClearFixture(pawn.Map, CellRect.CenteredOn(c, 12));
             pawn.Map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Teleport(pawn, c);
-            FloodFillerFog.FloodUnfog(c, pawn.Map); // as if it had walked there; save/load reveals around pawns
+            foreach (var p in w.Group) FloodFillerFog.FloodUnfog(p.Position, pawn.Map); // later fixture clears may refog earlier teleports
+        }
+        static void QueuedSlotEntry(Window w, Pawn pawn)
+        {
+            var enter = AccessTools.Method(typeof(Pawn_PathFollower), "TryEnterNextPathCell");
+            bool Owned(IntVec3 c) => w.Owned.Count == 0 || w.Owned[c.z / 50 * 15 + c.x / 50];
+            var border = Windows.Addresses(w).Where(c => !w.Owns(c.x, c.z))
+                .SelectMany(c => GlobalGrid.SlotRect(c.x, c.z).EdgeCells)
+                .SelectMany(to => GenAdj.CardinalDirections.Select(d => (from: Cylinder.Wrap(to + d), to)))
+                .Where(p => Owned(p.from) && p.from.Standable(w.map) && p.to.GetEdifice(w.map) == null).Take(1).ToList();
+            if (!SelfTest.Check(border.Count == 1, "windows: queued entry fixture has an owned/foreign border")) return;
+            var original = pawn.Position;
+            void CheckEntry(IntVec3 from, IntVec3 to, string state)
+            {
+                Teleport(pawn, from);
+                // Model a move already queued before unloading, at the actual vanilla entry seam.
+                // No path calculation follows: blocked entry must discard this cached nextCell first.
+                pawn.pather.nextCell = to;
+                string error = "";
+                try { enter.Invoke(pawn.pather, null); }
+                catch (System.Reflection.TargetInvocationException e) { error = " threw " + e.InnerException?.GetType().Name; }
+                SelfTest.Check(error.Length == 0 && pawn.Position == from && pawn.pather.nextCell == from,
+                    "windows: queued movement cannot enter " + state + " slot" + error);
+            }
+            try
+            {
+                CheckEntry(border[0].from, border[0].to, "foreign void");
+                var target = GenAdj.CardinalDirections.Select(d => Cylinder.Wrap(original + d))
+                    .Where(c => Owned(c) && c.Standable(w.map) && c.GetEdifice(w.map) == null).Take(1).ToList();
+                if (!SelfTest.Check(target.Count == 1, "windows: queued entry fixture has an owned pending target")) return;
+                int slot = target[0].z / 50 * 15 + target[0].x / 50;
+                bool added = w.Pending.Add(slot);
+                try { CheckEntry(original, target[0], "pending owned"); }
+                finally { if (added) w.Pending.Remove(slot); }
+            }
+            finally { Teleport(pawn, original); }
         }
         public static IEnumerable<Func<bool>> ManyWindows()
         {
@@ -72,11 +115,16 @@ namespace OpenWorld
             SelfTest.Check(steel.Spawned && zone.ContainsCell(steelCell) && wallCell.GetEdifice(old.map) != null, "windows: marked steel, stockpile and wall placed");
             foreach (var wait in Screenshot("windows_marked", steelCell, 35)) yield return wait;
             WindowTeleport(b, anchor + new IntVec3(6, 0, 0));
-            yield return WindowTicks(90); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            // The split queues behind any running recycle; wait for the finished split, not a fixed tick count.
+            yield return WindowTicks(90);
+            var splitWait = Stopwatch.StartNew();
+            yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return (Windows.All.Count == 2 && !Loading.Busy) || splitWait.Elapsed.TotalSeconds >= 120; });
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             if (!SelfTest.Check(Windows.All.Count == 2 && b.Map != old.map && group.Where(p => p != b).All(p => p.Map == old.map), "windows: manager split B into a second map")) yield break;
             var newer = b.Map.GetComponent<Window>(); int newId = newer.map.uniqueID, parentId = newer.map.Parent.ID;
             SelfTest.Check(Windows.All.All(w => Cylinder.On(w.map)) && Find.CurrentMap == old.map, "windows: both maps are toruses and current map unchanged");
             WindowsInvariant("split");
+            QueuedSlotEntry(newer, b);
             SelfTest.Check(newer.Owns(marked.x, marked.z) && SameMarked(hash, newer.map, steelCell), "windows: nearer window owns marked chunk with identical content hash");
             SelfTest.Check(newer.map.zoneManager.AllZones.Any(z => z.ID != zoneId && z.RenamableLabel == zone.RenamableLabel && z.ContainsCell(steelCell)), "windows: labelled stockpile twin holds the steel cell");
             int ticks = Find.TickManager.TicksGame; var perf = Stopwatch.StartNew();
@@ -120,9 +168,22 @@ namespace OpenWorld
             while (Windows.All.Count > 1 && guard++ < 20)
             {
                 var at = Windows.Chunk(newer, b); at.z = anchor.z + 1; int distance = at.x - anchor.x; int step = distance <= 4 ? 1 : 2;
-                WindowTeleport(b, at + new IntVec3(-step, 0, 0));
+                if (Windows.Distance(Windows.Chunk(newer, b), anchor) <= Windows.MergeDistance) break;
+                var next = at + new IntVec3(-step, 0, 0);
+                // A fixture must acquire the real chunk before clearing it. Clearing foreign terrain
+                // made a 25x25 Soil island at local (13,13), and put B outside ownership during merges.
+                if (!newer.Owns(next.x, next.z))
+                {
+                    var owner = Windows.All.First(w => w.Owns(next.x, next.z));
+                    Handover.Enqueue(owner, newer, new List<IntVec3> { next });
+                    yield return () => !Loading.Busy;
+                }
+                WindowTeleport(b, next);
                 yield return WindowTicks(90); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; WindowsInvariant("return " + guard);
             }
+            var mergeWait = Stopwatch.StartNew();
+            yield return Until(() => (Windows.All.Count == 1 && !Loading.Busy) || mergeWait.Elapsed.TotalSeconds >= 120);
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Check(Windows.All.Count == 1 && old.Group.Count == group.Count && Find.CurrentMap == old.map, "windows: manager merged all colonists into oldest map");
             SelfTest.Check(old.Owns(marked.x, marked.z) && SameMarked(hash, old.map, steelCell), "windows: marked chunk returned with identical content hash");
             SelfTest.Check(old.map.zoneManager.AllZones.Any(z => z.ID == zoneId && z.ContainsCell(steelCell)), "windows: steel rejoins ORIGINAL stockpile zone");

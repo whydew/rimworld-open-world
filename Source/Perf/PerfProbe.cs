@@ -20,16 +20,47 @@ namespace OpenWorld.Perf
         static double worstFrameMs;
         const float CameraZoom = 30f;
         public static double RunWorstFrameMs { get; private set; }
+        sealed class HitchStats { public int Frames; public double Worst; }
+        static readonly Dictionary<string, HitchStats> hitches = new Dictionary<string, HitchStats>();
+        static readonly Dictionary<int, HashSet<string>> hitchFrames = new Dictionary<int, HashSet<string>>();
+        static int pendingFrame = -1;
+        static double pendingDelta, pendingGcMs, lastGcMs; static int pendingGen2, lastGen2;
+        public static void Hitch(string op)
+        {
+            if (!hitches.ContainsKey(op)) hitches.Add(op, new HitchStats());
+            if (!hitchFrames.TryGetValue(Time.frameCount, out var ops)) hitchFrames.Add(Time.frameCount, ops = new HashSet<string>());
+            ops.Add(op);
+        }
+        static int lastScriptFrame = -10;
+        /// <summary>The self-test script did work this frame (fixtures, forced saves): the next frame is not a loading hitch.</summary>
+        public static void ScriptWork() => lastScriptFrame = Time.frameCount;
+        // Self-test work run inside the current frame (before this frame's hook), e.g. job-completion checks.
+        static int scriptFrameNow = -10;
+        public static void ScriptWorkThisFrame() => scriptFrameNow = Time.frameCount;
         public static bool Ready => Current.ProgramState == ProgramState.Playing &&
             Find.CurrentMap != null && !LongEventHandler.AnyEventNowOrWaiting;
 
         public static void OnFrame()
         {
+            // Root.Update runs job steps before this hook, so the frame that just ended is attributed to marks made in it.
+            // A test-script step runs after this hook; the next frame then also holds script work and isn't a loading hitch.
+            if (pendingFrame >= 0)
+            {
+                if (hitchFrames.TryGetValue(pendingFrame, out var ops) && lastScriptFrame != pendingFrame - 1 && scriptFrameNow != pendingFrame)
+                {
+                    foreach (string op in ops) { var stats = hitches[op]; stats.Frames++; stats.Worst = Math.Max(stats.Worst, pendingDelta); }
+                    if (pendingDelta > 300) Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf slowframe ms={0:F1} ops={1} gcPauseMs={2:F1} gen2={3}", pendingDelta, string.Join(",", ops), pendingGcMs, pendingGen2));
+                }
+                pendingFrame = -1;
+            }
+            foreach (int frame in hitchFrames.Keys.Where(f => f < Time.frameCount - 1).ToList()) hitchFrames.Remove(frame);
             double now = clock.Elapsed.TotalMilliseconds;
+            double gcMs = GC.GetTotalPauseDuration().TotalMilliseconds; int gen2 = GC.CollectionCount(2);
             bool playing = Current.ProgramState == ProgramState.Playing && !LongEventHandler.AnyEventNowOrWaiting;
             if (playing && previousPlaying && Time.frameCount == lastFrame + 1)
             {
                 double delta = now - lastFrameMs;
+                pendingFrame = Time.frameCount; pendingDelta = delta; pendingGcMs = gcMs - lastGcMs; pendingGen2 = gen2 - lastGen2;
                 RunWorstFrameMs = Math.Max(RunWorstFrameMs, delta);
                 if (sampleFrames)
                 {
@@ -37,7 +68,7 @@ namespace OpenWorld.Perf
                     worstFrameMs = Math.Max(worstFrameMs, delta);
                 }
             }
-            lastFrameMs = now;
+            lastFrameMs = now; lastGcMs = gcMs; lastGen2 = gen2;
             lastFrame = Time.frameCount;
             previousPlaying = playing;
         }
@@ -86,11 +117,14 @@ namespace OpenWorld.Perf
             double loadS = timer.Elapsed.TotalSeconds;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             var map = Find.CurrentMap;
+            foreach (var pair in hitches.OrderBy(p => p.Key))
+                Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf hitch op={0} frames={1} worstFrameMs={2:F2}", pair.Key, pair.Value.Frames, pair.Value.Worst));
+            var hitch = hitches.OrderByDescending(p => p.Value.Worst).FirstOrDefault();
             Log.Message(string.Format(CultureInfo.InvariantCulture,
-                "[OWTEST] perf summary mode={0} biome={1} seed={2} size={3} maps={4} things={5} fps={6:F1} worstFrameMs={7:F2} runWorstFrameMs={8:F2} tps={9:F1} msPerTick={10:F2} gcMB={11:F1} privateMB={12:F1} workingSetMB={13:F1} saveMB={14:F2} saveS={15:F2} loadS={16:F2}",
+                "[OWTEST] perf summary mode={0} biome={1} seed={2} size={3} maps={4} things={5} fps={6:F1} worstFrameMs={7:F2} runWorstFrameMs={8:F2} tps={9:F1} msPerTick={10:F2} gcMB={11:F1} privateMB={12:F1} workingSetMB={13:F1} saveMB={14:F2} saveS={15:F2} loadS={16:F2} hitchWorstFrameMs={17:F2} hitchOp={18}",
                 mode, map.Biome.defName, Find.World.info.seedString, map.Size.x, Find.Maps.Count,
                 Find.Maps.Sum(m => m.listerThings.AllThings.Count), fps, worst, RunWorstFrameMs,
-                tps, msPerTick, gcMB, privateMB, workingSetMB, saveMB, saveS, loadS));
+                tps, msPerTick, gcMB, privateMB, workingSetMB, saveMB, saveS, loadS, hitch.Value?.Worst ?? 0, hitch.Key ?? "none"));
         }
     }
 }

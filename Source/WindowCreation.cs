@@ -1,0 +1,181 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using System.Reflection;
+using HarmonyLib;
+using RimWorld;
+using RimWorld.Planet;
+using Verse;
+
+namespace OpenWorld
+{
+    // GenerateMap/Map.FinalizeInit, restricted to the one-step OpenWorld_Window pipeline.
+    // No generation globals, Rand scope or ProgramState change survives a yield.
+    static class WindowCreation
+    {
+        static readonly HashSet<Map> constructing = new HashSet<Map>();
+        static readonly AccessTools.FieldRef<RegionAndRoomUpdater, bool> regionsInitialized =
+            AccessTools.FieldRefAccess<RegionAndRoomUpdater, bool>("initialized");
+        static readonly Action<RegionDirtyer> cleanRegions = AccessTools.MethodDelegate<Action<RegionDirtyer>>(AccessTools.Method(typeof(RegionDirtyer), "SetAllClean"));
+        public static bool Constructing(Map map) => map != null && constructing.Contains(map);
+        public static bool Hidden(Map map) => map != null && (Constructing(map) || map.GetComponent<Window>() is Window w && (w.Building || w.Idle));
+        public static bool Suspended(Map map) => Hidden(map) || map?.GetComponent<Window>()?.Transferring == true;
+        public static void Clear() => constructing.Clear();
+        // Thing.DoTick runs this for every ticking thing; Map.GetComponent scans the component list each time, which
+        // doubled ms/tick. Suspension changes only in job steps between ticks, so cache the suspended set per tick/frame.
+        static readonly HashSet<Map> suspendedNow = new HashSet<Map>();
+        static int suspendedTick = -1, suspendedFrame = -1;
+        static bool SuspendedCached(Map map)
+        {
+            if (suspendedTick != GenTicks.TicksGame || suspendedFrame != UnityEngine.Time.frameCount)
+            {
+                suspendedTick = GenTicks.TicksGame; suspendedFrame = UnityEngine.Time.frameCount;
+                suspendedNow.Clear();
+                foreach (var m in Find.Maps) if (Suspended(m)) suspendedNow.Add(m);
+                foreach (var m in constructing) suspendedNow.Add(m);
+            }
+            return suspendedNow.Count > 0 && map != null && suspendedNow.Contains(map);
+        }
+        static bool AnySuspended(Thing thing) { SuspendedCached(null); return suspendedNow.Count > 0 && suspendedNow.Contains(thing.MapHeld); }
+
+        public static IEnumerable<bool> Steps(MapParent parent, IntVec3 center, Action<Window> created)
+        {
+            var map = new Map(); constructing.Add(map);
+            map.uniqueID = Find.UniqueIDsManager.GetNextMapID(); map.generationTick = GenTicks.TicksGame;
+            map.events = new MapEvents(map); map.info.Size = new IntVec3(750, 1, 750); map.info.parent = parent;
+            map.generatorDef = DefDatabase<MapGeneratorDef>.GetNamed("OpenWorld_Window");
+            map.info.disableSunShadows = map.generatorDef.disableShadows;
+            int seed = Gen.HashCombineInt(Find.World.info.Seed, parent.Tile.GetHashCode());
+            double total = 0, worst = 0; int count = 0;
+            void Run(string phase, Action action)
+            {
+                var timer = Stopwatch.StartNew(); var state = Current.ProgramState; var generating = MapGenerator.mapBeingGenerated;
+                Rand.PushState(seed);
+                try { Current.ProgramState = ProgramState.MapInitializing; MapGenerator.mapBeingGenerated = map; action(); }
+                finally { MapGenerator.mapBeingGenerated = generating; Current.ProgramState = state; Rand.PopState(); }
+                double ms = timer.Elapsed.TotalMilliseconds; total += ms; worst = Math.Max(worst, ms); count++;
+                Log.Message($"[OWTEST] perf windowInit phase={phase} ms={ms:F1}");
+            }
+            // Keep the map outside Find.Maps until every grid and component exists.
+            Run("components", map.ConstructComponents); yield return true;
+            Current.Game.AddMap(map);
+            foreach (var mutator in map.TileInfo.Mutators)
+            { Run("mutator:" + mutator.defName, () => mutator.Worker?.Init(map)); yield return true; }
+            Run("layout", () =>
+            {
+                map.areaManager.AddStartingAreas(); map.weatherDecider.StartInitialWeather();
+                Windows.Generate(map.GetComponent<Window>(), center);
+            }); yield return true;
+            Run("scenario", () => Find.Scenario.PostMapGenerate(map)); yield return true;
+            Run("pathCosts", map.pathing.RecalculateAllPerceivedPathCosts); yield return true;
+            Run("cylinder", () => Cylinder.Enable(map)); yield return true;
+            Run("emptyRegions", () =>
+            {
+                // Our void rule suppresses vanilla's ImpassableFreeAirExchange regions. There have
+                // never been any regions; fills dirty their own cells when void becomes real terrain.
+                map.regionAndRoomUpdater.Enabled = true;
+                if (map.listerThings.AllThings.Count == 0)
+                { regionsInitialized(map.regionAndRoomUpdater) = true; cleanRegions(map.regionDirtyer); }
+                else map.regionAndRoomUpdater.RebuildAllRegionsAndRooms(); // scenario/mod hook added contents
+            }); yield return true;
+            Run("power", map.powerNetManager.UpdatePowerNetsAndConnections_First); yield return true;
+            // A fresh map has no loaded temperature/vacuum region data.
+            Run("avoid", map.avoidGrid.Regenerate); yield return true;
+            Run("pens", map.animalPenManager.RebuildAllPens); yield return true;
+            Run("plantGrowth", () => map.plantGrowthRateCalculator.BuildFor(map)); yield return true;
+            Run("gas", map.gasGrid.RecalculateEverHadGas); yield return true;
+            foreach (var thing in map.listerThings.AllThings.ToList())
+            {
+                Run("thing:" + thing.ThingID, () =>
+                {
+                    try { thing.PostMapInit(); } catch (Exception e) { Log.Error("Error in PostMapInit() for " + thing.ToStringSafe() + ": " + e); }
+                }); yield return true;
+            }
+            Run("filth", map.listerFilthInHomeArea.RebuildAll); yield return true;
+            if (ModsConfig.OdysseyActive) map.GetComponent<VacuumComponent>().SetDrawerDirty();
+            foreach (var step in Patch_LazyWindowMeshes.Steps(map)) yield return step;
+            Run("resources", map.resourceCounter.UpdateResourceCounts); yield return true;
+            Run("wealth", () => map.wealthWatcher.ForceRecount(allowDuringInit: true)); yield return true;
+            if (ModsConfig.OdysseyActive) { Run("water", () => map.waterBodyTracker?.ConstructBodies()); yield return true; }
+            foreach (var component in map.components)
+            {
+                Run("finalize:" + component.GetType().Name, () =>
+                {
+                    try { component.FinalizeInit(); } catch (Exception e) { Log.Error(e.ToString()); }
+                }); yield return true;
+            }
+            foreach (var component in map.components)
+            {
+                Run("generated:" + component.GetType().Name, () =>
+                {
+                    try { component.MapGenerated(); } catch (Exception e) { Log.Error(e.ToString()); }
+                }); yield return true;
+            }
+            Run("parent", parent.PostMapGenerate); yield return true;
+            // OpenWorld_Chunks inherits the no-op GenStep.PostMapInitialized; no other steps run here.
+            Run("music", () => Find.MusicManagerPlay.CheckTransitions());
+            constructing.Remove(map); Find.ColonistBar.MarkColonistsDirty();
+            created(map.GetComponent<Window>());
+            if (SelfTest.Enabled) SelfTest.Check(IntVec3.Zero.GetExpectedRegionType(map) == RegionType.None,
+                "loading: fresh void shell has no air-exchange regions");
+            Log.Message($"[OWTEST] perf windowCreate ms={total + Patch_LazyWindowMeshes.LastMilliseconds:F1} shell=0 steps={count + Patch_LazyWindowMeshes.LastSteps} worstStepMs={Math.Max(worst, Patch_LazyWindowMeshes.WorstMilliseconds):F1}");
+            yield return true;
+        }
+        public static void Publish(Window w)
+        {
+            w.Building = false; Find.ColonistBar.MarkColonistsDirty(); WorldOverlay.Invalidate();
+        }
+
+        [HarmonyPatch(typeof(RegionTypeUtility), nameof(RegionTypeUtility.GetExpectedRegionType))]
+        static class Patch_VoidRegions
+        {
+            static bool Prefix(IntVec3 c, Map map, ref RegionType __result)
+            {
+                if (!Cylinder.On(map) || !c.InBounds(map) || c.GetTerrain(map)?.defName != "OpenWorld_Void") return true;
+                __result = RegionType.None; return false;
+            }
+        }
+
+        [HarmonyPatch]
+        static class Patch_MapWork
+        {
+            static IEnumerable<MethodBase> TargetMethods()
+            {
+                yield return AccessTools.Method(typeof(Map), nameof(Map.MapPreTick));
+                yield return AccessTools.Method(typeof(Map), nameof(Map.MapPostTick));
+            }
+            static bool Prefix(Map __instance) => !Suspended(__instance);
+        }
+        [HarmonyPatch(typeof(Map), nameof(Map.MapOnGUI))]
+        static class Patch_MapGUI { static bool Prefix(Map __instance) => !Hidden(__instance); }
+        [HarmonyPatch(typeof(Map), nameof(Map.MapUpdate))]
+        static class Patch_MapUpdate
+        {
+            static bool Prefix(Map __instance)
+            {
+                // A staged restore must not run the automatic region rebuild, lord update or draw
+                // between its terrain and thing batches.
+                return !Suspended(__instance);
+            }
+        }
+        [HarmonyPatch(typeof(Thing), nameof(Thing.DoTick))]
+        static class Patch_ThingWork { static bool Prefix(Thing __instance) => !AnySuspended(__instance); }
+
+        // ColonistBar also creates an entry for maps without pawns; filter before it calculates its layout.
+        [HarmonyPatch(typeof(ColonistBar), "CheckRecacheEntries")]
+        static class Patch_ColonistMaps
+        {
+            static List<Map> ReadyMaps() => Find.Maps.Where(m => !Hidden(m)).ToList();
+            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+            {
+                var getter = AccessTools.PropertyGetter(typeof(Find), nameof(Find.Maps));
+                foreach (var instruction in code)
+                {
+                    if (instruction.Calls(getter)) instruction.operand = AccessTools.Method(typeof(Patch_ColonistMaps), nameof(ReadyMaps));
+                    yield return instruction;
+                }
+            }
+        }
+    }
+}

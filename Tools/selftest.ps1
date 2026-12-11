@@ -51,6 +51,11 @@ function Compare-PerfSummary([string]$Line, [string]$BaselineLine) {
         $ratio = if ($reference -eq 0) { 'n/a' } else { ($value / $reference).ToString('F2', $culture) }
         "[OWTEST] perf vs baseline ${key}: $($current[$key]) vs $($baseline[$key]) (x$ratio)"
     }
+    if (-not $current.ContainsKey('hitchWorstFrameMs')) { throw 'Missing perf summary metric: hitchWorstFrameMs' }
+    $hitch = [double]::Parse($current['hitchWorstFrameMs'], $culture)
+    $budget = [double]::Parse($baseline['runWorstFrameMs'], $culture)
+    $result = if ($hitch -le $budget) { 'PASS' } else { 'FAIL' }
+    "[OWTEST] perf hitch budget: hitchWorstFrameMs $($current['hitchWorstFrameMs']) vs vanilla runWorstFrameMs $($baseline['runWorstFrameMs']) ($result)"
 }
 
 $ErrorActionPreference = "Stop"
@@ -118,6 +123,10 @@ if ($summary) {
     elseif (Test-Path $baselineFile) {
         $comparison = @(Compare-PerfSummary $summary.Line (Get-Content $baselineFile -Raw))
         $comparison | Write-Output
+        if ($comparison[-1] -match '\(FAIL\)$') {
+            $clean = $false
+            Write-Output '[OWTEST] FAIL perf hitch budget exceeded vanilla runWorstFrameMs'
+        }
     }
 }
 
@@ -129,3 +138,6 @@ if ($OutDir) {
         Where-Object { $_.LastWriteTime -gt $started } |
         ForEach-Object { Move-Item $_.FullName (Join-Path $OutDir $_.Name) -Force }
 }
+
+Write-Output "[OWTEST] script summary mode=$Mode clean=$clean"
+if (-not $clean) { exit 1 }
