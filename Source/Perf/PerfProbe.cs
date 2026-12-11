@@ -34,6 +34,9 @@ namespace OpenWorld.Perf
         static int lastScriptFrame = -10;
         /// <summary>The self-test script did work this frame (fixtures, forced saves): the next frame is not a loading hitch.</summary>
         public static void ScriptWork() => lastScriptFrame = Time.frameCount;
+        // Self-test work run inside the current frame (before this frame's hook), e.g. job-completion checks.
+        static int scriptFrameNow = -10;
+        public static void ScriptWorkThisFrame() => scriptFrameNow = Time.frameCount;
         public static bool Ready => Current.ProgramState == ProgramState.Playing &&
             Find.CurrentMap != null && !LongEventHandler.AnyEventNowOrWaiting;
 
@@ -43,7 +46,7 @@ namespace OpenWorld.Perf
             // A test-script step runs after this hook; the next frame then also holds script work and isn't a loading hitch.
             if (pendingFrame >= 0)
             {
-                if (hitchFrames.TryGetValue(pendingFrame, out var ops) && lastScriptFrame != pendingFrame - 1)
+                if (hitchFrames.TryGetValue(pendingFrame, out var ops) && lastScriptFrame != pendingFrame - 1 && scriptFrameNow != pendingFrame)
                 {
                     foreach (string op in ops) { var stats = hitches[op]; stats.Frames++; stats.Worst = Math.Max(stats.Worst, pendingDelta); }
                     if (pendingDelta > 300) Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf slowframe ms={0:F1} ops={1} gcPauseMs={2:F1} gen2={3}", pendingDelta, string.Join(",", ops), pendingGcMs, pendingGen2));

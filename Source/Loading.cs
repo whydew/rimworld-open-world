@@ -43,11 +43,12 @@ namespace OpenWorld
             else
             {
                 jobs.Dequeue(); job.Steps.Dispose();
+                // Completion callbacks carry self-test hooks; that frame is script work, not a loading hitch.
+                if (SelfTest.Enabled) PerfProbe.ScriptWorkThisFrame();
                 job.Finished?.Invoke(job.Count, job.Worst);
                 if (job.Op != "recycle") Log.Message($"[OWTEST] perf {job.Op} ms={job.Total:F1} steps={job.Count} worstStepMs={job.Worst:F1}");
                 if (SelfTest.Enabled)
                 {
-                    PerfProbe.ScriptWork();
                     WindowMeshes.ReportBudget();
                     SelfTest.Check(job.Worst <= 351, $"loading: {job.Op} worst step {job.Worst:F1} ms <= 351 ms");
                     string errors = Windows.CheckOwnership();
@@ -63,10 +64,14 @@ namespace OpenWorld
         {
             var _ = GlobalGrid.Current;
             GC.Collect();
+            settleFrames = 5;
         }
+        // The first playable frames after a load are slow on their own (up to ~1.7 s); start no loading work in them.
+        int settleFrames;
         public override void GameComponentUpdate()
         {
             if (Current.ProgramState != ProgramState.Playing || LongEventHandler.AnyEventNowOrWaiting) return;
+            if (settleFrames > 0) { settleFrames--; return; }
             if (jobs.Count == 0) { WindowMeshes.Background(); return; }
             var timer = Stopwatch.StartNew();
             do { if (!Step()) break; } while (jobs.Count > 0 && timer.Elapsed.TotalMilliseconds < 6);

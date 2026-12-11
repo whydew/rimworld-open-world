@@ -613,15 +613,6 @@ namespace OpenWorld
                 SelfTest.Check(info.Leftovers == 0, "chunks: reused slots were empty before loading/generating");
                 var stored = ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == GlobalGrid.Mod(markX, GlobalGrid.Current.CircumferenceChunks) && s.Z == markZ);
                 if (stored != null && !wasUnloaded) { frozenHash = stored.ContentHash(); wasUnloaded = true; SelfTest.Info($"chunks: frozen marked hash={frozenHash:X16} initial={initialHash:X16}"); }
-                if (wasUnloaded && stored == null && w.Owns(markX, markZ) && !wasReturned)
-                {
-                    // The returned fixture is near the west side, away from either wrap-edge row/column.
-                    w.RemoveWrapEdge();
-                    ulong returned = ChunkSnapshot.Capture(map, marked.Cells).ContentHash();
-                    SelfTest.Check(returned == frozenHash, $"chunks: frozen chunk hash matches on return ({frozenHash:X16}/{returned:X16})");
-                    SelfTest.Check(map.mapPawns.AllPawnsSpawned.Any(p => p.ThingID == animalId), $"chunks: same wild animal {animalId} returned");
-                    w.PlaceWrapEdge(); map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); wasReturned = true;
-                }
                 SelfTest.Check(info.Unloaded.All(t => !t.Spawned && !map.listerThings.AllThings.Contains(t)), "chunks: unloaded things absent from map listers");
                 SelfTest.Check(map.listerThings.AllThings.All(t => t.Spawned) && ((ThingOwner<Thing>)map.spawnedThings).InnerListForReading.All(t => t.Spawned), "chunks: no despawned things in listers");
                 SelfTest.Check(!map.reservationManager.ReservationsReadOnly.Any(r => r.Target.HasThing && info.Unloaded.Contains(r.Target.Thing)), "chunks: no reservations on unloaded things");
@@ -629,6 +620,16 @@ namespace OpenWorld
                 SelfTest.Check(info.Slots.SelectMany(r => r.Cells).All(c => !c.Walkable(map) || map.regionGrid.GetValidRegionAt(c) != null), "chunks: every walkable recycled cell has a valid region");
                 SelfTest.Check(w.EdgeWalls.Count == 1499 && w.EdgeWalls.All(t => t.Spawned && !t.Position.Walkable(map)), "chunks: wrap edge blocks every edge cell");
                 SelfTest.Check(info.Slots.SelectMany(r => r.Cells).Where(c => c.Walkable(map) && !map.fogGrid.IsFogged(c)).All(c => map.regionGrid.GetValidRegionAt(c) != null), "chunks: unfogged recycled ground has valid regions");
+            };
+            // Recycles are sliced over frames and the map ticks between steps, so compare right after the restore.
+            // The fixture is away from either wrap-edge line and the slot's own edge is sealed only after this hook.
+            Windows.Restored = (w, c) =>
+            {
+                if (!wasUnloaded || wasReturned || GlobalGrid.Mod(c.x, GlobalGrid.Current.CircumferenceChunks) != GlobalGrid.Mod(markX, GlobalGrid.Current.CircumferenceChunks) || c.z != markZ) return;
+                ulong returned = ChunkSnapshot.Capture(map, marked.Cells).ContentHash();
+                SelfTest.Check(returned == frozenHash, $"chunks: frozen chunk hash matches on return ({frozenHash:X16}/{returned:X16})");
+                SelfTest.Check(map.mapPawns.AllPawnsSpawned.Any(p => p.ThingID == animalId), $"chunks: same wild animal {animalId} returned");
+                wasReturned = true;
             };
             window.AutoMove = true;
             // The fixture sits 2 chunks east and unloads after ~10 chunks east; return over the same route, then both z directions.
@@ -665,7 +666,7 @@ namespace OpenWorld
             yield return () => !Loading.Busy;
             SelfTest.Check(window.OriginX == oldX && window.SpreadMessages > oldMessages && window.Owns(GlobalGrid.FloorDiv(stragglerChunk.x, 50), GlobalGrid.FloorDiv(stragglerChunk.z, 50)), "chunks: straggler stops x movement, shows message and remains loaded");
             foreach (var pawn in group) Teleport(pawn, window.LocalCell(anchor));
-            Window.AfterRecycle = null;
+            Window.AfterRecycle = null; Windows.Restored = null;
             window.AutoMove = false;
             double average = recycles.Average(r => r.TotalMs);
             SelfTest.Check(recycles.All(r => r.WorstStepMs <= 351), $"chunks: all {recycles.Count} completed jobs worst step <= 351 ms (max {recycles.Max(r => r.WorstStepMs):F1})");

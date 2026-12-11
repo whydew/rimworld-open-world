@@ -131,7 +131,7 @@ namespace OpenWorld
             if (Group.Any(p => p.Position.x == nextEast || p.Position.z == nextNorth)) { WarnSpread(); return null; }
             if (Loading.ForWindow(this)) return null;
             var info = new RecycleInfo { Dx = dx, Dz = dz };
-            Loading.Enqueue("recycle", this, RecycleSteps(dx, dz, leaving, info), (steps, worst) => { info.Steps = steps; info.WorstStepMs = worst; });
+            Loading.Enqueue("recycle", this, RecycleSteps(dx, dz, leaving, info), (steps, worst) => { info.Steps = steps; info.WorstStepMs = worst; AfterRecycle?.Invoke(this, info); });
             return info;
         }
         bool RecycleBlocked(List<IntVec3> leaving, int dx, int dz)
@@ -239,7 +239,6 @@ namespace OpenWorld
             }
             timer.Restart(); Recycles++; LastRecycle = info;
             Log.Message($"[OWTEST] perf recycle={Recycles} dx={dx} dz={dz} totalMs={info.TotalMs:F1} unloadMs={info.UnloadMs:F1} loadMs={info.LoadMs:F1} generateMs={info.GenerateMs:F1} thingsMoved={info.ThingsMoved} phases: edgeRemove={info.EdgeRemoveMs:F0} capture={info.CaptureMs:F0} edgePlace={info.EdgePlaceMs:F0} regions={info.RegionsMs:F0} fog={info.FogMs:F0} catchUp={info.CatchUpMs:F0}; generate: sample={Generator.PhaseMs[0] - genBefore[0]:F0} grids={Generator.PhaseMs[1] - genBefore[1]:F0} rock={Generator.PhaseMs[2] - genBefore[2]:F0} plants={Generator.PhaseMs[3] - genBefore[3]:F0} total={Generator.PhaseMs[4] - genBefore[4]:F0}; unload: meta={ChunkSnapshot.UnloadPhaseMs[0] - unloadBefore[0]:F0} jobs={ChunkSnapshot.UnloadPhaseMs[1] - unloadBefore[1]:F0} despawn={ChunkSnapshot.UnloadPhaseMs[2] - unloadBefore[2]:F0} clear={ChunkSnapshot.UnloadPhaseMs[3] - unloadBefore[3]:F0} steps={info.Steps} worstStepMs={info.WorstStepMs:F1}");
-            AfterRecycle?.Invoke(this, info);
             FinishStep(); yield return true;
         }
         public string DumpOwnership() => $"origin=({OriginX},{OriginZ}) snapshots={ChunkStore.Current.Snapshots.Count} recycles={Recycles} " +

@@ -31,6 +31,8 @@ namespace OpenWorld
             foreach (var step in WindowCreation.Steps(parent, center, w => { LastBuilt = w; created(w); })) yield return step;
         }
         // Recycle and window construction share the same restore/generate/settlement/finalize sequence.
+        // Self-test hook: a stored chunk was just restored and caught up, before anything ticks or its edge is sealed.
+        public static Action<Window, IntVec3> Restored;
         public static IEnumerable<bool> FillSlot(Window w, IntVec3 c, Window.RecycleInfo info = null)
         {
             if (!Live(w) || !w.InRange(c.x, c.z)) yield break;
@@ -53,6 +55,7 @@ namespace OpenWorld
                 if (info != null) info.RegionsMs += timer.Elapsed.TotalMilliseconds; timer.Restart();
                 CatchUp.Apply(w.map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick);
                 if (info != null) info.CatchUpMs += timer.Elapsed.TotalMilliseconds;
+                Restored?.Invoke(w, c);
             }
             else { w.map.fogGrid.Refog(rect); w.Generator.Generate(w.map, c.x, c.z, rect); if (info != null) info.GenerateMs += timer.Elapsed.TotalMilliseconds; }
             bool settlement = snapshot == null && !GlobalGrid.Current.IsPolar(c.z) && Settlements.Clearing(c.x, c.z, rect).HasValue;
