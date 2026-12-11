@@ -968,10 +968,22 @@ namespace OpenWorld
         }
         static List<ulong> LoadedHashes(Map map)
         {
-            var result = new List<ulong>();
-            var w = map.GetComponent<Window>();
-            foreach (var c in Windows.Addresses(w)) result.Add(ChunkSnapshot.Capture(map, w.SlotRect(c.x, c.z).Cells).ContentHash());
-            return result;
+            // Use vanilla's exact eligibility checks, including references from every map,
+            // without serializing the compressor grid or altering the map's saved state.
+            var original = Find.Maps.ToDictionary(m => m, m => m.compressor);
+            try
+            {
+                foreach (var m in Find.Maps)
+                {
+                    m.compressor = new MapFileCompressor(m) { compressibilityDecider = new CompressibilityDecider(m) };
+                    m.compressor.compressibilityDecider.DetermineReferences();
+                }
+                var result = new List<ulong>();
+                var w = map.GetComponent<Window>();
+                foreach (var c in Windows.Addresses(w)) result.Add(ChunkSnapshot.Capture(map, w.SlotRect(c.x, c.z).Cells).ContentHash(t => t.IsSaveCompressible()));
+                return result;
+            }
+            finally { foreach (var pair in original) pair.Key.compressor = pair.Value; }
         }
         static List<string> StoreHashes() => ChunkStore.Current.Snapshots.OrderBy(s => s.X).ThenBy(s => s.Z).Select(s => $"{s.X},{s.Z}:{s.UnloadTick}:{s.ContentHash():X16}").ToList();
 

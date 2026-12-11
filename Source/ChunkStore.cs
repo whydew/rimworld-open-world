@@ -87,8 +87,8 @@ namespace OpenWorld
             }
             Scribe_Collections.Look(ref Palette, "palette", LookMode.Value);
             DataExposeUtility.LookByteArray(ref Grids, "grids");
-            Scribe_Collections.Look(ref Things, "things", LookMode.Deep);
-            Scribe_Collections.Look(ref Designations, "designations", LookMode.Deep);
+            SnapshotSave.Look(ref Things, "things");
+            SnapshotSave.Look(ref Designations, "designations");
             Scribe_Collections.Look(ref Zones, "zones", LookMode.Deep);
             Scribe_Collections.Look(ref Areas, "areas", LookMode.Deep);
             Scribe_Collections.Look(ref Plans, "plans", LookMode.Deep);
@@ -478,22 +478,25 @@ namespace OpenWorld
             map.terrainGrid.Drawer.SetDirty(); map.fertilityGrid.Drawer.SetDirty(); map.roofGrid.Drawer.SetDirty(); map.mapTemperature.Drawer.SetDirty();
         }
 
-        public ulong ContentHash()
+        public ulong ContentHash(Func<Thing, bool> normalizeId = null)
         {
             ulong h = 14695981039346656037;
-            foreach (string line in ContentLines()) { foreach (char c in line) { h ^= c; h *= 1099511628211; } h ^= 255; h *= 1099511628211; }
+            foreach (string line in ContentLines(normalizeId)) { foreach (char c in line) { h ^= c; h *= 1099511628211; } h ^= 255; h *= 1099511628211; }
             return h;
         }
 
         /// <summary>The content compared by <see cref="ContentHash"/>, one line per item, for diagnosing mismatches.</summary>
-        public List<string> ContentLines()
+        public List<string> ContentLines(Func<Thing, bool> normalizeId = null)
         {
             var lines = new List<string>();
             var values = new int[Cells.Count * 8]; DataSerializeUtility.LoadInt(Grids, values.Length, (i, v) => values[i] = v);
             for (int n = 0; n < Cells.Count; n++)
                 lines.Add($"cell {Cells[n]} " + string.Join(",", Enumerable.Range(0, 8).Select(k => k < 6 && values[n * 8 + k] != 0 ? Palette[values[n * 8 + k] - 1] : values[n * 8 + k].ToString())));
-            foreach (var t in Things.OrderBy(t => t.thingIDNumber))
-                lines.Add($"thing {t.ThingID}:{t.def.defName}:{t.Position}:{t.Rotation.AsInt}:{t.stackCount}:{t.HitPoints}:{(t is Plant plant ? plant.Growth : 0)}");
+            var thingLines = Things.OrderBy(t => t.thingIDNumber).Select(t =>
+                $"thing {(normalizeId?.Invoke(t) == true ? "compressed" : t.ThingID)}:{t.def.defName}:{t.Position}:{t.Rotation.AsInt}:{t.stackCount}:{t.HitPoints}:{(t is Plant plant ? plant.Growth : 0)}");
+            // Vanilla regenerates IDs of unreferenced compressible map things on load.
+            // Sort their records independently of those IDs only for loaded-map comparisons.
+            lines.AddRange(normalizeId == null ? thingLines : thingLines.OrderBy(line => line, StringComparer.Ordinal));
             foreach (var d in Designations.OrderBy(d => d.def.defName).ThenBy(d => d.target.Cell.z).ThenBy(d => d.target.Cell.x)) lines.Add($"designation {d.def.defName}:{d.target.Cell}:{d.target.Thing?.ThingID}:{d.colorDef?.defName}");
             foreach (var m in Zones.OrderBy(m => m.Id)) lines.Add($"zone {m.Id}: " + string.Join(",", m.Cells));
             foreach (var m in Areas.OrderBy(m => m.Id)) lines.Add($"area {m.Id}: " + string.Join(",", m.Cells));
@@ -510,15 +513,6 @@ namespace OpenWorld
         public static bool Active => depth > 0;
         public SnapshotScope() { depth++; }
         public void Dispose() { depth--; }
-    }
-    [HarmonyPatch(typeof(CompressibilityDeciderUtility), nameof(CompressibilityDeciderUtility.IsSaveCompressible))]
-    static class Patch_SnapshotMapCompression
-    {
-        static bool Prefix(Thing t, ref bool __result)
-        {
-            if (t.Map?.GetComponent<Window>()?.Initialized != true) return true;
-            __result = false; return false;
-        }
     }
     [HarmonyPatch(typeof(GenConstruct), nameof(GenConstruct.GetAttachedBuildings))]
     static class Patch_SnapshotAttachments
