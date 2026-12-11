@@ -57,8 +57,13 @@ namespace OpenWorld
             }
             return more && job.Steps.Current;
         }
-        // The global grid is built lazily per World; build it under the load screen, not inside a resumed job step.
-        public override void LoadedGame() { var _ = GlobalGrid.Current; }
+        // Under the load screen: build the lazily cached global grid, and collect the previous game's heap
+        // (a 2 s blocking gen-2 collection otherwise lands in the first playable frame).
+        public override void LoadedGame()
+        {
+            var _ = GlobalGrid.Current;
+            GC.Collect();
+        }
         public override void GameComponentUpdate()
         {
             if (Current.ProgramState != ProgramState.Playing || LongEventHandler.AnyEventNowOrWaiting) return;

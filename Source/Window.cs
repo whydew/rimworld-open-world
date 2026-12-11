@@ -406,7 +406,14 @@ namespace OpenWorld
 
     public class OpenWorldMod : Mod
     {
-        public OpenWorldMod(ModContentPack content) : base(content) => new Harmony("matt.openworld").PatchAll(typeof(OpenWorldMod).Assembly);
+        public OpenWorldMod(ModContentPack content) : base(content)
+        {
+            new Harmony("matt.openworld").PatchAll(typeof(OpenWorldMod).Assembly);
+            // Window maps hold a ~4 GB managed heap; blocking gen-2 collections then pause for 1.5-2.2 s.
+            // Ask for background gen-2 collections instead (no effect if the runtime has concurrent GC disabled).
+            System.Runtime.GCSettings.LatencyMode = System.Runtime.GCLatencyMode.SustainedLowLatency;
+            Log.Message($"[OpenWorld] GC server={System.Runtime.GCSettings.IsServerGC} concurrent={AppContext.GetData("System.GC.Concurrent") ?? "default"} latency={System.Runtime.GCSettings.LatencyMode}");
+        }
     }
     public static class OpenWorldDebugActions
     {
