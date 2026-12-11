@@ -47,6 +47,7 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | 2026-12-10 | 7 | On window maps, once more than 12,000 cells change in one batch, path data is rebuilt in full (about 80 ms) instead of cell by cell (about 7 µs per cell). | `Source/PathDataBatch.cs` |
 | 2026-12-10 | 7 | All window maps share one ground-scatter point set, so the pebble and grass decoration layout repeats per 750² window. | `Source/WindowMeshes.cs` |
 | 2026-12-10 | 7 | The mod sets the process-wide GC latency mode to `SustainedLowLatency`, and forces a GC under the loading screen after a save loads. Without these, blocking gen-2 collections paused frames for 1.5–2.2 s on a heap of about 4 GB. | `Source/Window.cs`, `Source/Loading.cs` |
+| 2026-12-10 | 7 | After a save loads, loading jobs wait 5 playable frames. The first frame after a load is slow on its own (about 1.7 s, plus the old heap's GC). Those frames are not counted as loading hitches. | `Source/Loading.cs` |
 
 ## Decisions from review (2026-12-10)
 
