@@ -142,6 +142,12 @@ namespace OpenWorld
             // same bounded close steps before scheduling any new window work.
             var idle = Find.Maps.Select(m => m.GetComponent<Window>()).FirstOrDefault(w => w.Initialized && w.Idle);
             if (idle != null) { idle.Idle = false; idle.Building = false; Close(idle); return; }
+            // A colonist never stands in fog in vanilla. Older saves (and any missed reveal) heal here.
+            foreach (var w in All.Where(w => !w.Building && !w.Transferring))
+            {
+                var roots = w.Group.Select(p => p.Position).Where(c => w.map.fogGrid.IsFogged(c)).ToList();
+                if (roots.Count > 0) { Queue("reveal", w, FogReveal.Steps(w.map, roots)); return; }
+            }
             // A departed group can leave every remaining anchor behind. Shrink those clusters
             // before considering recycles, since the old ring no longer needs to follow them.
             foreach (var w in All.Where(w => !w.Fixed && !w.Building && LoaderOnly(w)))

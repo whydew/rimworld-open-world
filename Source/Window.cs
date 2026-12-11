@@ -384,7 +384,7 @@ namespace OpenWorld
                     BatchRemoval.Run(map, walls, () => { foreach (var wall in walls) if (wall.Spawned) wall.DeSpawn(); });
             EdgeWalls.RemoveAll(walls.Contains);
             for (int n = EdgeSlots.Count - 1; n >= 0; n--)
-                if (lifted.Contains(EdgeSlots[n])) { EdgeStashes[n].Restore(map); EdgeStashes.RemoveAt(n); EdgeSlots.RemoveAt(n); }
+                if (lifted.Contains(EdgeSlots[n])) { EdgeStashes[n].AdoptFog(map); EdgeStashes[n].Restore(map); EdgeStashes.RemoveAt(n); EdgeSlots.RemoveAt(n); }
             return lifted.ToList();
         }
         public void SealEdge(IEnumerable<int> slots)

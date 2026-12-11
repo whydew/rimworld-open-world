@@ -73,6 +73,7 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | 2026-12-11 | 12 | The mod is named "Open World", version 0.1.0, with a description that calls it an early prototype without save compatibility between versions. The `packageId` stays `matt.openworld`. | `About/About.xml` |
 | 2026-12-11 | 12 | The banner and icon are original flat art (title, chunk grid, road to the horizon) in teal and gold, with the subtitle "Walk to the horizon". | `About/Preview.png`, `About/ModIcon.png` |
 | 2026-12-11 | 12 | The README doubles as the Workshop page as-is (Markdown, to be converted to Steam BBCode when uploading). It doesn't cover adding the mod to an existing save, since the code doesn't define that case. | `README.md` |
+| 2026-12-11 | fix | On a window map, a room over 10,000 cells with at least 2,500 unroofed cells (one chunk of sky) uses outdoor temperature. Vanilla needs 25% unroofed, so a huge roofed cave with a large opening now counts as outdoors. | `Source/OutdoorRoom.cs` |
 
 ## Decisions from review (2026-12-10)
 
