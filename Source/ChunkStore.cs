@@ -13,6 +13,7 @@ namespace OpenWorld
     // Only unloaded chunks live here. Loaded things are owned and saved by the map, exactly once.
     public sealed class ChunkStore : GameComponent
     {
+        public HashSet<int> BuiltLandmarks = new HashSet<int>();
         public List<ChunkSnapshot> Snapshots = new List<ChunkSnapshot>();
         public ChunkStore(Game game) { }
         public static ChunkStore Current => CurrentGame.GetComponent<ChunkStore>();
@@ -29,7 +30,12 @@ namespace OpenWorld
             if (Snapshots.Any(s => s.X == CanonicalX(x) && s.Z == z)) throw new InvalidOperationException("Duplicate chunk snapshot");
             snapshot.X = CanonicalX(x); snapshot.Z = z; Snapshots.Add(snapshot);
         }
-        public override void ExposeData() => Scribe_Collections.Look(ref Snapshots, "openWorldChunks", LookMode.Deep);
+        public override void ExposeData()
+        {
+            Scribe_Collections.Look(ref Snapshots, "openWorldChunks", LookMode.Deep);
+            Scribe_Collections.Look(ref BuiltLandmarks, "builtLandmarks", LookMode.Value);
+            if (Scribe.mode == LoadSaveMode.PostLoadInit) BuiltLandmarks ??= new HashSet<int>();
+        }
     }
 
     public sealed class CellMembership : IExposable

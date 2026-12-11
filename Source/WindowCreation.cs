@@ -39,7 +39,7 @@ namespace OpenWorld
         }
         static bool AnySuspended(Thing thing) { SuspendedCached(null); return suspendedNow.Count > 0 && suspendedNow.Contains(thing.MapHeld); }
 
-        public static IEnumerable<bool> Steps(MapParent parent, IntVec3 center, int slots, bool fixedWindow, Action<Window> created)
+        public static IEnumerable<bool> Steps(MapParent parent, IntVec3 center, int slots, bool fixedWindow, Action<Window> created, bool landmarkScratch = false)
         {
             var map = new Map(); constructing.Add(map);
             map.uniqueID = Find.UniqueIDsManager.GetNextMapID(); map.generationTick = GenTicks.TicksGame;
@@ -60,15 +60,15 @@ namespace OpenWorld
             // Keep the map outside Find.Maps until every grid and component exists.
             Run("components", map.ConstructComponents); yield return true;
             Current.Game.AddMap(map);
-            foreach (var mutator in map.TileInfo.Mutators)
+            foreach (var mutator in map.TileInfo.Mutators.Where(_ => !landmarkScratch))
             { Run("mutator:" + mutator.defName, () => mutator.Worker?.Init(map)); yield return true; }
             Run("layout", () =>
             {
                 map.areaManager.AddStartingAreas(); map.weatherDecider.StartInitialWeather();
                 var w = map.GetComponent<Window>(); w.Slots = slots; w.Fixed = fixedWindow;
-                Windows.Generate(w, center);
+                Windows.Generate(w, center, !landmarkScratch);
             }); yield return true;
-            Run("scenario", () => Find.Scenario.PostMapGenerate(map)); yield return true;
+            if (!landmarkScratch) { Run("scenario", () => Find.Scenario.PostMapGenerate(map)); yield return true; }
             Run("pathCosts", map.pathing.RecalculateAllPerceivedPathCosts); yield return true;
             Run("cylinder", () => { if (!fixedWindow) Cylinder.Enable(map); }); yield return true;
             Run("emptyRegions", () =>
@@ -116,13 +116,14 @@ namespace OpenWorld
             Run("parent", parent.PostMapGenerate); yield return true;
             // OpenWorld_Chunks inherits the no-op GenStep.PostMapInitialized; no other steps run here.
             Run("music", () => Find.MusicManagerPlay.CheckTransitions());
-            constructing.Remove(map); Find.ColonistBar.MarkColonistsDirty();
+            if (!landmarkScratch) constructing.Remove(map); Find.ColonistBar.MarkColonistsDirty();
             created(map.GetComponent<Window>());
             if (SelfTest.Enabled) SelfTest.Check(IntVec3.Zero.GetExpectedRegionType(map) == RegionType.None,
                 "loading: fresh void shell has no air-exchange regions");
             Log.Message($"[OWTEST] perf windowCreate ms={total + Patch_LazyWindowMeshes.LastMilliseconds:F1} shell=0 steps={count + Patch_LazyWindowMeshes.LastSteps} worstStepMs={Math.Max(worst, Patch_LazyWindowMeshes.WorstMilliseconds):F1}");
             yield return true;
         }
+        public static void Forget(Map map) => constructing.Remove(map);
         public static void Publish(Window w)
         {
             w.Building = false; Find.ColonistBar.MarkColonistsDirty(); WorldOverlay.Invalidate();

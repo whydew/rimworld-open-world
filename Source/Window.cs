@@ -91,6 +91,7 @@ namespace OpenWorld
             if (!Initialized || Idle || Building) return;
             DriveWalk();
         }
+        public int ClimateWanted = -1;
         public void UpdateWindow()
         {
             if (Fixed || Idle || Building || Loading.ForWindow(this)) return;
@@ -237,6 +238,7 @@ namespace OpenWorld
                 info.RegionsMs += timer.Elapsed.TotalMilliseconds - regions;
                 FinishStep(); yield return true;
             }
+            timer.Restart(); Windows.FollowTile(this); FinishStep(); yield return true;
             foreach (var address in leaving)
             {
                 timer.Restart();
@@ -310,10 +312,15 @@ namespace OpenWorld
             Generator = new ChunkGenerator(grid);
             for (int z = OriginZ; z < OriginZ + Slots; z++)
                 for (int x = OriginX; x < OriginX + Slots; x++)
+                    foreach (var step in Landmarks.EnsureSteps(new IntVec3(x, 0, z))) { }
+            for (int z = OriginZ; z < OriginZ + Slots; z++)
+                for (int x = OriginX; x < OriginX + Slots; x++)
                 {
                     var slot = SlotOf(x, z); int index = slot.z * Slots + slot.x;
                     ChunkX[index] = x; ChunkZ[index] = z;
-                    Generator.Generate(map, x, z, SlotRect(x, z));
+                    var snapshot = ChunkStore.Current.Take(x, z);
+                    if (snapshot == null) Generator.Generate(map, x, z, SlotRect(x, z));
+                    else { snapshot.Rebase(SlotRect(x, z)); snapshot.Restore(map); }
                     foreach (var step in Settlements.Steps(map, x, z, SlotRect(x, z))) { }
                 }
             StartCell = LocalCell(new IntVec3((int)center.x, 0, (int)center.y));
@@ -331,6 +338,7 @@ namespace OpenWorld
                     map.roofGrid.SetRoof(cell, null);
                 }
             }
+            Windows.FollowTile(this);
             PlaceWrapEdge();
             MapGenerator.PlayerStartSpot = StartCell;
             Initialized = true;

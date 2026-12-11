@@ -64,6 +64,7 @@ namespace OpenWorld
                 w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return "foreignRegions"; yield break;
             }
             var timer = Stopwatch.StartNew();
+            foreach (var step in Landmarks.EnsureSteps(c)) yield return "landmark:" + step;
             var snapshot = ChunkStore.Current.Take(c.x, c.z);
             bool settlement = snapshot == null && !GlobalGrid.Current.IsPolar(c.z) && Settlements.Clearing(c.x, c.z, rect).HasValue;
             bool transferring = w.Transferring;
