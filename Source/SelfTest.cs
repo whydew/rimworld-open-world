@@ -199,8 +199,8 @@ namespace OpenWorld
             var grid = GlobalGrid.Current;
             var generator = window.Generator;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-            SelfTest.Check(Cylinder.On(map) && window.ChunkX.Count == 225 && window.ChunkZ.Count == 225,
-                "gen: torus enabled and all 225 slot owners recorded");
+            SelfTest.Check(Cylinder.On(map) && window.ChunkX.Count == window.Slots * window.Slots && window.ChunkZ.Count == window.Slots * window.Slots,
+                $"gen: torus enabled and all {window.Slots * window.Slots} slot owners recorded");
             foreach (int offset in new[] { 0, 3, 7, 14 })
             {
                 int x = window.OriginX + offset, z = window.OriginZ + offset;
@@ -321,7 +321,7 @@ namespace OpenWorld
             using (var process = Process.GetCurrentProcess())
             {
                 process.Refresh();
-                Log.Message($"[OWTEST] perf gen idleSeconds={idle.Elapsed.TotalSeconds:F1} tps={(Find.TickManager.TicksGame - ticks0) / idle.Elapsed.TotalSeconds:F0} msPerTick={tickTimes.Average():F2} fps={(Time.frameCount - frames0) / idle.Elapsed.TotalSeconds:F0} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={process.PrivateMemorySize64 / 1048576} workingSetMB={process.WorkingSet64 / 1048576} mapGenS={SelfTest.MapGenSeconds:F2} thingsPerChunk={map.listerThings.AllThings.Count / 225f:F1} plants={map.listerThings.ThingsInGroup(ThingRequestGroup.Plant).Count} pawns={map.mapPawns.AllPawnsSpawnedCount} biome={map.Biome.defName}");
+                Log.Message($"[OWTEST] perf gen idleSeconds={idle.Elapsed.TotalSeconds:F1} tps={(Find.TickManager.TicksGame - ticks0) / idle.Elapsed.TotalSeconds:F0} msPerTick={tickTimes.Average():F2} fps={(Time.frameCount - frames0) / idle.Elapsed.TotalSeconds:F0} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={process.PrivateMemorySize64 / 1048576} workingSetMB={process.WorkingSet64 / 1048576} mapGenS={SelfTest.MapGenSeconds:F2} thingsPerChunk={map.listerThings.AllThings.Count / (float)(window.Slots * window.Slots):F1} plants={map.listerThings.ThingsInGroup(ThingRequestGroup.Plant).Count} pawns={map.mapPawns.AllPawnsSpawnedCount} biome={map.Biome.defName}");
             }
             SelfTest.Check(Find.TickManager.TicksGame > ticks0, "gen: simulation advanced during 30 seconds idle");
             SelfTest.Check(SelfTest.Errors == 0, $"gen: no errors logged ({SelfTest.Errors})");
@@ -714,7 +714,7 @@ namespace OpenWorld
                 if (direction.Item1 == -1) foreach (var wait in Screenshot("chunks_returned", center, 35)) yield return wait;
             }
             SelfTest.Check(wasUnloaded && wasReturned && recycles.Count >= 9, $"chunks: marked chunk unloaded/returned over {recycles.Count} recycles");
-            // Straggler: leave a drafted colonist six chunks west, spread the rest six chunks east.
+            // Straggler: leave a drafted colonist `spread` chunks west, walk the rest as far east.
             window.AutoMove = false;
             // Wildlife can down a walker (then another carries it) during the long dense-forest walk.
             foreach (var p in group.Where(p => !p.Spawned)) SelfTest.Info($"chunks: {p.LabelShort} not spawned (dead={p.Dead} downed={p.Downed} held={p.ParentHolder})");
@@ -723,12 +723,13 @@ namespace OpenWorld
             var straggler = group.Last();
             var anchor = window.GlobalCell(group[0].Position);
             anchor = new IntVec3(GlobalGrid.FloorDiv(anchor.x, 50) * 50 + 25, 0, GlobalGrid.FloorDiv(anchor.z, 50) * 50 + 25);
-            Teleport(straggler, window.LocalCell(anchor + new IntVec3(-300, 0, 0)));
+            int spread = (window.Slots - 1) / 2 - 1; // 6 chunks in a 15-chunk window; the walk makes the span exceed Windows.SpreadLimit
+            Teleport(straggler, window.LocalCell(anchor + new IntVec3(-spread * 50, 0, 0)));
             var stragglerChunk = window.GlobalCell(straggler.Position);
             foreach (var pawn in group.Where(p => p != straggler)) Teleport(pawn, window.LocalCell(anchor));
             int oldMessages = window.SpreadMessages;
             window.AutoMove = true;
-            window.WalkGroup(1, 0, 6, group.Where(p => p != straggler));
+            window.WalkGroup(1, 0, spread, group.Where(p => p != straggler));
             yield return Until(() => { KeepAlive(group); return !window.Walking && !Loading.Busy; });
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             window.AutoMove = false;
@@ -1006,7 +1007,7 @@ namespace OpenWorld
             if (!SelfTest.Check(window.Initialized, "recycle: start window")) yield break;
             window.AutoMove = false;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-            SelfTest.Info($"recycle: biome={map.Biome.defName} thingsPerChunk={map.listerThings.AllThings.Count / 225f:F1}");
+            SelfTest.Info($"recycle: biome={map.Biome.defName} thingsPerChunk={map.listerThings.AllThings.Count / (float)(window.Slots * window.Slots):F1}");
             var all = new List<Window.RecycleInfo>();
             SelfTest.Check(FogFrontier(map) == 0, $"recycle: start window has no fog frontier ({FogFrontier(map)})");
             foreach (var (dx, dz) in new[] { (1, 0), (1, 0), (1, 0), (-1, 0), (-1, 0), (-1, 0), (0, 1), (0, 1), (0, 1), (0, -1), (0, -1), (0, -1) })

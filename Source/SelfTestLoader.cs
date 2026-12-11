@@ -84,7 +84,7 @@ namespace OpenWorld
                 SelfTest.Check(loader != null && remote.Fixed && remote.Slots == 3 && remote.Recycles == 0 && remote.map.Size == new IntVec3(150, 1, 150) && remote.Group.Count == 0 && remote.Owns(home.x, home.z) && ownership.SequenceEqual(Windows.All.Select(w => w.DumpOwnership())) && shapes.SequenceEqual(Windows.All.Select(w => (w.Slots, w.Fixed))), "loader: loader, groupless window and ownership survive save/load");
                 SelfTest.Check(loaded.SequenceEqual(Windows.All.SelectMany(w => LoadedHashes(w.map))) && stored.SequenceEqual(StoreHashes()), "loader: every loaded and stored chunk hash survives save/load"); LoaderInvariant("loaded");
                 var fixedMap = remote.map;
-                main.WalkGroup(-1, 0, 5, group);
+                main.WalkGroup(-1, 0, Windows.LinkDistance, group); // back to 1 chunk east of the loader
                 var mergeWait = Stopwatch.StartNew();
                 yield return Until(() =>
                 {

@@ -91,7 +91,7 @@ namespace OpenWorld
             {
                 // A narrow, flat test lane across each physical map seam. Leave the rest of the window intact.
                 int along = north ? pawn.Position.x : pawn.Position.z;
-                along = Mathf.Clamp(along, 40, 710);
+                along = Mathf.Clamp(along, 40, map.Size.x - 40);
                 IntVec3 C(int across, int side) => Cylinder.Wrap(north
                     ? new IntVec3(along + side, 0, across) : new IntVec3(across, 0, along + side));
                 for (int across = -35; across <= 35; across++)
@@ -126,7 +126,7 @@ namespace OpenWorld
                     previous = now;
                     int before = north ? previousCell.z : previousCell.x;
                     int after = north ? pawn.Position.z : pawn.Position.x;
-                    crossed |= before > 700 && after < 50;
+                    crossed |= before > map.Size.x - 50 && after < 50;
                     previousCell = pawn.Position;
                     if (pawn.Position == target || pawn.Dead || timer.Elapsed.TotalSeconds > 60) return true;
                     Find.TickManager.CurTimeSpeed = TimeSpeed.Ultrafast;
