@@ -76,7 +76,7 @@ namespace OpenWorld.Perf
         }
 
         /// <summary>Bytes of native allocations Waylith's allocator still tracks (Unity.Collections and similar); -1 if unknown.</summary>
-        static long TrackedNativeBytes()
+        public static long TrackedNativeBytes()
         {
             try
             {
@@ -87,6 +87,24 @@ namespace OpenWorld.Perf
                 return total;
             }
             catch { return -1; }
+        }
+
+        static string NativeByFrame()
+        {
+            try
+            {
+                var type = Type.GetType("Waylith.Runtime.NativeAllocationRuntime, Waylith");
+                var table = (System.Collections.IDictionary)type.GetField("Allocations", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
+                var buckets = new SortedDictionary<int, (long bytes, int count)>();
+                lock (table) foreach (var record in table.Values)
+                {
+                    long size = (long)record.GetType().GetProperty("Size").GetValue(record);
+                    int frame = (int)record.GetType().GetProperty("FrameAllocated").GetValue(record) / 500 * 500;
+                    buckets.TryGetValue(frame, out var b); buckets[frame] = (b.bytes + size, b.count + 1);
+                }
+                return string.Join(" ", buckets.Where(p => p.Value.bytes > 20 << 20).Select(p => string.Format(CultureInfo.InvariantCulture, "{0}:{1:F0}MB/{2}", p.Key, p.Value.bytes / 1048576d, p.Value.count)));
+            }
+            catch (Exception e) { return e.GetType().Name; }
         }
 
         public static IEnumerable<Func<bool>> Summary(string mode)
@@ -130,7 +148,7 @@ namespace OpenWorld.Perf
             }
 
             var gcInfo = GC.GetGCMemoryInfo(GCKind.Any);
-            Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf nativeTracked MB={0:F1}", TrackedNativeBytes() / 1048576d));
+            Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf nativeTracked MB={0:F1} frame={1} byFrame={2}", TrackedNativeBytes() / 1048576d, Time.frameCount, NativeByFrame()));
             Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf memory gcMB={0:F1} privateMB={1:F1} gcCommittedMB={2:F1} gcFragmentedMB={3:F1} gcHeapMB={4:F1}",
                 gcMB, privateMB, gcInfo.TotalCommittedBytes / 1048576d, gcInfo.FragmentedBytes / 1048576d, gcInfo.HeapSizeBytes / 1048576d));
             string save = "OpenWorld_perf_" + mode;

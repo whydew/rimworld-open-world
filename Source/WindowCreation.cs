@@ -41,6 +41,7 @@ namespace OpenWorld
 
         public static IEnumerable<bool> Steps(MapParent parent, IntVec3 center, int slots, bool fixedWindow, Action<Window> created, bool landmarkScratch = false)
         {
+            long nativeBefore = Perf.PerfProbe.TrackedNativeBytes();
             var map = new Map(); constructing.Add(map);
             map.uniqueID = Find.UniqueIDsManager.GetNextMapID(); map.generationTick = GenTicks.TicksGame;
             map.events = new MapEvents(map); map.info.Size = new IntVec3(slots * 50, 1, slots * 50); map.info.parent = parent;
@@ -120,7 +121,7 @@ namespace OpenWorld
             created(map.GetComponent<Window>());
             if (SelfTest.Enabled) SelfTest.Check(IntVec3.Zero.GetExpectedRegionType(map) == RegionType.None,
                 "loading: fresh void shell has no air-exchange regions");
-            Log.Message($"[OWTEST] perf windowCreate ms={total + Patch_LazyWindowMeshes.LastMilliseconds:F1} shell=0 steps={count + Patch_LazyWindowMeshes.LastSteps} worstStepMs={Math.Max(worst, Patch_LazyWindowMeshes.WorstMilliseconds):F1}");
+            Log.Message($"[OWTEST] perf windowCreate ms={total + Patch_LazyWindowMeshes.LastMilliseconds:F1} shell=0 steps={count + Patch_LazyWindowMeshes.LastSteps} worstStepMs={Math.Max(worst, Patch_LazyWindowMeshes.WorstMilliseconds):F1} id={map.uniqueID} nativeAddedMB={(Perf.PerfProbe.TrackedNativeBytes() - nativeBefore) / 1048576d:F1}");
             yield return true;
         }
         public static void Forget(Map map) => constructing.Remove(map);

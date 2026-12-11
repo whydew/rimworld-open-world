@@ -46,8 +46,10 @@ namespace OpenWorld
                     Log.Message($"[OWTEST] perf removedMap {m.uniqueID} holds pawn {p.ThingID} spawned={p.Spawned} dead={p.Dead} worldPawn={Find.WorldPawns.Contains(p)} faction={p.Faction}");
         }
 
-        static void Postfix(Map map)
+        static void Prefix(out long __state) => __state = Perf.PerfProbe.TrackedNativeBytes();
+        static void Postfix(Map map, long __state)
         {
+            Log.Message($"[OWTEST] perf mapRemoved id={map.uniqueID} nativeFreedMB={(__state - Perf.PerfProbe.TrackedNativeBytes()) / 1048576d:F1} nativeMB={Perf.PerfProbe.TrackedNativeBytes() / 1048576d:F1} frame={UnityEngine.Time.frameCount}");
             removed.Add((map.uniqueID, new System.WeakReference<Map>(map)));
             studiableThings(Find.StudyManager).Remove(map);
             if (Windows.LastBuilt?.map == map) Windows.LastBuilt = null;
