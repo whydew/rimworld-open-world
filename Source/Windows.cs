@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using HarmonyLib;
 using LudeonTK;
 using RimWorld;
 using RimWorld.Planet;
@@ -172,7 +173,7 @@ namespace OpenWorld
             }
             return result;
         }
-        public static void Generate(Window w, IntVec3 center)
+        public static void Generate(Window w, IntVec3 center, bool followTile = true)
         {
             var timer = Stopwatch.StartNew();
             w.LazyMeshes = !w.Idle;
@@ -190,7 +191,33 @@ namespace OpenWorld
             w.StartCell = w.SlotRect(center.x, center.z).CenterCell; w.Initialized = true;
             w.map.fogGrid.Refog(new CellRect(0, 0, w.Size, w.Size));
             if (!WindowCreation.Constructing(w.map)) { if (!w.Fixed) Cylinder.Enable(w.map); MapGenerator.PlayerStartSpot = w.StartCell; }
+            if (followTile) FollowTile(w);
             w.GenerationMilliseconds = timer.Elapsed.TotalMilliseconds;
+        }
+        public override void LoadedGame()
+        {
+            foreach (var w in Find.Maps.Select(m => m.GetComponent<Window>()).Where(w => w.Initialized)) FollowTile(w);
+        }
+        static readonly AccessTools.FieldRef<MapPlantGrowthRateCalculator, bool> growthDirty =
+            AccessTools.FieldRefAccess<MapPlantGrowthRateCalculator, bool>("dirty");
+        public static void FollowTile(Window w)
+        {
+            var wanted = GlobalGrid.Current.TileAtChunk(w.Center.x, w.Center.z);
+            if (w.ClimateWanted == wanted) return;
+            w.ClimateWanted = wanted;
+            var old = w.map.Tile;
+            if (old == wanted) return;
+            var tile = FreeTile(wanted, w.map.Parent);
+            if (old == tile) return;
+            var biome = w.map.Biome;
+            w.map.info.parent.Tile = tile;
+            // BuildFor changes the tile but only recomputes cached seasons when dirty (vanilla 1.7).
+            growthDirty(w.map.plantGrowthRateCalculator) = true;
+            w.map.plantGrowthRateCalculator.BuildFor(w.map);
+            if (w.map.MixedBiomeComp != null) w.map.MixedBiomeComp.biomeGrid = null;
+            if (biome != w.map.Biome) w.map.weatherDecider.StartNextWeather();
+            WorldOverlay.Invalidate();
+            Log.Message($"[OWTEST] climate map={w.map.uniqueID} tile={old}->{tile} biome={w.map.Biome.defName} outdoorTemp={w.map.mapTemperature.OutdoorTemp:F1}");
         }
         static IntVec3 Center(IEnumerable<IntVec3> chunks)
         {
@@ -198,14 +225,15 @@ namespace OpenWorld
             return new IntVec3(GlobalGrid.FloorDiv(cells.Min(c => c.x) + cells.Max(c => c.x), 2), 0,
                 GlobalGrid.FloorDiv(cells.Min(c => c.z) + cells.Max(c => c.z), 2));
         }
-        static PlanetTile FreeTile(PlanetTile wanted)
+        public static PlanetTile FreeTile(PlanetTile wanted, MapParent owner = null)
         {
             var queue = new Queue<PlanetTile>(); var seen = new HashSet<PlanetTile>();
             queue.Enqueue(wanted); seen.Add(wanted); var neighbours = new List<PlanetTile>();
             while (queue.Count > 0)
             {
                 var tile = queue.Dequeue();
-                if (Current.Game.FindMap(tile) == null && Find.WorldObjects.MapParentAt(tile) == null)
+                if ((Current.Game.FindMap(tile) == null || Current.Game.FindMap(tile).Parent == owner) &&
+                    (Find.WorldObjects.MapParentAt(tile) == null || Find.WorldObjects.MapParentAt(tile) == owner))
                 {
                     if (tile != wanted) Log.Message($"[OpenWorld] window parent tile {wanted} occupied; using {tile}");
                     return tile;

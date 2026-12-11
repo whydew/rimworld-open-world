@@ -13,6 +13,7 @@ namespace OpenWorld
     // Only unloaded chunks live here. Loaded things are owned and saved by the map, exactly once.
     public sealed class ChunkStore : GameComponent
     {
+        public HashSet<int> BuiltLandmarks = new HashSet<int>();
         public List<ChunkSnapshot> Snapshots = new List<ChunkSnapshot>();
         public ChunkStore(Game game) { }
         public static ChunkStore Current => CurrentGame.GetComponent<ChunkStore>();
@@ -29,7 +30,12 @@ namespace OpenWorld
             if (Snapshots.Any(s => s.X == CanonicalX(x) && s.Z == z)) throw new InvalidOperationException("Duplicate chunk snapshot");
             snapshot.X = CanonicalX(x); snapshot.Z = z; Snapshots.Add(snapshot);
         }
-        public override void ExposeData() => Scribe_Collections.Look(ref Snapshots, "openWorldChunks", LookMode.Deep);
+        public override void ExposeData()
+        {
+            Scribe_Collections.Look(ref Snapshots, "openWorldChunks", LookMode.Deep);
+            Scribe_Collections.Look(ref BuiltLandmarks, "builtLandmarks", LookMode.Value);
+            if (Scribe.mode == LoadSaveMode.PostLoadInit) BuiltLandmarks ??= new HashSet<int>();
+        }
     }
 
     public sealed class CellMembership : IExposable
@@ -545,19 +551,32 @@ namespace OpenWorld
         static void BaseDespawn(Building instance, DestroyMode mode) => throw new NotImplementedException("Harmony reverse patch");
     }
 
-    // Odyssey's tracker can keep a body whose cell count outlived its cells (a cell remapped to another body without
-    // decrementing the old one). Removing that body's last root cell then throws in First(); treat such a body as empty.
+    // Vanilla RemoveCellFromExistingBody, two changes on window maps:
+    // - A removed root moves to a neighbour in the same body. Vanilla scans bodiesByCell.Keys, which also walks every
+    //   slot already freed, so clearing a large ocean chunk by chunk grew to ~0.8 s per chunk.
+    // - Odyssey can keep a body whose cell count outlived its cells (a cell remapped to another body without
+    //   decrementing the old one); a body with no cells left is dropped instead of throwing in First().
     [HarmonyLib.HarmonyPatch(typeof(RimWorld.WaterBodyTracker), "RemoveCellFromExistingBody")]
     static class Patch_StaleWaterBody
     {
-        static void Prefix(IntVec3 c, Map ___map, Dictionary<IntVec3, WaterBody> ___bodiesByCell)
+        static bool Prefix(IntVec3 c, Map ___map, Dictionary<IntVec3, WaterBody> ___bodiesByCell, List<WaterBody> ___bodies)
         {
-            if (!Windows.IsWindow(___map) || c.GetWaterBodyType(___map) != WaterBodyType.None || !___bodiesByCell.TryGetValue(c, out var body)) return;
-            if (body.rootCell == c && body.CellCount > 1 && !___bodiesByCell.Any(kv => kv.Value == body && kv.Key != c))
+            if (!Windows.IsWindow(___map)) return true;
+            if (c.GetZone(___map) is Zone_Fishing fishing) fishing.RemoveCell(c);
+            if (c.GetWaterBodyType(___map) != WaterBodyType.None || !___bodiesByCell.TryGetValue(c, out var body)) return false;
+            ___bodiesByCell.Remove(c); body.cells.Remove(c); body.CellCount--;
+            if (body.CellCount <= 0 || body.cells.Count == 0)
             {
-                Log.Message($"[OpenWorld] stale water body at {c} (count {body.CellCount}); dropping it");
-                body.CellCount = 1;
+                if (body.CellCount > 0) Log.Message($"[OpenWorld] stale water body at {c} (count {body.CellCount + 1}); dropping it");
+                ___bodies.Remove(body);
             }
+            else if (body.rootCell == c)
+            {
+                var root = IntVec3.Invalid;
+                foreach (var d in GenAdj.CardinalDirections) if (body.cells.Contains(c + d)) { root = c + d; break; }
+                body.rootCell = root.IsValid ? root : body.cells.First();
+            }
+            return false;
         }
     }
 }

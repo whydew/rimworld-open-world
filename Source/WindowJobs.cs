@@ -64,6 +64,7 @@ namespace OpenWorld
                 w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return "foreignRegions"; yield break;
             }
             var timer = Stopwatch.StartNew();
+            foreach (var step in Landmarks.EnsureSteps(c)) yield return "landmark:" + step;
             var snapshot = ChunkStore.Current.Take(c.x, c.z);
             bool settlement = snapshot == null && !GlobalGrid.Current.IsPolar(c.z) && Settlements.Clearing(c.x, c.z, rect).HasValue;
             bool transferring = w.Transferring;
@@ -240,12 +241,15 @@ namespace OpenWorld
             from.Transferring = true;
             try
             {
-                var lifted = from.LiftEdge(new[] { from.SlotIndex(c.x, c.z) }); yield return true;
-                var snapshot = ChunkSnapshot.Capture(from.map, from.SlotRect(c.x, c.z).Cells);
-                ChunkSnapshot.UnloadMany(from.map, new[] { snapshot }); ChunkStore.Current.Put(c.x, c.z, snapshot);
-                from.MakeForeign(c.x, c.z); from.Pending.Add(from.SlotIndex(c.x, c.z)); yield return true;
-                from.SealEdge(lifted); yield return true;
-                from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return true;
+                var timer = Stopwatch.StartNew();
+                void Slow(string phase) { if (timer.Elapsed.TotalMilliseconds > 75) Log.Message($"[OWTEST] perf evacuateStep chunk={c} phase={phase} ms={timer.Elapsed.TotalMilliseconds:F1}"); }
+                var lifted = from.LiftEdge(new[] { from.SlotIndex(c.x, c.z) }); Slow("lift"); yield return true;
+                timer.Restart(); var snapshot = ChunkSnapshot.Capture(from.map, from.SlotRect(c.x, c.z).Cells); Slow("capture");
+                timer.Restart(); var phases = (double[])ChunkSnapshot.UnloadPhaseMs.Clone(); ChunkSnapshot.UnloadMany(from.map, new[] { snapshot }); ChunkStore.Current.Put(c.x, c.z, snapshot);
+                Slow($"unload meta={ChunkSnapshot.UnloadPhaseMs[0] - phases[0]:F0} jobs={ChunkSnapshot.UnloadPhaseMs[1] - phases[1]:F0} despawn={ChunkSnapshot.UnloadPhaseMs[2] - phases[2]:F0} clear={ChunkSnapshot.UnloadPhaseMs[3] - phases[3]:F0} things={snapshot.Things.Count}");
+                timer.Restart(); from.MakeForeign(c.x, c.z); from.Pending.Add(from.SlotIndex(c.x, c.z)); Slow("foreign"); yield return true;
+                timer.Restart(); from.SealEdge(lifted); Slow("seal"); yield return true;
+                timer.Restart(); from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Slow("regions"); yield return true;
             }
             finally { from.Transferring = transferring; }
         }

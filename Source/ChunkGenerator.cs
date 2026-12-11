@@ -135,10 +135,10 @@ namespace OpenWorld
             return Vector2.Distance(point, link.a + t * delta);
         }
 
-        TerrainDef TerrainAt(int x, int z, int tile, ThingDef rock, float elevation, out bool clearRock)
+        TerrainDef TerrainAt(int x, int z, int tile, ThingDef rock, float elevation, out bool clearRock, float? suppliedFertility = null)
         {
             var data = Find.WorldGrid[tile]; var biome = data.PrimaryBiome;
-            float fertility = Fertility(x, z);
+            float fertility = suppliedFertility ?? Fertility(x, z);
             clearRock = data.WaterCovered;
             TerrainDef terrain = TerrainThreshold.TerrainAtValue(biome.terrainsByFertility, fertility) ?? TerrainDefOf.Sand;
             foreach (var patch in biome.terrainPatchMakers)
@@ -195,8 +195,8 @@ namespace OpenWorld
             return terrain;
         }
 
-        // Caller owns removing old contents. No global map state or generation buffers are required here.
-        public void Generate(Map map, int cx, int cz, CellRect rect)
+        // Caller owns removing old contents. Only the landmark terrain pass reads generation buffers.
+        public void Generate(Map map, int cx, int cz, CellRect rect, bool landmarkTerrain = false, bool landmarkThings = false)
         {
             if (rect.Width != GlobalGrid.ChunkSize || rect.Height != GlobalGrid.ChunkSize) throw new ArgumentException("Chunk rect must be 50x50");
             var timer = Stopwatch.StartNew();
@@ -218,23 +218,32 @@ namespace OpenWorld
                     int tile = grid.TileAtCell(x + (RandomAt(x, z, 30) - 0.5f) * 8, z + (RandomAt(x, z, 31) - 0.5f) * 8);
                     var data = Find.WorldGrid[tile]; var biome = data.PrimaryBiome;
                     var rock = RockAt(tile, x, z);
-                    float elevation = Elevation(x, z);
+                    float elevation = landmarkTerrain ? MapGenerator.Elevation[cell] : Elevation(x, z);
                     bool polar = grid.IsPolar(cz), clearRock;
                     bool settlement = clearing.HasValue && clearing.Value.Contains(cell);
-                    TerrainDef terrain = TerrainAt(x, z, tile, rock, elevation, out clearRock);
+                    TerrainDef terrain = TerrainAt(x, z, tile, rock, elevation, out clearRock, landmarkTerrain ? MapGenerator.Fertility[cell] : null);
                     if (polar) terrain = TerrainDefOf.Ice;
                     if (sampledTiles.Add(tile)) allowed.UnionWith(TerrainsFor(tile));
                     if (polar) allowed.Add(TerrainDefOf.Ice);
                     // A recycled rect can still have a foundation or temporary terrain over its old floor.
                     PhaseMs[0] += Lap();
-                    if (map.terrainGrid.TempTerrainAt(cell) != null) map.terrainGrid.RemoveTempTerrain(cell, false, true);
-                    if (map.terrainGrid.FoundationAt(cell) != null) map.terrainGrid.RemoveFoundation(cell, false);
-                    if (terrain.layerable || terrain.isFoundation) map.terrainGrid.SetTerrain(cell, TerrainDefOf.Sand);
-                    map.terrainGrid.SetTerrain(cell, terrain);
-                    map.roofGrid.SetRoof(cell, polar ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.798f ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.728f ? RoofDefOf.RoofRockThin : null);
-                    map.snowGrid.SetDepth(cell, polar ? 1f : 0f);
-                    PhaseMs[1] += Lap();
-                    if (polar || (!settlement && !clearRock && elevation > 0.7f)) { GenSpawn.Spawn(rock, cell, map); PhaseMs[2] += Lap(); continue; }
+                    if (!landmarkThings)
+                    {
+                        if (map.terrainGrid.TempTerrainAt(cell) != null) map.terrainGrid.RemoveTempTerrain(cell, false, true);
+                        if (map.terrainGrid.FoundationAt(cell) != null) map.terrainGrid.RemoveFoundation(cell, false);
+                        if (terrain.layerable || terrain.isFoundation) map.terrainGrid.SetTerrain(cell, TerrainDefOf.Sand);
+                        map.terrainGrid.SetTerrain(cell, terrain);
+                        map.roofGrid.SetRoof(cell, polar ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.798f ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.728f ? RoofDefOf.RoofRockThin : null);
+                        map.snowGrid.SetDepth(cell, polar ? 1f : 0f);
+                        PhaseMs[1] += Lap();
+                        if (polar || (!settlement && !clearRock && elevation > 0.7f)) { GenSpawn.Spawn(rock, cell, map); PhaseMs[2] += Lap(); continue; }
+                    }
+                    if (landmarkTerrain) continue;
+                    if (landmarkThings)
+                    {
+                        terrain = cell.GetTerrain(map);
+                        if (cell.GetEdifice(map) != null || terrain.IsWater) continue;
+                    }
                     if (!settlement && !terrain.passability.Equals(Traversability.Impassable) && terrain.fertility > 0 && !cell.Roofed(map) && Rand.Value < biome.plantDensity * data.PlantDensityFactor * terrain.fertility)
                     {
                         // As vanilla CanEverPlantAt (chunks are never polluted): a wild plant off its terrain tags or pollution dies, and each death scans whole-map lists.
@@ -253,7 +262,7 @@ namespace OpenWorld
                     }
                 }
                 PhaseMs[3] += Lap();
-                if (!grid.IsPolar(cz)) { GenerateOre(map, rect, canonicalX, cz); GenerateAnimals(map, rect, canonicalX, cz); }
+                if (!landmarkTerrain && !grid.IsPolar(cz)) { GenerateOre(map, rect, canonicalX, cz); GenerateAnimals(map, rect, canonicalX, cz); }
             }
             finally { Rand.PopState(); }
             PhaseMs[4] += timer.Elapsed.TotalMilliseconds;

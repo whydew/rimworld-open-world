@@ -88,6 +88,7 @@ namespace OpenWorld
                     "player" => SelfTestPlayer.Run(),
                     "windows" => SelfTestScripts.ManyWindows(),
                     "travel" => SelfTestScripts.Travel(),
+                    "fidelity" => SelfTestScripts.Fidelity(),
                     "loader" => SelfTestScripts.Loader(),
                     "chunks" => SelfTestScripts.Chunks(),
                     "recycle" => SelfTestScripts.RecyclePerf(),
@@ -177,8 +178,10 @@ namespace OpenWorld
                 var rect = window.SlotRect(cx, cz);
                 var dominant = rect.Cells.GroupBy(c => c.GetTerrain(map)).OrderByDescending(g => g.Count()).First().Key;
                 var key = new IntVec3(cx, 0, cz);
-                SelfTest.Check(generator.AllowedTerrains[key].Contains(dominant),
+                if (generator.AllowedTerrains.TryGetValue(key, out var palette)) SelfTest.Check(palette.Contains(dominant),
                     $"gen: slot ({index % window.Slots},{index / window.Slots}) chunk ({cx},{cz}) dominant {dominant.defName} is in sampled biome terrain/rock/road palette");
+                else SelfTest.Check(ChunkStore.Current.BuiltLandmarks.Any(t => Landmarks.Area(t).Any(c => Windows.Distance(c, key) == 0)),
+                    $"gen: chunk ({cx},{cz}) restored from a built landmark area");
                 // Look near the centre, so the close-up isn't dominated by the wrap edge. Keep the border cell nearest the start.
                 if (Math.Abs(cx - (window.Center.x)) <= 4 && Math.Abs(cz - (window.Center.z)) <= 4)
                     foreach (var c in rect)
@@ -215,10 +218,13 @@ namespace OpenWorld
                 Math.Abs(generator.Fertility(0, 1000) - generator.Fertility(grid.CircumferenceCells, 1000)) < 0.00001f,
                 "gen: elevation and fertility also join at planetary longitude wrap");
 
-            // Reuse a non-central, non-edge slot as scratch. Compare to its hash captured before simulation.
-            int testX = window.OriginX + 2, testZ = window.OriginZ + 2;
+            // Reuse a plain non-central, non-edge slot; landmark snapshots are verified by fidelity.
+            var address = new IntVec3(window.OriginX + 2, 0, window.OriginZ + 2);
+            if (!generator.InitialHashes.ContainsKey(address))
+                address = generator.InitialHashes.Keys.First(c => c.x >= window.OriginX + 2 && c.x <= window.OriginX + window.Slots - 3 &&
+                    c.z >= window.OriginZ + 2 && c.z <= window.OriginZ + window.Slots - 3 && Windows.Distance(c, window.Center) > 1);
+            int testX = address.x, testZ = address.z;
             var scratch = window.SlotRect(testX, testZ);
-            var address = new IntVec3(testX, 0, testZ);
             ulong first = generator.InitialHashes[address];
             foreach (var t in map.listerThings.AllThings.Where(t => scratch.Contains(t.Position)).ToList()) t.Destroy(DestroyMode.Vanish);
             generator.Generate(map, testX, testZ, scratch);

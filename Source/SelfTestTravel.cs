@@ -12,15 +12,15 @@ namespace OpenWorld
 {
     public static partial class SelfTestScripts
     {
-        static void TravelInvariant(string step)
+        static void TravelInvariant(string step, string prefix = "travel")
         {
             string errors = Windows.CheckOwnership();
-            SelfTest.Check(errors.Length == 0, "travel: " + step + " ownership " + (errors.Length == 0 ? "OK" : errors));
+            SelfTest.Check(errors.Length == 0, prefix + ": " + step + " ownership " + (errors.Length == 0 ? "OK" : errors));
             foreach (var w in Windows.All)
             {
-                SelfTest.Check(w.EdgeWalls.Count == 1499 && w.EdgeWalls.All(t => t.Spawned && !t.Position.Walkable(w.map)), "travel: " + step + " wrap edge intact");
-                SelfTest.Check(w.Group.All(p => !w.map.fogGrid.IsFogged(p.Position) && p.Position.GetRegion(w.map) != null && p.Position.GetRoom(w.map) != null), "travel: " + step + " travellers have fog, regions and rooms");
-                SelfTest.Check(w.map.mapPawns.AllPawnsSpawned.All(p => p.CurJob == null || new[] { p.CurJob.targetA, p.CurJob.targetB, p.CurJob.targetC }.All(t => !t.HasThing || !t.Thing.Spawned || t.Thing.Map == w.map)), "travel: " + step + " jobs have no foreign spawned targets");
+                SelfTest.Check(w.EdgeWalls.Count == 1499 && w.EdgeWalls.All(t => t.Spawned && !t.Position.Walkable(w.map)), prefix + ": " + step + " wrap edge intact");
+                SelfTest.Check(w.Group.All(p => !w.map.fogGrid.IsFogged(p.Position) && p.Position.GetRegion(w.map) != null && p.Position.GetRoom(w.map) != null), prefix + ": " + step + " travellers have fog, regions and rooms");
+                SelfTest.Check(w.map.mapPawns.AllPawnsSpawned.All(p => p.CurJob == null || new[] { p.CurJob.targetA, p.CurJob.targetB, p.CurJob.targetC }.All(t => !t.HasThing || !t.Thing.Spawned || t.Thing.Map == w.map)), prefix + ": " + step + " jobs have no foreign spawned targets");
             }
         }
         // A 1x1 door's rotation is redrawn from its walls every frame (Building_Door.DoorPreDraw), so it is not compared.

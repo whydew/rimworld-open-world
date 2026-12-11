@@ -122,7 +122,7 @@ namespace OpenWorld.Perf
             var hitch = hitches.OrderByDescending(p => p.Value.Worst).FirstOrDefault();
             Log.Message(string.Format(CultureInfo.InvariantCulture,
                 "[OWTEST] perf summary mode={0} biome={1} seed={2} size={3} maps={4} things={5} fps={6:F1} worstFrameMs={7:F2} runWorstFrameMs={8:F2} tps={9:F1} msPerTick={10:F2} gcMB={11:F1} privateMB={12:F1} workingSetMB={13:F1} saveMB={14:F2} saveS={15:F2} loadS={16:F2} hitchWorstFrameMs={17:F2} hitchOp={18}",
-                mode, map.Biome.defName, Find.World.info.seedString, map.Size.x, Find.Maps.Count,
+                mode, Find.WorldGrid[Find.GameInfo.startingTile].PrimaryBiome.defName, Find.World.info.seedString, map.Size.x, Find.Maps.Count,
                 Find.Maps.Sum(m => m.listerThings.AllThings.Count), fps, worst, RunWorstFrameMs,
                 tps, msPerTick, gcMB, privateMB, workingSetMB, saveMB, saveS, loadS, hitch.Value?.Worst ?? 0, hitch.Key ?? "none"));
         }

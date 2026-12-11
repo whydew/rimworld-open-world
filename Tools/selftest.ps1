@@ -5,6 +5,7 @@
 #
 # Modes: baseline (vanilla map with shared FPS, TPS, memory and save/load probe),
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
+#        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
 #        travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
 #        windows (split, ownership handovers, two-window recycle/save/load, merge, twins and perf),
 #        chunks (four-direction recycling, exact snapshots, straggler rule, save/load and perf),
