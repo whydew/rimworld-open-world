@@ -56,6 +56,22 @@ namespace OpenWorld
             LastMilliseconds = total;
         }
     }
+    // Vanilla caches blue-noise scatter points per map seed, so each new 750x750 window paid ~3 s on its first
+    // terrain section. Every window has the same size, so all of them share one point set (built during the first load).
+    [HarmonyPatch(typeof(SectionLayer_TerrainScatter), "GetScatPoints")]
+    static class Patch_SharedScatterPoints
+    {
+        static readonly Dictionary<(int, IntVec3), List<IntVec3>> shared = new Dictionary<(int, IntVec3), List<IntVec3>>();
+        static bool Prefix(Map map, ref List<IntVec3> __result)
+        {
+            if (map.GetComponent<Window>() == null) return true;
+            return !shared.TryGetValue((Find.World.info.Seed, map.Size), out __result);
+        }
+        static void Postfix(Map map, List<IntVec3> __result)
+        {
+            if (map.GetComponent<Window>() != null) shared[(Find.World.info.Seed, map.Size)] = __result;
+        }
+    }
     // Match wild-plant generation: defer the room-dependent leafless check until the plant's long tick.
     [HarmonyPatch(typeof(RimWorld.Plant), "CheckMakeLeafless")]
     static class Patch_SettlementPlantRooms { static bool Prefix() => !Settlements.Generating; }
