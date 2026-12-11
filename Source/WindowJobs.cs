@@ -19,13 +19,6 @@ namespace OpenWorld
             => Loading.Enqueue(op, owner, steps);
         static IEnumerable<bool> Create(IntVec3 center, Action<Window> created, int slots = Window.RingSlots, bool fixedWindow = false)
         {
-            var shell = fixedWindow ? null : Find.Maps.Select(m => m.GetComponent<Window>()).FirstOrDefault(w => w.Idle);
-            if (shell != null)
-            {
-                var timer = Stopwatch.StartNew(); Generate(shell, center); LastBuilt = shell; created(shell);
-                Log.Message($"[OWTEST] perf windowCreate ms={timer.Elapsed.TotalMilliseconds:F1} shell=1 layoutMs={shell.GenerationMilliseconds:F1}");
-                yield return true; yield break;
-            }
             var parent = (MapParent)WorldObjectMaker.MakeWorldObject(DefDatabase<WorldObjectDef>.GetNamed("OpenWorld_Window"));
             parent.Tile = FreeTile(GlobalGrid.Current.TileAtChunk(center.x, center.z)); parent.SetFaction(Faction.OfPlayer); Find.WorldObjects.Add(parent);
             foreach (var step in WindowCreation.Steps(parent, center, slots, fixedWindow, w => { LastBuilt = w; created(w); })) yield return step;
@@ -311,24 +304,23 @@ namespace OpenWorld
                     foreach (var step in FillSlot(w, c)) yield return step;
                 w.Building = false; yield break;
             }
-            // Foreign slots can still have wrap walls; remove these in bounded batches before disposal/reuse.
+            // Foreign slots can still have wrap walls; remove these in bounded batches before disposal.
             foreach (int slot in w.EdgeSlots.ToList()) { Perf.PerfProbe.Hitch("close"); w.LiftEdge(new[] { slot }); w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return true; }
             var next = All.FirstOrDefault(other => other != w && !other.Building);
-            if (!Start(w) && next != null)
+            if (next != null)
             { Perf.PerfProbe.Hitch("close"); ChunkSnapshot.RewriteStore(w.map, next.map); yield return true; }
             if (!Live(w) || Anchors(w).Count > 0) yield break;
             Perf.PerfProbe.Hitch("close"); var viewed = Find.CurrentMap == w.map;
             if (viewed && next != null) Current.Game.CurrentMap = next.map;
-            if (Start(w)) { w.Idle = true; w.Building = false; w.Pending.UnionWith(Enumerable.Range(0, w.Slots * w.Slots)); }
-            else
-            {
-                w.Building = true; // no rendering, ticking or background mesh work while releasing meshes
-                foreach (var step in WindowMeshes.Release(w.map)) yield return step;
-                var timer = Stopwatch.StartNew();
-                var parent = w.map.Parent; Cylinder.Disable(w.map); Current.Game.DeinitAndRemoveMap(w.map, false);
-                Log.Message($"[OWTEST] perf windowDispose phase=deinit ms={timer.Elapsed.TotalMilliseconds:F1}");
-                if (!parent.Destroyed) parent.Destroy();
-            }
+            w.Building = true; // no rendering, ticking or background mesh work while releasing meshes
+            foreach (var step in WindowMeshes.Release(w.map)) yield return step;
+            var timer = Stopwatch.StartNew();
+            // Vanilla settlements can remain world objects without a map. Keep the player's start
+            // settlement, but release its full map just like every other empty window.
+            bool start = Start(w);
+            var parent = w.map.Parent; Cylinder.Disable(w.map); Current.Game.DeinitAndRemoveMap(w.map, false);
+            Log.Message($"[OWTEST] perf windowDispose phase=deinit ms={timer.Elapsed.TotalMilliseconds:F1}");
+            if (!start && !parent.Destroyed) parent.Destroy();
             WorldOverlay.Invalidate(); yield return true;
         }
         public static void Relocate(Window w, IntVec3 arrivalChunk, Destination destination = null)
