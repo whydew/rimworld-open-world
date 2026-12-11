@@ -35,3 +35,16 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | 2026-12-10 | 5 | Chunk loader: a 1×1 building (100 steel, 4 components, no power, no research). It is an anchor of its window like a colonist; 6+ chunks from every colonist it splits into a groupless window (a whole 750² map), which merges back when colonists return and closes when the loader is gone. Fast travel splits loaders off first. No cap on loaders. | `Defs/ChunkLoader.xml`, `Source/Windows.cs` |
 | 2026-12-10 | 5 | A window with no colonists and no loader closes (chunks stored), except the start map, which always survives. | `Source/Windows.cs` |
 | 2026-12-10 | 5 | Self-tests keep away raids on except `catchup`, which asserts exact catch-up numbers. | `Source/SelfTest.cs` |
+
+## Decisions from review (2026-12-10)
+
+| Topic | Decision |
+|---|---|
+| Fast travel cost | Keep it instant and free. |
+| Window cap / memory | No total cap. Groupless chunk-loader windows use a small map, not 750². |
+| Hitches (split, fast travel, settlement gen) | Loading must be seamless, so the player never notices it. Pre-generate chunks and windows in the background, spread over many frames, before they're needed. |
+| Away raids | Keep the paper rule. Add an on/off toggle and odds and damage sliders in mod settings. |
+| Relocated window climate | The climate updates to the tile the group traveled to. |
+| Catch-up scope | Add wild plant regrowth, snow and weather, power grids, and player animal hunger. |
+| Landmarks | Run the vanilla tile mutators when a landmark's chunk first generates. |
+| Performance target | Performance must match vanilla RimWorld with no mods: the same TPS, frame time, memory and save/load time. Every self-test's `[OWTEST] perf` lines are compared against a vanilla baseline. |
