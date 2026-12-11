@@ -264,12 +264,26 @@ namespace OpenWorld
 
         public void Restore(Map map, bool metadata = true)
         {
-            using var scope = new SnapshotScope();
-            RemapMembership(map); RemapBills(map);
-            RestoreGrids(map);
-            using (new SnapshotScope())
-                foreach (var t in Things.OrderBy(t => t is Building ? 0 : t.def.category == ThingCategory.Item ? 2 : 1))
+            foreach (var step in RestoreSteps(map, metadata)) { }
+        }
+
+        // Caller must suspend the map until the last batch, catch-up and edge sealing finish.
+        // Never retain SnapshotScope across a yield: its patches are process-wide.
+        public IEnumerable<string> RestoreSteps(Map map, bool metadata = true)
+        {
+            using (new SnapshotScope()) { RemapMembership(map); RemapBills(map); }
+            yield return "remap";
+            using (new SnapshotScope()) RestoreGrids(map);
+            yield return "grids";
+            var things = Things.OrderBy(t => t is Building ? 0 : t.def.category == ThingCategory.Item ? 2 : 1).ToList();
+            int next = 0;
+            while (next < things.Count)
+            {
+                var timer = System.Diagnostics.Stopwatch.StartNew(); int count = 0;
+                using (new SnapshotScope())
+                do
                 {
+                    var t = things[next++];
                     var rotation = t.Rotation; var position = t.Position;
                     bool randomRotation = t.def.randomizeRotationOnSpawn;
                     try
@@ -282,8 +296,18 @@ namespace OpenWorld
                     }
                     finally { t.def.randomizeRotationOnSpawn = randomRotation; }
                 }
+                while (next < things.Count && ++count < 32 && timer.Elapsed.TotalMilliseconds < 4);
+                yield return "things";
+            }
             // SpawnSetup clears snow beneath edifices; restore the exact saved grid afterwards.
-            RestoreGrids(map);
+            using (new SnapshotScope()) RestoreGrids(map);
+            yield return "gridsFinal";
+            using (new SnapshotScope()) RestoreMetadata(map, metadata);
+            yield return "metadata";
+        }
+
+        void RestoreMetadata(Map map, bool metadata)
+        {
             if (metadata)
             {
                 foreach (var d in Designations) map.designationManager.AddDesignation(d);

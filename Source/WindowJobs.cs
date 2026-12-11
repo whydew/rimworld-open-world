@@ -35,6 +35,24 @@ namespace OpenWorld
         public static Action<Window, IntVec3> Restored;
         public static IEnumerable<bool> FillSlot(Window w, IntVec3 c, Window.RecycleInfo info = null)
         {
+            double worst = 0, total = 0; int count = 0; string worstPhase = "none";
+            using var steps = FillSlotSteps(w, c, info).GetEnumerator();
+            while (true)
+            {
+                if (!Live(w)) yield break;
+                var timer = Stopwatch.StartNew(); bool more = steps.MoveNext();
+                double ms = timer.Elapsed.TotalMilliseconds; total += ms;
+                string phase = more ? steps.Current : "finish";
+                if (ms > worst) { worst = ms; worstPhase = phase; }
+                if (ms > 75) Log.Message($"[OWTEST] perf fillPhase chunk={c} phase={phase} ms={ms:F1}");
+                if (!more) break;
+                count++; yield return true;
+            }
+            // Report every fill, including restored home chunks and outer-ring generation.
+            Log.Message($"[OWTEST] perf fill chunk={c} steps={count} ms={total:F1} worstStepMs={worst:F1} worstPhase={worstPhase}");
+        }
+        static IEnumerable<string> FillSlotSteps(Window w, IntVec3 c, Window.RecycleInfo info)
+        {
             if (!Live(w) || !w.InRange(c.x, c.z)) yield break;
             w.Generator ??= new ChunkGenerator(GlobalGrid.Current);
             int slot = w.SlotIndex(c.x, c.z); var rect = GlobalGrid.SlotRect(c.x, c.z);
@@ -42,33 +60,70 @@ namespace OpenWorld
             if (foreign)
             {
                 w.Pending.Remove(slot); w.SealEdge(new[] { slot });
-                w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return true; yield break;
+                yield return "foreignSeal";
+                w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return "foreignRegions"; yield break;
             }
             var timer = Stopwatch.StartNew();
             var snapshot = ChunkStore.Current.Take(c.x, c.z);
-            if (snapshot != null)
-            {
-                snapshot.Rebase(rect); snapshot.Restore(w.map); Settlements.Defend(w.map, c);
-                if (info != null) { info.LoadMs += timer.Elapsed.TotalMilliseconds; info.ThingsMoved += snapshot.Things.Count; }
-                timer.Restart();
-                w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-                if (info != null) info.RegionsMs += timer.Elapsed.TotalMilliseconds; timer.Restart();
-                CatchUp.Apply(w.map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick);
-                if (info != null) info.CatchUpMs += timer.Elapsed.TotalMilliseconds;
-                Restored?.Invoke(w, c);
-            }
-            else { w.map.fogGrid.Refog(rect); w.Generator.Generate(w.map, c.x, c.z, rect); if (info != null) info.GenerateMs += timer.Elapsed.TotalMilliseconds; }
             bool settlement = snapshot == null && !GlobalGrid.Current.IsPolar(c.z) && Settlements.Clearing(c.x, c.z, rect).HasValue;
-            timer.Restart();
-            w.SetOwned(c.x, c.z, true); w.Pending.Remove(slot); w.SealEdge(new[] { slot });
-            if (settlement) w.Pending.Add(slot);
-            if (info != null) info.EdgePlaceMs += timer.Elapsed.TotalMilliseconds; timer.Restart();
-            w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-            if (info != null) info.RegionsMs += timer.Elapsed.TotalMilliseconds;
-            yield return true; // a fill must yield even when no fog frontier is exposed
+            bool transferring = w.Transferring;
+            // Terrain and things become real over several frames. Suspend simulation and map updates
+            // until ownership, the wrap edge and regions are complete; pending also blocks pawn entry.
+            w.Transferring = true; w.Pending.Add(slot);
+            try
+            {
+                if (snapshot != null)
+                {
+                    snapshot.Rebase(rect);
+                    if (info != null) info.LoadMs += timer.Elapsed.TotalMilliseconds;
+                    yield return "rebase";
+                    using (var restore = snapshot.RestoreSteps(w.map).GetEnumerator())
+                        while (true)
+                        {
+                            timer.Restart(); bool more = restore.MoveNext();
+                            if (info != null) info.LoadMs += timer.Elapsed.TotalMilliseconds;
+                            if (!more) break;
+                            yield return "restore:" + restore.Current;
+                        }
+                    if (SelfTest.Enabled) SelfTest.Check(w.Transferring && w.Pending.Contains(slot) && !w.Owns(c.x, c.z),
+                        "loading: staged restore stayed suspended, pending and unowned");
+                    timer.Restart(); Settlements.Defend(w.map, c);
+                    if (info != null) { info.LoadMs += timer.Elapsed.TotalMilliseconds; info.ThingsMoved += snapshot.Things.Count; }
+                    yield return "defend";
+                    timer.Restart(); w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                    if (info != null) info.RegionsMs += timer.Elapsed.TotalMilliseconds;
+                    yield return "restoreRegions";
+                    timer.Restart(); CatchUp.Apply(w.map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick);
+                    if (info != null) info.CatchUpMs += timer.Elapsed.TotalMilliseconds;
+                    yield return "catchup";
+                    // Exact round-trip checks run before sealing stashes any edge contents.
+                    Restored?.Invoke(w, c);
+                    yield return "restoredHook";
+                }
+                else
+                {
+                    timer.Restart(); w.map.fogGrid.Refog(rect); w.Generator.Generate(w.map, c.x, c.z, rect);
+                    if (info != null) info.GenerateMs += timer.Elapsed.TotalMilliseconds;
+                    yield return "generate";
+                }
+                w.SetOwned(c.x, c.z, true); w.Pending.Remove(slot);
+                using (var seal = w.SealEdgeSteps(new[] { slot }).GetEnumerator())
+                    while (true)
+                    {
+                        timer.Restart(); bool more = seal.MoveNext();
+                        if (info != null) info.EdgePlaceMs += timer.Elapsed.TotalMilliseconds;
+                        if (!more) break;
+                        yield return seal.Current;
+                    }
+                if (settlement) w.Pending.Add(slot);
+                timer.Restart(); w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                if (info != null) info.RegionsMs += timer.Elapsed.TotalMilliseconds;
+                yield return "regions";
+            }
+            finally { w.Transferring = transferring; }
             if (!settlement)
             {
-                foreach (var step in RevealSlot(w, c, info)) yield return step;
+                foreach (var step in RevealSlot(w, c, info)) yield return "fog";
                 yield break;
             }
             using (var generation = Settlements.Steps(w.map, c.x, c.z, rect).GetEnumerator())
@@ -76,11 +131,11 @@ namespace OpenWorld
                 {
                     timer.Restart(); if (!generation.MoveNext()) break;
                     if (info != null) info.GenerateMs += timer.Elapsed.TotalMilliseconds;
-                    yield return generation.Current;
+                    yield return "settlement";
                 }
             if (!Live(w)) yield break;
             w.Pending.Remove(slot);
-            foreach (var step in RevealSlot(w, c, info)) yield return step;
+            foreach (var step in RevealSlot(w, c, info)) yield return "fog";
         }
         static IEnumerable<bool> RevealSlot(Window w, IntVec3 c, Window.RecycleInfo info)
         {

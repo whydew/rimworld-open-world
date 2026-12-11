@@ -227,6 +227,9 @@ namespace OpenWorld
             foreach (var w in windows)
                 foreach (var c in Addresses(w).Where(c => !w.Owns(c.x, c.z)))
                 {
+                    // Staged fills own nothing yet, but may contain restored grids/things while
+                    // the entire map is suspended. Ordinary pending foreign slots must stay void.
+                    if (w.Transferring && w.Pending.Contains(w.SlotIndex(c.x, c.z))) continue;
                     var bad = GlobalGrid.SlotRect(c.x, c.z).Cells.Where(cell => cell.Walkable(w.map) || cell.GetThingList(w.map).Any(t => !w.EdgeWalls.Contains(t))).DefaultIfEmpty(IntVec3.Invalid).First();
                     if (bad.IsValid)
                         errors.Add($"map {w.map.uniqueID} foreign {c}: cell {bad} {bad.GetTerrain(w.map).defName} holds [{string.Join(",", bad.GetThingList(w.map).Select(t => $"{t.ThingID}@{t.Position}"))}]");

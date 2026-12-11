@@ -138,7 +138,9 @@ namespace OpenWorld
         {
             static bool Prefix(Map __instance)
             {
-                return !Hidden(__instance);
+                // A staged restore must not run the automatic region rebuild, lord update or draw
+                // between its terrain and thing batches.
+                return !Suspended(__instance);
             }
         }
         [HarmonyPatch(typeof(Thing), nameof(Thing.DoTick))]

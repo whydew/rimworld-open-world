@@ -370,14 +370,27 @@ namespace OpenWorld
         }
         public void SealEdge(IEnumerable<int> slots)
         {
+            foreach (var step in SealEdgeSteps(slots)) { }
+        }
+        // Staged callers keep the map suspended until all walls and regions are ready.
+        public IEnumerable<string> SealEdgeSteps(IEnumerable<int> slots)
+        {
             foreach (int slot in slots.Distinct())
             {
                 if (Pending.Contains(slot) || EdgeSlots.Contains(slot)) continue;
                 var cells = EdgeCells(slot).ToList(); if (cells.Count == 0) continue;
-                var stash = ChunkSnapshot.Capture(map, cells, intersecting: true); stash.Unload(map);
+                var stash = ChunkSnapshot.Capture(map, cells, intersecting: true);
+                yield return "edgeCapture";
+                stash.Unload(map);
+                yield return "edgeUnload";
                 EdgeSlots.Add(slot); EdgeStashes.Add(stash);
-                using (new SnapshotScope())
-                    foreach (var c in cells) EdgeWalls.Add(GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), c, map));
+                for (int start = 0; start < cells.Count; start += 16)
+                {
+                    using (new SnapshotScope())
+                        for (int n = start; n < Math.Min(start + 16, cells.Count); n++)
+                            EdgeWalls.Add(GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), cells[n], map));
+                    yield return "edgeWalls";
+                }
             }
         }
         public void RemoveWrapEdge() => LiftEdge(EdgeSlots.ToList());
