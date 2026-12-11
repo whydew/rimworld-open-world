@@ -23,14 +23,14 @@ namespace OpenWorld
         public static void Refresh()
         {
             var layer = Current; if (layer == null) return;
-            string next = string.Join(";", Windows.All.Select(w => $"{w.map.uniqueID}:{w.OriginX}:{w.OriginZ}:{w.Recycles}" + string.Join(",", w.Group.Select(p => Windows.Chunk(w, p))))) + ";" + ChunkStore.Current.Snapshots.Count + ";" + Destinations.Current.Entries.Count(d => d.Discovered);
+            string next = string.Join(";", Windows.All.Where(w => !w.Building).Select(w => $"{w.map.uniqueID}:{w.OriginX}:{w.OriginZ}:{w.Recycles}" + string.Join(",", w.Group.Select(p => Windows.Chunk(w, p))))) + ";" + ChunkStore.Current.Snapshots.Count + ";" + Destinations.Current.Entries.Count(d => d.Discovered);
             if (next != layer.state) { layer.state = next; layer.SetDirty(); }
         }
         public override IEnumerable Regenerate()
         {
             foreach (var item in base.Regenerate()) yield return item;
             if (Verse.Current.Game == null || Windows.All.Count == 0) yield break;
-            var grid = GlobalGrid.Current; var windows = Windows.All; Destinations.Current.Ensure();
+            var grid = GlobalGrid.Current; var windows = Windows.All.Where(w => !w.Building).ToList(); Destinations.Current.Ensure();
             var loaded = windows.SelectMany(w => Windows.Addresses(w).Where(c => w.Owns(c.x, c.z))).ToList();
             var explored = loaded.Concat(ChunkStore.Current.Snapshots.Select(s => new IntVec3(s.X, 0, s.Z))).Select(c => grid.TileAtChunk(c.x, c.z)).ToHashSet();
             var ranges = windows.SelectMany(Windows.Addresses).Select(c => grid.TileAtChunk(c.x, c.z)).ToHashSet();

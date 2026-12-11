@@ -600,6 +600,8 @@ namespace OpenWorld
             ulong initialHash = before.ContentHash();
             // Verify the exact freshly marked state synchronously, before normal ecology changes it.
             before.Unload(map); before.Restore(map);
+            SelfTest.Check(before.Things.OfType<Pawn>().All(p => p.Spawned && p.pather.nextCell == p.Position && p.flight != null),
+                "chunks: restored pawns initialize path and flight trackers at their current cells");
             SelfTest.Check(initialHash == ChunkSnapshot.Capture(map, marked.Cells).ContentHash(), $"chunks: marked fixture immediate exact round trip hash={initialHash:X16}");
             foreach (var wait in Screenshot("chunks_marked", center, 35)) yield return wait;
             var recycles = new List<Window.RecycleInfo>();

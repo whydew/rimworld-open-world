@@ -39,14 +39,20 @@ namespace OpenWorld
         static Func<bool> WindowTicks(int count)
         {
             int target = Find.TickManager.TicksGame + count;
-            return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return Find.TickManager.TicksGame >= target && !Loading.Busy; });
+            return Until(() =>
+            {
+                KeepAlive(Windows.All.SelectMany(w => w.Group).ToList());
+                // A recycle can finish at the tick target; the manager still needs its next 30-tick pass.
+                if (Loading.Busy) { target = Math.Max(target, Find.TickManager.TicksGame + 31); return false; }
+                return Find.TickManager.TicksGame >= target;
+            });
         }
         static void WindowTeleport(Pawn pawn, IntVec3 chunk)
         {
             var w = pawn.Map.GetComponent<Window>(); var c = GlobalGrid.SlotRect(chunk.x, chunk.z).CenterCell;
             ClearFixture(pawn.Map, CellRect.CenteredOn(c, 12));
             pawn.Map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Teleport(pawn, c);
-            FloodFillerFog.FloodUnfog(c, pawn.Map); // as if it had walked there; save/load reveals around pawns
+            foreach (var p in w.Group) FloodFillerFog.FloodUnfog(p.Position, pawn.Map); // later fixture clears may refog earlier teleports
         }
         public static IEnumerable<Func<bool>> ManyWindows()
         {

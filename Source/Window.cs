@@ -14,7 +14,7 @@ namespace OpenWorld
     public sealed class Window : MapComponent
     {
         public int OriginX, OriginZ;
-        public bool Initialized, Idle, Building, LazyMeshes;
+        public bool Initialized, Idle, Building, LazyMeshes, Transferring;
         public List<bool> Owned = new List<bool>();
         public List<int> ChunkX = new List<int>(), ChunkZ = new List<int>();
         public ChunkGenerator Generator;
@@ -148,25 +148,28 @@ namespace OpenWorld
                 }
                 timer.Restart();
                 var rect = GlobalGrid.SlotRect(address.x, address.z); info.Slots.Add(rect);
-                var receiver = Windows.All.FirstOrDefault(w => w != this && w.InRange(address.x, address.z));
+                var receiver = Windows.All.FirstOrDefault(w => w != this && !w.Building && w.InRange(address.x, address.z));
+                if (receiver != null && Owns(address.x, address.z))
+                {
+                    Pending.Add(SlotIndex(address.x, address.z));
+                    foreach (var step in Handover.MoveSteps(this, receiver, new List<IntVec3> { address }))
+                    { FinishStep(); yield return step; timer.Restart(); }
+                    continue;
+                }
                 double phase = timer.Elapsed.TotalMilliseconds;
                 var lifted = LiftEdge(new[] { SlotIndex(address.x, address.z) });
                 info.EdgeRemoveMs += timer.Elapsed.TotalMilliseconds - phase;
                 Pending.Add(SlotIndex(address.x, address.z));
                 if (Owns(address.x, address.z))
                 {
-                    if (receiver != null) Handover.Move(this, receiver, new List<IntVec3> { address });
-                    else
-                    {
-                        phase = timer.Elapsed.TotalMilliseconds;
-                        var snapshot = ChunkSnapshot.Capture(map, rect.Cells);
-                        info.CaptureMs += timer.Elapsed.TotalMilliseconds - phase;
-                        ChunkSnapshot.UnloadMany(map, new[] { snapshot });
-                        info.Leftovers += rect.Cells.SelectMany(c => c.GetThingList(map)).Distinct().Count(t => rect.Contains(t.Position));
-                        ChunkStore.Current.Put(address.x, address.z, snapshot);
-                        info.Unloaded.AddRange(snapshot.Things); info.ThingsMoved += snapshot.Things.Count;
-                        info.UnloadMs += timer.Elapsed.TotalMilliseconds - phase;
-                    }
+                    phase = timer.Elapsed.TotalMilliseconds;
+                    var snapshot = ChunkSnapshot.Capture(map, rect.Cells);
+                    info.CaptureMs += timer.Elapsed.TotalMilliseconds - phase;
+                    ChunkSnapshot.UnloadMany(map, new[] { snapshot });
+                    info.Leftovers += rect.Cells.SelectMany(c => c.GetThingList(map)).Distinct().Count(t => rect.Contains(t.Position));
+                    ChunkStore.Current.Put(address.x, address.z, snapshot);
+                    info.Unloaded.AddRange(snapshot.Things); info.ThingsMoved += snapshot.Things.Count;
+                    info.UnloadMs += timer.Elapsed.TotalMilliseconds - phase;
                 }
                 MakeForeign(address.x, address.z);
                 SealEdge(lifted); phase = timer.Elapsed.TotalMilliseconds;

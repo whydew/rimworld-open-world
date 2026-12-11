@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using HarmonyLib;
 using Verse;
@@ -9,6 +10,8 @@ namespace OpenWorld
     static class Patch_LazyWindowMeshes
     {
         public static double LastMilliseconds;
+        public static double WorstMilliseconds;
+        public static int LastSteps;
         static readonly AccessTools.FieldRef<MapDrawer, Map> map = AccessTools.FieldRefAccess<MapDrawer, Map>("map");
         static readonly AccessTools.FieldRef<MapDrawer, Section[,]> sections = AccessTools.FieldRefAccess<MapDrawer, Section[,]>("sections");
         static readonly Action<MapDrawer> initialize = AccessTools.MethodDelegate<Action<MapDrawer>>(AccessTools.Method(typeof(MapDrawer), "EnsureGlobalLayersInitialized"));
@@ -16,13 +19,31 @@ namespace OpenWorld
         {
             var m = map(__instance);
             if (!m.GetComponent<Window>().LazyMeshes) return true;
-            m.GetComponent<Window>().LazyMeshes = false; var timer = Stopwatch.StartNew();
-            initialize(__instance);
+            foreach (var step in Steps(m)) { }
+            return false;
+        }
+        public static IEnumerable<bool> Steps(Map m)
+        {
+            var drawer = m.mapDrawer;
+            m.GetComponent<Window>().LazyMeshes = false;
+            var timer = Stopwatch.StartNew(); double total = 0;
+            WorstMilliseconds = 0; LastSteps = 0;
+            void Lap()
+            {
+                double ms = timer.Elapsed.TotalMilliseconds; total += ms; WorstMilliseconds = Math.Max(WorstMilliseconds, ms); LastSteps++;
+            }
+            initialize(drawer);
             int width = (m.Size.x + Section.Size - 1) / Section.Size, height = (m.Size.z + Section.Size - 1) / Section.Size;
-            var grid = sections(__instance) ?? (sections(__instance) = new Section[width, height]);
-            foreach (var layer in __instance.GlobalLayers)
-                if (layer.Visible) { layer.Regenerate(); layer.RefreshSubMeshBounds(); }
+            var grid = sections(drawer) ?? (sections(drawer) = new Section[width, height]);
+            Lap(); yield return true;
+            foreach (var layer in drawer.GlobalLayers)
+            {
+                timer.Restart(); if (layer.Visible) { layer.Regenerate(); layer.RefreshSubMeshBounds(); }
+                Lap(); yield return true;
+            }
             for (int x = 0; x < width; x++)
+            {
+                timer.Restart();
                 for (int z = 0; z < height; z++)
                 {
                     grid[x, z] ??= new Section(new IntVec3(x, 0, z), m);
@@ -30,7 +51,9 @@ namespace OpenWorld
                     // Ghost sections may be drawn before their first normal TryUpdate.
                     grid[x, z].TryUpdate(CellRect.Empty);
                 }
-            LastMilliseconds = timer.Elapsed.TotalMilliseconds; return false;
+                Lap(); yield return true;
+            }
+            LastMilliseconds = total;
         }
     }
     // Match wild-plant generation: defer the room-dependent leafless check until the plant's long tick.

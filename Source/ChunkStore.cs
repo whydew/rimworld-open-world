@@ -276,6 +276,9 @@ namespace OpenWorld
                     {
                         t.def.randomizeRotationOnSpawn = false;
                         GenSpawn.Spawn(t, position, map, rotation, WipeMode.Vanish, respawningAfterLoad: true);
+                        // DeSpawn discards the pather; load-style SpawnSetup deliberately does not reset it.
+                        // This is a live transfer, so there is no saved path state for PostMapInit to resume.
+                        if (t is Pawn pawn) pawn.pather.ResetToCurrentPosition();
                     }
                     finally { t.def.randomizeRotationOnSpawn = randomRotation; }
                 }

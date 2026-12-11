@@ -28,29 +28,72 @@ namespace OpenWorld
                 if (!Find.Maps.Contains(from.map) || !Find.Maps.Contains(to.map) || from.Idle || to.Idle) yield break;
                 if (!from.Owns(c.x, c.z) || !to.InRange(c.x, c.z) || to.Owns(c.x, c.z) ||
                     Windows.Travellers(from).Any(p => GlobalGrid.SlotRect(c.x, c.z).Contains(p.Position))) continue;
-                Move(from, to, new List<IntVec3> { c }); yield return true;
+                foreach (var step in MoveSteps(from, to, new List<IntVec3> { c })) yield return step;
             }
         }
         public static void Move(Window from, Window to, List<IntVec3> chunks)
+        { foreach (var step in MoveSteps(from, to, chunks)) { } }
+
+        // Edges and each map's region rebuild are independent expensive operations. The contents and
+        // ownership still switch together; neither map can tick through the briefly lifted edge.
+        public static IEnumerable<bool> MoveSteps(Window from, Window to, List<IntVec3> chunks,
+            Action<IntVec3> beforeSwap = null, Action<IntVec3> afterSwap = null)
         {
-            if (chunks.Count == 0) return;
-            Perf.PerfProbe.Hitch("handover");
-            if (chunks.Any(c => !from.Owns(c.x, c.z) || !to.InRange(c.x, c.z) || to.Owns(c.x, c.z))) throw new InvalidOperationException("Invalid handover");
-            if (from.Group.Any(p => chunks.Any(c => GlobalGrid.SlotRect(c.x, c.z).Contains(p.Position)))) throw new InvalidOperationException("Player pawn in handover");
-            var timer = Stopwatch.StartNew();
-            var liftFrom = from.LiftEdge(chunks.Select(c => from.SlotIndex(c.x, c.z)));
-            var liftTo = to.LiftEdge(chunks.Select(c => to.SlotIndex(c.x, c.z)));
-            var snapshots = chunks.Select(c => ChunkSnapshot.Capture(from.map, GlobalGrid.SlotRect(c.x, c.z).Cells)).ToList();
-            ChunkSnapshot.UnloadMany(from.map, snapshots);
-            for (int i = 0; i < chunks.Count; i++)
+            foreach (var c in chunks)
             {
-                var c = chunks[i]; from.MakeForeign(c.x, c.z); snapshots[i].Restore(to.map); Settlements.Defend(to.map, c); to.SetOwned(c.x, c.z, true); to.Pending.Remove(to.SlotIndex(c.x, c.z));
+                if (!Find.Maps.Contains(from.map) || !Find.Maps.Contains(to.map) || from.Idle || to.Idle) yield break;
+                if (!from.Owns(c.x, c.z) || !to.InRange(c.x, c.z) || to.Owns(c.x, c.z)) throw new InvalidOperationException("Invalid handover");
+                var rect = GlobalGrid.SlotRect(c.x, c.z);
+                if (beforeSwap == null && from.Group.Any(p => rect.Contains(p.Position))) throw new InvalidOperationException("Player pawn in handover");
+                bool oldFrom = from.Transferring, oldTo = to.Transferring;
+                bool regionsFrom = from.map.regionAndRoomUpdater.Enabled, regionsTo = to.map.regionAndRoomUpdater.Enabled;
+                from.Transferring = to.Transferring = true;
+                from.map.regionAndRoomUpdater.Enabled = to.map.regionAndRoomUpdater.Enabled = false;
+                double total = 0, worst = 0; int count = 0;
+                void Run(string phase, Action action)
+                {
+                    Perf.PerfProbe.Hitch("handover"); var timer = Stopwatch.StartNew(); action();
+                    double ms = timer.Elapsed.TotalMilliseconds; total += ms; worst = Math.Max(worst, ms); count++;
+                    if (ms > 75) Log.Message($"[OWTEST] perf handoverPhase phase={phase} chunk={c} ms={ms:F1}");
+                }
+                try
+                {
+                    List<int> liftFrom = null, liftTo = null;
+                    Run("liftFrom", () => liftFrom = from.LiftEdge(new[] { from.SlotIndex(c.x, c.z) })); yield return true;
+                    Run("liftTo", () => liftTo = to.LiftEdge(new[] { to.SlotIndex(c.x, c.z) })); yield return true;
+                    Run("contents", () =>
+                    {
+                        beforeSwap?.Invoke(c);
+                        var snapshot = ChunkSnapshot.Capture(from.map, rect.Cells);
+                        ChunkSnapshot.UnloadMany(from.map, new[] { snapshot });
+                        from.MakeForeign(c.x, c.z); snapshot.Restore(to.map); Settlements.Defend(to.map, c);
+                        to.SetOwned(c.x, c.z, true); to.Pending.Remove(to.SlotIndex(c.x, c.z));
+                        afterSwap?.Invoke(c);
+                    }); yield return true;
+                    Run("sealFrom", () => from.SealEdge(liftFrom)); yield return true;
+                    Run("sealTo", () => to.SealEdge(liftTo)); yield return true;
+                    Run("regionsFrom", () =>
+                    {
+                        from.map.regionAndRoomUpdater.Enabled = regionsFrom;
+                        from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); from.map.regionAndRoomUpdater.Enabled = false;
+                    }); yield return true;
+                    Run("regionsTo", () =>
+                    {
+                        to.map.regionAndRoomUpdater.Enabled = regionsTo;
+                        to.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); to.map.regionAndRoomUpdater.Enabled = false;
+                    }); yield return true;
+                    Run("fog", () => Reveal(to, new[] { c })); yield return true;
+                    WorldOverlay.Invalidate();
+                    Log.Message($"[OWTEST] perf handover chunks=1 ms={total:F1} steps={count} worstStepMs={worst:F1}");
+                }
+                finally
+                {
+                    from.map.regionAndRoomUpdater.Enabled = regionsFrom; to.map.regionAndRoomUpdater.Enabled = regionsTo;
+                    from.Transferring = oldFrom; to.Transferring = oldTo;
+                }
             }
-            from.SealEdge(liftFrom); to.SealEdge(liftTo);
-            from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); to.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-            Reveal(to, chunks); WorldOverlay.Invalidate();
-            Log.Message($"[OWTEST] perf handover chunks={chunks.Count} ms={timer.Elapsed.TotalMilliseconds:F1} steps=1 worstStepMs={timer.Elapsed.TotalMilliseconds:F1}");
         }
+
     }
 
     public sealed partial class Windows : GameComponent
@@ -59,7 +102,7 @@ namespace OpenWorld
         public const int LinkDistance = 5, MergeDistance = 3, Hysteresis = 2;
         public static IntVec3? SplitCenter;
         public Windows(Game game) { }
-        public static List<Window> All => Find.Maps.Select(m => m.GetComponent<Window>()).Where(w => w.Initialized && !w.Idle).OrderBy(w => w.map.uniqueID).ToList();
+        public static List<Window> All => Find.Maps.Where(m => !WindowCreation.Constructing(m)).Select(m => m.GetComponent<Window>()).Where(w => w.Initialized && !w.Idle).OrderBy(w => w.map.uniqueID).ToList();
         public static List<IntVec3> Addresses(Window w) => Enumerable.Range(0, w.ChunkX.Count).Select(i => new IntVec3(w.ChunkX[i], 0, w.ChunkZ[i])).ToList();
         public static IntVec3 Chunk(Window w, Thing p) { var c = w.GlobalCell(p.Position); return new IntVec3(GlobalGrid.FloorDiv(c.x, 50), 0, GlobalGrid.FloorDiv(c.z, 50)); }
         public static int Distance(IntVec3 a, IntVec3 b)
@@ -125,7 +168,8 @@ namespace OpenWorld
                 }
             w.StartCell = GlobalGrid.SlotRect(center.x, center.z).CenterCell; w.Initialized = true;
             w.map.fogGrid.Refog(new CellRect(0, 0, 750, 750));
-            Cylinder.Enable(w.map); MapGenerator.PlayerStartSpot = w.StartCell; w.GenerationMilliseconds = timer.Elapsed.TotalMilliseconds;
+            if (!WindowCreation.Constructing(w.map)) { Cylinder.Enable(w.map); MapGenerator.PlayerStartSpot = w.StartCell; }
+            w.GenerationMilliseconds = timer.Elapsed.TotalMilliseconds;
         }
         static IntVec3 Center(IEnumerable<IntVec3> chunks)
         {

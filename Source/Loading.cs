@@ -69,6 +69,7 @@ namespace OpenWorld
         }
         public static void Clear()
         {
+            WindowCreation.Clear();
             var loader = Instance;
             if (loader == null) return;
             foreach (var job in loader.jobs) job.Steps.Dispose();

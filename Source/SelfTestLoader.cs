@@ -41,7 +41,7 @@ namespace OpenWorld
                 ClearFixture(main.map, CellRect.CenteredOn(center + new IntVec3(5, 0, 0), 3));
                 var loader = ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed("OpenWorld_ChunkLoader")); loader.SetFaction(Faction.OfPlayer);
                 GenSpawn.Spawn(loader, center + new IntVec3(5, 0, 0), main.map);
-                main.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); FloodFillerFog.FloodUnfog(center, main.map); // ClearFixture refogs
+                main.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); foreach (var p in main.Group) FloodFillerFog.FloodUnfog(p.Position, main.map); // ClearFixture refogs
                 int loaderId = loader.thingIDNumber, mainId = main.map.uniqueID;
                 int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
                 yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return timer.Elapsed.TotalSeconds >= 20; });
