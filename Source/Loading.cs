@@ -51,7 +51,7 @@ namespace OpenWorld
                 if (SelfTest.Enabled)
                 {
                     WindowMeshes.ReportBudget();
-                    SelfTest.Check(job.Worst <= 351, $"loading: {job.Op} worst step {job.Worst:F1} ms <= 351 ms");
+                    SelfTest.CheckTiming(job.Worst <= 351, $"loading: {job.Op} worst step {job.Worst:F1} ms <= 351 ms");
                     string errors = Windows.CheckOwnership();
                     SelfTest.Check(errors.Length == 0, $"loading: {job.Op} ownership " + (errors.Length == 0 ? "OK" : errors));
                 }

@@ -63,6 +63,12 @@ namespace OpenWorld
         }
 
         public static void Info(string what) => Log.Message($"{Tag} INFO: {what}");
+        /// <summary>A frame/step time budget: a failure in -openWorldNoPerf runs (parallel instances share the CPU) is only reported.</summary>
+        public static bool CheckTiming(bool ok, string what)
+        {
+            if (ok || !NoPerf) return Check(ok, what);
+            Info("timing over budget (not failed under -NoPerf): " + what); return true;
+        }
     }
 
     [HarmonyPatch(typeof(Root_Play), nameof(Root_Play.SetupForQuickTestPlay))]
@@ -673,7 +679,7 @@ namespace OpenWorld
             Window.AfterRecycle = (w, info) =>
             {
                 recycles.Add(info);
-                SelfTest.Check(info.WorstStepMs <= 351, $"chunks: recycle worst step {info.WorstStepMs:F1} ms <= 351 ms");
+                SelfTest.CheckTiming(info.WorstStepMs <= 351, $"chunks: recycle worst step {info.WorstStepMs:F1} ms <= 351 ms");
                 SelfTest.Check(info.Leftovers == 0, "chunks: reused slots were empty before loading/generating");
                 var stored = ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == GlobalGrid.Mod(markX, GlobalGrid.Current.CircumferenceChunks) && s.Z == markZ);
                 if (stored != null && !wasUnloaded) { frozenHash = stored.ContentHash(); wasUnloaded = true; SelfTest.Info($"chunks: frozen marked hash={frozenHash:X16} initial={initialHash:X16}"); }
@@ -734,7 +740,7 @@ namespace OpenWorld
             Window.AfterRecycle = null; Windows.Restored = null;
             window.AutoMove = false;
             double average = recycles.Average(r => r.TotalMs);
-            SelfTest.Check(recycles.All(r => r.WorstStepMs <= 351), $"chunks: all {recycles.Count} completed jobs worst step <= 351 ms (max {recycles.Max(r => r.WorstStepMs):F1})");
+            SelfTest.CheckTiming(recycles.All(r => r.WorstStepMs <= 351), $"chunks: all {recycles.Count} completed jobs worst step <= 351 ms (max {recycles.Max(r => r.WorstStepMs):F1})");
             SelfTest.Info($"chunks: average recycle work {average:F1} ms, spread over frames");
             // Pause throughout the save/load comparison. Static coroutine state survives the queued load.
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
@@ -1017,7 +1023,7 @@ namespace OpenWorld
                 SelfTest.Check(frontier == 0, $"recycle: dx={dx} dz={dz} revealed every walkable cell next to revealed ground (frontier={frontier})");
                 SelfTest.Check(WindowCreation.SuspendedDraws > drawsBefore, $"recycle: map drawn while slots loaded ({WindowCreation.SuspendedDraws - drawsBefore} frames)");
                 info = window.LastRecycle;
-                SelfTest.Check(info.WorstStepMs <= 351, $"recycle: worst step {info.WorstStepMs:F1} ms <= 351 ms");
+                SelfTest.CheckTiming(info.WorstStepMs <= 351, $"recycle: worst step {info.WorstStepMs:F1} ms <= 351 ms");
                 SelfTest.Info($"perf recyclePerf dx={dx} dz={dz} totalMs={info.TotalMs:F0} unloadMs={info.UnloadMs:F0} unloaded={info.Unloaded.Count} listScanMs={BatchRemoval.PhaseMs[0]:F0} despawnMs={BatchRemoval.PhaseMs[1]:F0} passes={BatchRemoval.Passes} listMs(spawned,draw,def,group,haul)={string.Join("/", BatchRemoval.ListMs.Select(v => v.ToString("F0")))} entriesK={string.Join("/", BatchRemoval.ListEntries.Select(v => (v / 1000).ToString()))}");
                 all.Add(info);
                 yield return Frames(5);

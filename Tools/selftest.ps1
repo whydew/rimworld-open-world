@@ -21,6 +21,7 @@
 #        gen (our 750x750 start window: tile lookup, biomes, determinism, continuity, poles, wrap walls, idle perf).
 # -Modes defaults to -NoPerf (skips PerfProbe.Summary and baseline comparison); pass -Perf to run perf sequentially (-Parallel 1).
 # -Parallel defaults to min(modes, floor(freeRAM_GB / 8)), at least 1.
+# -Size defaults to 550 for -NoPerf runs (the default window) and 750 for perf runs (comparable with the baseline file).
 # -Biome <BiomeDef> (default TemperateForest) and -Seed (default openworld) make perf runs comparable.
 # Build first: dotnet build -c Release in Source\ (or Baseline\ for baseline); each deploys its mod.
 param(
@@ -29,12 +30,16 @@ param(
     [int]$Parallel = 0,
     [switch]$NoPerf,
     [switch]$Perf,
-    [int]$Size = 750,
+    [int]$Size = 0,
     [string]$OutDir = "",
     [int]$TimeoutSeconds = 1200,
     [string]$Biome = "TemperateForest",
     [string]$Seed = "openworld"
 )
+
+# Functional runs use the default 550x550 window (11 chunks, the mod's default setting); perf runs and baseline
+# use 750x750 so they stay comparable with Tools\perf-baseline-<Biome>.txt.
+if ($Size -eq 0) { $Size = if ($NoPerf.IsPresent -or ($Modes.Count -gt 0 -and -not $Perf.IsPresent)) { 550 } else { 750 } }
 
 function ConvertFrom-PerfSummary([string]$Line) {
     $values = @{}

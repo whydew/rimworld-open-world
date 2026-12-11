@@ -135,7 +135,7 @@ namespace OpenWorld
             };
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf travel1x tps={(Find.TickManager.TicksGame - normalTicks) / normalTimer.Elapsed.TotalSeconds:F1} worstFrameMs={worstNormalFrame:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576}");
-            SelfTest.Check(worstNormalFrame <= 351, $"travel: post-relocate 1x worst frame {worstNormalFrame:F1} ms <= 351 ms");
+            SelfTest.CheckTiming(worstNormalFrame <= 351, $"travel: post-relocate 1x worst frame {worstNormalFrame:F1} ms <= 351 ms");
             TravelInvariant("relocate 1x");
             foreach (var p in group) WindowTeleport(p, home.Chunk);
             Windows.AutoSplit = true; Windows.AutoMerge = true;

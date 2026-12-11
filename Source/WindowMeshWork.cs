@@ -39,7 +39,7 @@ namespace OpenWorld
         public static void ReportBudget()
         {
             Log.Message($"[OWTEST] perf meshBudget sections={regenerated} deferred={deferred} worstFrameMs={worstFrameMs:F1} worstSectionMs={worstSectionMs:F1}");
-            if (SelfTest.Enabled) SelfTest.Check(worstFrameMs <= 351, $"loading: section regeneration worst frame {worstFrameMs:F1} ms <= 351 ms");
+            if (SelfTest.Enabled) SelfTest.CheckTiming(worstFrameMs <= 351, $"loading: section regeneration worst frame {worstFrameMs:F1} ms <= 351 ms");
             regenerated = deferred = 0; worstFrameMs = worstSectionMs = 0;
         }
         // Both paths regenerate visible meshes: TryUpdate during MapUpdate, and dirty layers

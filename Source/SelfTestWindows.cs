@@ -103,7 +103,8 @@ namespace OpenWorld
             foreach (var p in group) WindowTeleport(p, anchor);
             WindowsInvariant("initial");
             var b = group.Last(); int bId = b.thingIDNumber, oldId = old.map.uniqueID;
-            var marked = anchor + new IntVec3(4, 0, 0); var rect = old.SlotRect(marked.x, marked.z);
+            // One chunk short of B: nearer the new window by more than the hysteresis.
+            var marked = anchor + new IntVec3(Windows.LinkDistance, 0, 0); var rect = old.SlotRect(marked.x, marked.z);
             ClearFixture(old.map, rect);
             foreach (var c in rect) old.map.terrainGrid.SetTerrain(c, TerrainDefOf.Concrete);
             var steelCell = rect.CenterCell; var wallCell = steelCell + new IntVec3(2, 0, 0);
