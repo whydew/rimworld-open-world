@@ -96,13 +96,19 @@ namespace OpenWorld.Perf
                 var type = Type.GetType("Waylith.Runtime.NativeAllocationRuntime, Waylith");
                 var table = (System.Collections.IDictionary)type.GetField("Allocations", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
                 var buckets = new SortedDictionary<int, (long bytes, int count)>();
+                var kinds = new SortedDictionary<string, (long bytes, int count)>();
+                var sizes = new SortedDictionary<int, (long bytes, int count)>();
+                void Add<K>(SortedDictionary<K, (long bytes, int count)> d, K key, long size) { d.TryGetValue(key, out var b); d[key] = (b.bytes + size, b.count + 1); }
                 lock (table) foreach (var record in table.Values)
                 {
                     long size = (long)record.GetType().GetProperty("Size").GetValue(record);
-                    int frame = (int)record.GetType().GetProperty("FrameAllocated").GetValue(record) / 500 * 500;
-                    buckets.TryGetValue(frame, out var b); buckets[frame] = (b.bytes + size, b.count + 1);
+                    Add(buckets, (int)record.GetType().GetProperty("FrameAllocated").GetValue(record) / 500 * 500, size);
+                    Add(kinds, record.GetType().GetProperty("Allocator").GetValue(record).ToString(), size);
+                    int log2 = 0; while ((1L << (log2 + 2)) <= size) log2 += 2;
+                    Add(sizes, log2, size);
                 }
-                return string.Join(" ", buckets.Where(p => p.Value.bytes > 20 << 20).Select(p => string.Format(CultureInfo.InvariantCulture, "{0}:{1:F0}MB/{2}", p.Key, p.Value.bytes / 1048576d, p.Value.count)));
+                string Format<K>(SortedDictionary<K, (long bytes, int count)> d, Func<K, string> key) => string.Join(" ", d.Where(p => p.Value.bytes > 20 << 20).Select(p => string.Format(CultureInfo.InvariantCulture, "{0}:{1:F0}MB/{2}", key(p.Key), p.Value.bytes / 1048576d, p.Value.count)));
+                return Format(buckets, k => k.ToString()) + " byKind=" + Format(kinds, k => k) + " bySize=" + Format(sizes, k => "2^" + k);
             }
             catch (Exception e) { return e.GetType().Name; }
         }
