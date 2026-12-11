@@ -162,7 +162,7 @@ namespace OpenWorld
             foreach (var wait in Screenshot("travel_world", w.Group[0].Position, 70)) yield return wait;
             Find.World.renderer.wantedMode = WorldRenderMode.None;
             int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
-            yield return Until(() => { KeepAlive(w.Group); return timer.Elapsed.TotalSeconds >= 10; });
+            yield return Until(() => { KeepAlive(w.Group); return timer.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 10); });
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf travel tps={(Find.TickManager.TicksGame - ticks) / timer.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576}");
             SelfTest.Check(SelfTest.Errors == 0, $"travel: zero red errors ({SelfTest.Errors})"); CatchUp.Enabled = true;

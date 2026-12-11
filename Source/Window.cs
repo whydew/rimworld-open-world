@@ -470,7 +470,9 @@ namespace OpenWorld
         public OpenWorldMod(ModContentPack content) : base(content)
         {
             settings = GetSettings<OpenWorldSettings>();
-            new Harmony("matt.openworld").PatchAll(typeof(OpenWorldMod).Assembly);
+            var harmony = new Harmony("matt.openworld");
+            SelfTest.InitLog(harmony);
+            harmony.PatchAll(typeof(OpenWorldMod).Assembly);
             Log.Message($"[OpenWorld] GC server={System.Runtime.GCSettings.IsServerGC} concurrent={AppContext.GetData("System.GC.Concurrent") ?? "default"} latency={System.Runtime.GCSettings.LatencyMode}");
         }
         public override string SettingsCategory() => "Open World";
