@@ -6,8 +6,8 @@ Goal: match the vanilla baseline (`Tools/perf-baseline-TemperateForest.txt`: 813
 
 - **Memory:** private memory is at most 1.29× vanilla's in every mode (M10: up to 2.2×), and at or below vanilla's in the single-window modes. Removed maps are now collected (`perf removedMaps … alive=0`).
 - **Saves:** every save is smaller than vanilla's, except `loader` (123 MB, 1.09×). Every load is 5× faster than vanilla's (11–13 s vs 64 s).
-- **Tick cost:** single-window modes now run at vanilla's speed. At equal game age (tick ~63k), Open World is faster than vanilla: `gen` 3.62 and `recycle` 3.64 ms/tick vs vanilla's 4.39. Modes that end at a higher game tick (`travel`, `windows`, `gen`, `loader`) show 2.2–3.0 ms/tick in the default probe. That's game age (wild plants reach their lifespan from about tick 20k), not Open World overhead; see [Tick cost and game age](#tick-cost-and-game-age).
-- **Hitches:** every mode stays inside the 351 ms budget (worst 255 ms).
+- **Tick cost:** single-window modes are within run-to-run noise of vanilla (`recycle` 1.00–1.45 ms/tick across today's runs of the final code; vanilla 1.21–1.33). At equal game age (tick ~63k), Open World is faster than vanilla: `gen` 3.62 and `recycle` 3.64 ms/tick vs vanilla's 4.39. Modes that end at a higher game tick (`travel`, `windows`, `gen`, `loader`) show 2.2–3.0 ms/tick in the default probe. That's game age (wild plants reach their lifespan from about tick 20k), not Open World overhead; see [Tick cost and game age](#tick-cost-and-game-age).
+- **Hitches:** every mode stays inside the 351 ms budget (worst 250 ms).
 
 ## Optimizations, before and after
 
@@ -21,29 +21,32 @@ Before/after numbers are same-session runs unless marked otherwise. Evidence is 
 | **Empty start map disposed.** The start map is closed like any window once empty; its settlement is kept without a map. No idle shell is held. (Codex) | `Source/WindowJobs.cs`, `Source/Windows.cs` | an idle 750² shell held for the game | none |
 | **Plant deaths in catch-up batched.** Plants dying of age during catch-up are removed in one `BatchRemoval` pass instead of one whole-map list scan each. | `Source/CatchUp.cs` | one 5176 ms recycle step (401 deaths) | 151 ms |
 | **Vanilla `PathFinder` pools trimmed.** Each path request pools ~8.4 MB of per-cell native buffers on a 750² map, and the pools never shrink. A merge or window creation (~300 requests in one tick) pinned ~2.6 GB per map. Idle surplus over 16 per pool is disposed every 250 ticks. | `Source/PathPoolTrim.cs` | `windows` native 3769 MB, private 10.06 GB | 1469 MB, 7.59 GB |
+| **Blocking gen-2 GC during the mesh backlog.** After a relocate, background mesh work rebuilds the new window's sections with the GC back in its normal mode, and a blocking gen-2 collection (~800 ms, `gcPauseMs=796.7 gen2=1`) failed `fidelity`'s frame budget in 3 of 7 runs. `SustainedLowLatency`, already used while loading jobs run, now also covers the backlog a job leaves (until it first clears, at most 30 s). | `Source/Loading.cs`, `Source/WindowMeshWork.cs` | worst section 767–813 ms in 3 of 7 runs | 22–28 ms in 6 of 6 runs; `recycle` 1.00 ms/tick in the same session |
 
 Same-session A/B, `recycle` (Milestone 10 build vs Milestone 11): 644 → 856 TPS, 1.48 → 1.01 ms/tick, 7157 → 6626 private MB, 148 → 99 MB save (`m11/ab-m10`, `m11/ab-m11`).
 
 ## Results (TemperateForest, seed `openworld`, 750², 2026-12-11)
 
-The suite ran every mode except `chunks`, which runs once in Milestone 12, with `baseline` last in the same session. `Ticks` is the game tick at the probe. Evidence: `maintenance/2026-12-11/m11-final/`.
+The suite ran every mode except `chunks`, which runs once in Milestone 12, with `baseline` last in the same session. `Ticks` is the game tick at the probe. Evidence: `maintenance/2026-12-11/m11-final2/` (the run before the GC fix below is `m11-final/`).
+
+Every mode passes with zero red errors and inside the hitch budget (worst 250 ms, `away`). TPS varies from run to run: the same `recycle` build measured 1.00, 1.03, 1.12 and 1.45 ms/tick across today's runs, so single-run TPS differences under about 40% are noise.
 
 | Mode | Pass/fail | Hitch worst (ms) | Hitch op | TPS | ms/tick | Worst frame 1× (ms) | Private MB | Save MB | Save s | Load s | Ticks |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | **baseline (file)** | — | **351 (run worst)** | — | **813** | **1.07** | **18** | **6718** | **113** | **1.8** | **64.3** | — |
-| baseline (today) | 2/0 | 321 (run worst) | — | 765 | 1.33 | 21 | 6691 | 113 | 2.0 | 64.3 | 8389 |
-| away | 250/0 | 174 | recycle | 645 | 1.34 | 115 | 6567 | 104 | 2.5 | 12.9 | 7189 |
-| catchup | 263/0 | 175 | recycle | 739 | 1.35 | 80 | 6409 | 104 | 2.5 | 12.7 | 8129 |
-| FIDELITY_ROW
-| gen | 249/0 | — | none | 285 | 2.99 | 41 | 6473 | 96 | 2.0 | 12.7 | 21612 |
-| loader | 106/0 | 171 | recycle | 551 | 2.25 | 52 | 6938 | 123 | 2.1 | 12.5 | 48632 |
-| player | 140/0 | 231 | recycle | 554 | 0.47 | 29 | 6412 | 100 | 2.0 | 12.3 | 10609 |
-| recycle | 78/0 | 161 | recycle | 841 | 1.03 | 42 | 6239 | 99 | 2.0 | 12.2 | 9155 |
-| seam | 31/0 | — | none | 429 | 2.22 | 30 | 6552 | 112 | 2.0 | 64.6 | 5219 |
-| travel | 759/0 | 176 | relocate | 353 | 2.56 | 113 | 8661 | 114 | 2.1 | 12.9 | 23699 |
-| windows | 100/0 | 255 | split | 372 | 2.52 | 37 | 7947 | 102 | 1.5 | 11.0 | 29485 |
+| baseline (today) | 2/0 | 352 (run worst) | — | 736 | 1.21 | 30 | 6651 | 113 | 2.0 | 65.8 | 8097 |
+| away | 250/0 | 250 | recycle | 536 | 1.92 | 68 | 6596 | 104 | 2.5 | 13.6 | 6105 |
+| catchup | 263/0 | 194 | recycle | 580 | 1.44 | 73 | 6325 | 104 | 2.5 | 13.2 | 6544 |
+| fidelity | 406/0 | 234 | recycle | 898 | 0.60 | 37 | 6091 | 56 | 2.3 | 9.9 | 39278 |
+| gen | 249/0 | — | none | 312 | 2.63 | 45 | 6552 | 96 | 1.9 | 12.1 | 22095 |
+| loader | 106/0 | 169 | recycle | 533 | 2.37 | 56 | 6932 | 123 | 2.1 | 12.8 | 45606 |
+| player | 137/0 | 226 | recycle | 528 | 1.07 | 16 | 6369 | 100 | 2.2 | 12.9 | 9239 |
+| recycle | 78/0 | 172 | recycle | 787 | 1.45 | 22 | 6308 | 99 | 2.0 | 12.5 | 8628 |
+| seam | 31/0 | — | none | 580 | 1.52 | 28 | 6477 | 112 | 2.0 | 65.4 | 6747 |
+| travel | 759/0 | 174 | split | 335 | 2.97 | 82 | 8460 | 114 | 2.2 | 13.0 | 22818 |
+| windows | 94/0 | 244 | recycle | 339 | 3.26 | 35 | 7146 | 103 | 1.5 | 11.2 | 28377 |
 
-`gen` and `seam` have no loading op. Their run-worst frames (19.7 s and 1.5 s) are self-test script work (generation passes, the vanilla map start), as recorded in Milestone 7.
+`gen` and `seam` have no loading op. Their run-worst frames (21.5 s and 1.4 s) are self-test script work (generation passes, the vanilla map start), as recorded in Milestone 7.
 
 ## Tick cost and game age
 
@@ -61,9 +64,8 @@ Open World's own code is under 1% of tick time in every profile (`m11/prof-*`). 
 
 ## Gaps left
 
-- **Worst 1× frame:** `away` (115 ms), `travel` (113 ms), `catchup` (80 ms) and `loader` (52 ms) have end-probe frames over vanilla's 18 ms. They follow each mode's fixture work. One logged probe frame of 51 ms had a 13 ms GC pause. The hitch measure, which covers loading frames, stays under 260 ms.
-- **Private memory:** `travel` (8661 MB, 1.29×) and `windows` (7947 MB, 1.18×) are above vanilla. Both have just closed windows. Their live managed memory (2736 and 2684 MB) is near vanilla's 2414 MB, and their native memory (1348 and 1469 MB) is below vanilla's 1738 MB. Most of the gap is GC-committed memory left over from loading peaks that the runtime hasn't returned to the OS: 4917 and 3956 MB vs vanilla's 2773 MB.
+- **Worst 1× frame:** `travel` (82 ms), `catchup` (73 ms), `away` (68 ms) and `loader` (56 ms) have end-probe frames over vanilla's 18 ms (30 ms in today's baseline run). They follow each mode's fixture work. One logged probe frame of 51 ms had a 13 ms GC pause. The hitch measure, which covers loading frames, stays under 260 ms.
+- **Private memory:** `travel` (8460 MB, 1.26×) and `windows` (7146 MB, 1.07×) are above vanilla. Both have just closed windows. Their live managed memory (2734 and 2684 MB) is near vanilla's 2423 MB, and their native memory is below vanilla's. Most of the `travel` gap is GC-committed memory left over from loading peaks that the runtime hasn't returned to the OS: 4656 MB vs vanilla's 2768 MB.
 - **`loader` save:** 123 MB vs 113 MB, from the extra chunk-loader windows' snapshots.
 - **Density in other biomes:** the plant saturation factor was measured on TemperateForest only.
 
-FIDELITY_GAP
