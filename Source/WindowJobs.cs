@@ -67,11 +67,19 @@ namespace OpenWorld
             w.Transferring = true; w.Pending.Add(slot);
             try
             {
+                var sealSlots = new List<int> { slot };
                 if (snapshot != null)
                 {
                     snapshot.Rebase(rect);
                     if (info != null) info.LoadMs += timer.Elapsed.TotalMilliseconds;
                     yield return "rebase";
+                    // A restored building can extend into a neighboring sealed slot. Lift
+                    // its walls before spawning the building, then stash it when resealing.
+                    timer.Restart();
+                    var lifted = w.LiftEdgeForRestore(snapshot);
+                    sealSlots.AddRange(lifted);
+                    if (info != null) info.EdgeRemoveMs += timer.Elapsed.TotalMilliseconds;
+                    if (lifted.Count > 0) yield return "restoreEdgeLift";
                     using (var restore = snapshot.RestoreSteps(w.map).GetEnumerator())
                         while (true)
                         {
@@ -102,7 +110,7 @@ namespace OpenWorld
                     yield return "generate";
                 }
                 w.SetOwned(c.x, c.z, true); w.Pending.Remove(slot);
-                using (var seal = w.SealEdgeSteps(new[] { slot }).GetEnumerator())
+                using (var seal = w.SealEdgeSteps(sealSlots).GetEnumerator())
                     while (true)
                     {
                         timer.Restart(); bool more = seal.MoveNext();

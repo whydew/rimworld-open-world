@@ -689,7 +689,16 @@ namespace OpenWorld
                 SelfTest.Check(!map.reservationManager.ReservationsReadOnly.Any(r => r.Target.HasThing && info.Unloaded.Contains(r.Target.Thing)), "chunks: no reservations on unloaded things");
                 SelfTest.Check(map.mapPawns.AllPawnsSpawned.All(p => p.CurJob == null || new[] { p.CurJob.targetA, p.CurJob.targetB, p.CurJob.targetC }.All(t => !t.HasThing || !info.Unloaded.Contains(t.Thing))), "chunks: no jobs on unloaded things");
                 SelfTest.Check(info.Slots.SelectMany(r => r.Cells).All(c => !c.Walkable(map) || map.regionGrid.GetValidRegionAt(c) != null), "chunks: every walkable recycled cell has a valid region");
-                SelfTest.Check(w.EdgeWalls.Count == 2 * w.Size - 1 && w.EdgeWalls.All(t => t.Spawned && !t.Position.Walkable(map)), "chunks: wrap edge blocks every edge cell");
+                var edge = Enumerable.Range(0, w.Size).SelectMany(i => new[]
+                    { new IntVec3(w.EastEdge, 0, i), new IntVec3(i, 0, w.NorthEdge) }).ToHashSet();
+                var walls = w.EdgeWalls.Where(t => t.Spawned).Select(t => t.Position).ToHashSet();
+                var unblocked = edge.Where(c => c.Walkable(map)).ToList();
+                var missing = edge.Except(walls).ToList();
+                bool sealedEdge = w.EdgeWalls.Count == edge.Count && missing.Count == 0 && unblocked.Count == 0;
+                if (!sealedEdge)
+                    SelfTest.Info($"chunks: recycle={w.Recycles} walls={w.EdgeWalls.Count} spawned={walls.Count} " +
+                        $"unblocked=[{string.Join(", ", unblocked)}] missing=[{string.Join(", ", missing.Select(c => $"{c} ({string.Join(", ", c.GetThingList(map))})"))}]");
+                SelfTest.Check(sealedEdge, "chunks: wrap edge blocks every edge cell");
                 SelfTest.Check(info.Slots.SelectMany(r => r.Cells).Where(c => c.Walkable(map) && !map.fogGrid.IsFogged(c)).All(c => map.regionGrid.GetValidRegionAt(c) != null), "chunks: unfogged recycled ground has valid regions");
             };
             // Recycles are sliced over frames and the map ticks between steps, so compare right after the restore.

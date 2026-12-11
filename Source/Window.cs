@@ -393,6 +393,16 @@ namespace OpenWorld
                 if (lifted.Contains(EdgeSlots[n])) { EdgeStashes[n].AdoptFog(map); EdgeStashes[n].Restore(map); EdgeStashes.RemoveAt(n); EdgeSlots.RemoveAt(n); }
             return lifted.ToList();
         }
+        internal List<int> LiftEdgeForRestore(ChunkSnapshot snapshot)
+        {
+            if (Fixed) return new List<int>();
+            var slots = snapshot.Things.Where(t => t.def.Size != IntVec2.One)
+                .SelectMany(t => t.OccupiedRect().Cells)
+                .Where(c => c.InBounds(map) && (c.x == EastEdge || c.z == NorthEdge))
+                .Select(c => c.z / 50 * Slots + c.x / 50)
+                .Distinct().Where(EdgeSlots.Contains).ToList();
+            return slots.Count == 0 ? slots : LiftEdge(slots);
+        }
         public void SealEdge(IEnumerable<int> slots)
         {
             foreach (var step in SealEdgeSteps(slots)) { }

@@ -65,7 +65,12 @@ namespace OpenWorld
                     ChunkSnapshot snapshot = null;
                     Run("capture", () => { beforeSwap?.Invoke(c); snapshot = ChunkSnapshot.Capture(from.map, rect.Cells); }); yield return true;
                     Run("unload", () => ChunkSnapshot.UnloadMany(from.map, new[] { snapshot })); yield return true;
-                    Run("rebase", () => { from.MakeForeign(c.x, c.z); snapshot.Rebase(to.SlotRect(c.x, c.z)); }); yield return true;
+                    Run("rebase", () =>
+                    {
+                        from.MakeForeign(c.x, c.z);
+                        snapshot.Rebase(to.SlotRect(c.x, c.z));
+                        liftTo.AddRange(to.LiftEdgeForRestore(snapshot));
+                    }); yield return true;
                     using (var restore = snapshot.RestoreSteps(to.map).GetEnumerator())
                         while (true)
                         {
@@ -279,7 +284,10 @@ namespace OpenWorld
             c.z >= w.OriginZ + 1 && c.z < w.OriginZ + w.Slots - 1;
         static bool CanMerge(Window from, Window to) => !to.Fixed && !from.Building && !to.Building && Anchors(from).Count > 0 && Anchors(to).Count > 0 &&
             Anchors(from).All(p => Interior(to, Chunk(from, p))) &&
-            Anchors(from).Any(p => Anchors(to).Any(q => Distance(Chunk(from, p), Chunk(to, q)) <= MergeDistance));
+            Anchors(from).Any(p => Anchors(to).Any(q => Distance(Chunk(from, p), Chunk(to, q)) <= MergeRange(from)));
+        // Fixed windows can own the one-chunk margin around their loaders. A colonist
+        // approaching over owned ground must be able to trigger a merge from outside it.
+        static int MergeRange(Window from) => from.Fixed ? Math.Max(2, MergeDistance) : MergeDistance;
         public static List<Pawn> Travellers(Window w) => w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony).ToList();
         public static string CheckOwnership()
         {
