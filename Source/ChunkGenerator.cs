@@ -247,7 +247,10 @@ namespace OpenWorld
                     // WildPlantSpawner.GetDesiredPlantsCountAt multiplies the base fertility by
                     // density * fertility again. Use its target as a chunk-local expectation;
                     // vanilla's region/global saturation checks would depend on loaded slots.
-                    float plantChance = Mathf.Clamp01(biome.plantDensity * data.PlantDensityFactor * terrain.fertility * terrain.fertility);
+                    // VanillaSaturation stands in for SaturatedAt, which has no per-cell closed form: measured on clear unroofed Soil,
+                    // vanilla map gen gave 0.4959 plants per cell against our 0.6472 (TemperateForest, seed openworld, 2026-12-11).
+                    // Other biomes are unmeasured.
+                    float plantChance = Mathf.Clamp01(biome.plantDensity * data.PlantDensityFactor * terrain.fertility * terrain.fertility * VanillaSaturation);
                     if (!settlement && !terrain.passability.Equals(Traversability.Impassable) && terrain.fertility > 0 && !cell.Roofed(map) && Rand.Value < plantChance)
                     {
                         // As vanilla CanEverPlantAt (chunks are never polluted): a wild plant off its terrain tags or pollution dies, and each death scans whole-map lists.
@@ -300,6 +303,7 @@ namespace OpenWorld
                 }
             }
         }
+        const float VanillaSaturation = 0.763f;
         void GenerateAnimals(Map map, CellRect rect, int cx, int cz)
         {
             int tileId = grid.TileAtChunk(cx, cz);
