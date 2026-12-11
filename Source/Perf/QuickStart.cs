@@ -37,6 +37,8 @@ namespace OpenWorld.Perf
                     }
                 if (!found) Log.Message($"[OWTEST] INFO: no settleable {Biome} tile; keeping the random start");
             }
+            // A real (non-quick) start: colonists arrive in falling drop pods instead of instantly.
+            Find.GameInitData.startedFromEntry = SelfTest.Mode == "droppods";
             Find.Scenario.PostIdeoChosen();
             Log.Message($"[OWTEST] INFO: quickstart seed={Seed} biome={Biome ?? "random"} tile={Find.GameInitData.startingTile} size={Size}");
         }

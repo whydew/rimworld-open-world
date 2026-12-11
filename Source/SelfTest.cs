@@ -94,6 +94,7 @@ namespace OpenWorld
                     "recycle" => SelfTestScripts.RecyclePerf(),
                     "catchup" => SelfTestScripts.Catchup(),
                     "away" => SelfTestScripts.Away(),
+                    "droppods" => SelfTestScripts.DropPods(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
@@ -309,6 +310,24 @@ namespace OpenWorld
                 if (Find.TickManager.Paused) Find.TickManager.CurTimeSpeed = TimeSpeed.Ultrafast;
                 return false;
             };
+        }
+
+        // A real start drops colonists in pods; the window must survive while they are still in the air.
+        public static IEnumerable<Func<bool>> DropPods()
+        {
+            yield return () => Current.ProgramState == ProgramState.Playing && Find.CurrentMap != null;
+            var map = Find.CurrentMap; var window = map.GetComponent<Window>();
+            SelfTest.Check(window.Group.Count == 0 && Windows.Anchors(window).Count > 0,
+                $"droppods: colonists start in pods (spawned={window.Group.Count}) and the pods anchor the window");
+            foreach (var dialog in Find.WindowStack.Windows.Where(d => d.forcePause).ToList()) dialog.Close(false); // scenario intro
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Superfast;
+            var started = Time.realtimeSinceStartup;
+            yield return () => window.Group.Count(p => p.IsColonist) >= 3 || Time.realtimeSinceStartup - started > 60;
+            yield return Seconds(5);
+            SelfTest.Check(Find.Maps.Contains(map) && Windows.All.Contains(window) && Find.CurrentMap == map,
+                "droppods: start window is still open and current after the pods land");
+            SelfTest.Check(window.Group.Count(p => p.IsColonist) >= 3 && window.Group.All(p => !map.fogGrid.IsFogged(p.Position)),
+                $"droppods: {window.Group.Count} colonists landed on unfogged cells");
         }
 
         static IEnumerable<Func<bool>> WaitForGame()

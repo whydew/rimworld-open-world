@@ -128,7 +128,10 @@ namespace OpenWorld
         public static List<Thing> Loaders(Window w) => w.map.listerThings.ThingsOfDef(DefDatabase<ThingDef>.GetNamed("OpenWorld_ChunkLoader"))
             .Where(t => t.Spawned && t.Faction == Faction.OfPlayer && Owns(w, t)).ToList();
         static bool Owns(Window w, Thing t) { var c = Chunk(w, t); return w.Owns(c.x, c.z); }
-        public static List<Thing> Anchors(Window w) => w.Group.Cast<Thing>().Concat(Loaders(w)).ToList();
+        // Colonists still inside an incoming drop pod (non-quick starts) aren't spawned yet;
+        // the pod holding them anchors the window so it isn't closed as empty.
+        public static List<Thing> Anchors(Window w) => w.Group.Cast<Thing>().Concat(Loaders(w))
+            .Concat(w.map.mapPawns.AllPawnsUnspawned.Where(Window.PlayerPawn).Select(p => p.SpawnedParentOrMe).Where(t => t != null).Distinct()).ToList();
         public static int Near(Window w, IntVec3 c) => Anchors(w).Select(p => Distance(c, Chunk(w, p))).DefaultIfEmpty(int.MaxValue / 2).Min();
         public override void GameComponentTick()
         {
