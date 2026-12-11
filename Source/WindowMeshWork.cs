@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using HarmonyLib;
+using UnityEngine;
 using Verse;
 
 namespace OpenWorld
@@ -12,6 +13,55 @@ namespace OpenWorld
         static readonly AccessTools.FieldRef<MapDrawer, Section[,]> sections = AccessTools.FieldRefAccess<MapDrawer, Section[,]>("sections");
         static readonly AccessTools.FieldRef<Section, bool> anyDirty = AccessTools.FieldRefAccess<Section, bool>("anyLayerDirty");
         static int nextMap;
+        static int budgetFrame = -1, regenerated, deferred;
+        static double frameMs, worstFrameMs, worstSectionMs;
+        static void Frame()
+        {
+            if (budgetFrame == Time.frameCount) return;
+            worstFrameMs = Math.Max(worstFrameMs, frameMs);
+            budgetFrame = Time.frameCount; frameMs = 0;
+        }
+        static bool Available() { Frame(); return Loading.Flushing || frameMs < 6; }
+        static bool Begin(Section section, out long started)
+        {
+            started = 0;
+            if (Loading.Flushing || Current.ProgramState != ProgramState.Playing || !Cylinder.On(section.map)) return true;
+            if (!Available()) { deferred++; return false; }
+            started = Stopwatch.GetTimestamp(); return true;
+        }
+        static void End(long started)
+        {
+            if (started == 0) return;
+            double ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+            frameMs += ms; regenerated++; worstSectionMs = Math.Max(worstSectionMs, ms);
+            worstFrameMs = Math.Max(worstFrameMs, frameMs);
+        }
+        public static void ReportBudget()
+        {
+            Log.Message($"[OWTEST] perf meshBudget sections={regenerated} deferred={deferred} worstFrameMs={worstFrameMs:F1} worstSectionMs={worstSectionMs:F1}");
+            if (SelfTest.Enabled) SelfTest.Check(worstFrameMs <= 351, $"loading: section regeneration worst frame {worstFrameMs:F1} ms <= 351 ms");
+            regenerated = deferred = 0; worstFrameMs = worstSectionMs = 0;
+        }
+        // Both paths regenerate visible meshes: TryUpdate during MapUpdate, and dirty layers
+        // during DrawSection (including wrap ghosts). Keep one budget across all maps and passes.
+        [HarmonyPatch(typeof(Section), nameof(Section.TryUpdate))]
+        static class Patch_UpdateBudget
+        {
+            static bool Prefix(Section __instance, CellRect view, out long __state, ref bool __result)
+            {
+                __state = 0;
+                if (__instance.dirtyFlags == 0 || !__instance.CellRect.Overlaps(view)) return true;
+                if (Begin(__instance, out __state)) return true;
+                __result = false; return false;
+            }
+            static void Postfix(long __state) => End(__state);
+        }
+        [HarmonyPatch(typeof(Section), "RegenerateDirtyLayers")]
+        static class Patch_DrawBudget
+        {
+            static bool Prefix(Section __instance, out long __state) => Begin(__instance, out __state);
+            static void Postfix(long __state) => End(__state);
+        }
         static bool Dirty(Section section) => section.dirtyFlags != 0 || anyDirty(section);
         static void Regenerate(Section section)
         {
@@ -41,9 +91,14 @@ namespace OpenWorld
                 var c = section.CellRect.CenterCell;
                 int dx = Math.Abs(c.x - center.x), dz = Math.Abs(c.z - center.z);
                 if (Math.Min(dx, map.Size.x - dx) > halfWidth || Math.Min(dz, map.Size.z - dz) > halfHeight) continue;
-                timer.Restart(); Regenerate(section); warmed.Add(section);
-                double ms = timer.Elapsed.TotalMilliseconds; total += ms; worst = Math.Max(worst, ms); count++;
-                yield return true;
+                while (Dirty(section))
+                {
+                    if (!Available()) { yield return false; continue; }
+                    timer.Restart(); Regenerate(section);
+                    double ms = timer.Elapsed.TotalMilliseconds; total += ms; worst = Math.Max(worst, ms); count++;
+                    yield return true;
+                }
+                warmed.Add(section);
             }
             if (SelfTest.Enabled) SelfTest.Check(warmed.All(s => !Dirty(s)), "loading: warmed arrival sections have clean mesh flags");
             Log.Message($"[OWTEST] perf meshWarm sections={count} ms={total:F1} worstStepMs={worst:F1}");
@@ -58,6 +113,7 @@ namespace OpenWorld
             var timer = Stopwatch.StartNew();
             foreach (var section in Ordered(w.map, center))
             {
+                if (!Available()) break;
                 Regenerate(section);
                 if (timer.Elapsed.TotalMilliseconds >= 3) break;
             }

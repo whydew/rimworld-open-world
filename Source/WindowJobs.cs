@@ -197,6 +197,8 @@ namespace OpenWorld
                 Anchors(from).Any(a => !to.InRange(Chunk(from, a).x, Chunk(from, a).z) || a.Position.x == to.EastEdge || a.Position.z == to.NorthEdge) ||
                 from.Group.Concat(to.Group).Any(p => p.carryTracker?.CarriedThing is Pawn))
             {
+                Log.Message($"[OWTEST] mergeCancelled from={from.map.uniqueID} to={to.map.uniqueID} canMerge={CanMerge(from, to)} anchors=" +
+                    string.Join(";", Anchors(from).Select(a => $"{a.ThingID} chunk={Chunk(from, a)} cell={a.Position} inRange={to.InRange(Chunk(from, a).x, Chunk(from, a).z)}")));
                 foreach (var c in Addresses(from).Where(c => from.Pending.Contains(from.SlotIndex(c.x, c.z))).ToList())
                     foreach (var step in FillSlot(from, c)) yield return step;
                 yield break;

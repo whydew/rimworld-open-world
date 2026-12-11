@@ -73,6 +73,7 @@ namespace OpenWorld
                     Run("sealTo", () => to.SealEdge(liftTo)); to.Transferring = oldTo; yield return true;
                     Run("regionsFrom", from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms); yield return true;
                     Run("regionsTo", to.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms); yield return true;
+                    foreach (var step in FogReveal.Steps(to.map, to.Group.Where(p => rect.Contains(p.Position)).Select(p => p.Position))) yield return step;
                     // Each map resumes as soon as its edge is sealed; fog work needs no simulation pause.
                     using (var reveal = RevealSteps(to, new[] { c }).GetEnumerator())
                         while (true)
@@ -205,7 +206,8 @@ namespace OpenWorld
             {
                 GenSpawn.Spawn(p.pawn, p.cell, to.map); if (p.pawn.drafter != null) p.pawn.drafter.Drafted = p.drafted;
                 if (p.area != null && p.pawn.playerSettings != null) p.pawn.playerSettings.AreaRestrictionInPawnCurrentMap = ChunkSnapshot.Twin(p.area, to.map);
-                FloodFillerFog.FloodUnfog(p.cell, to.map);
+                // Handover/relocate reveal fog in yielded steps. A vanilla flood here can traverse
+                // the whole connected window again for every pawn in this same swap step.
             }
         }
         static bool CanMerge(Window from, Window to) => Anchors(from).Count > 0 && Anchors(to).Count > 0 &&

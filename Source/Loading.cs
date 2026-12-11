@@ -25,6 +25,7 @@ namespace OpenWorld
         static Loading Instance => Current.Game?.GetComponent<Loading>();
         public Loading(Game game) { }
         public static bool Busy => Instance?.jobs.Count > 0;
+        public static bool Flushing { get; private set; }
         public static bool ForWindow(Window w) => Instance?.jobs.Any(j => j.Owner == w) == true;
         public static void Enqueue(string op, Window owner, IEnumerable<bool> steps, Action<int, double> finished = null)
             => Instance.jobs.Enqueue(new Job { Op = op, Owner = owner, Steps = steps.GetEnumerator(), Finished = finished });
@@ -47,6 +48,7 @@ namespace OpenWorld
                 if (SelfTest.Enabled)
                 {
                     PerfProbe.ScriptWork();
+                    WindowMeshes.ReportBudget();
                     SelfTest.Check(job.Worst <= 351, $"loading: {job.Op} worst step {job.Worst:F1} ms <= 351 ms");
                     string errors = Windows.CheckOwnership();
                     SelfTest.Check(errors.Length == 0, $"loading: {job.Op} ownership " + (errors.Length == 0 ? "OK" : errors));
@@ -66,7 +68,9 @@ namespace OpenWorld
         {
             var loader = Instance;
             if (loader == null) return;
-            while (loader.jobs.Count > 0) loader.Step();
+            bool wasFlushing = Flushing; Flushing = true;
+            try { while (loader.jobs.Count > 0) loader.Step(); }
+            finally { Flushing = wasFlushing; }
         }
         public static void Clear()
         {
