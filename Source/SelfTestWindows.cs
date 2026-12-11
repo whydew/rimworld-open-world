@@ -50,6 +50,7 @@ namespace OpenWorld
         static void WindowTeleport(Pawn pawn, IntVec3 chunk)
         {
             var w = pawn.Map.GetComponent<Window>(); var c = GlobalGrid.SlotRect(chunk.x, chunk.z).CenterCell;
+            if (!w.Owns(chunk.x, chunk.z)) throw new InvalidOperationException("Window teleport fixture requires an owned chunk: " + chunk);
             ClearFixture(pawn.Map, CellRect.CenteredOn(c, 12));
             pawn.Map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Teleport(pawn, c);
             foreach (var p in w.Group) FloodFillerFog.FloodUnfog(p.Position, pawn.Map); // later fixture clears may refog earlier teleports
@@ -126,9 +127,22 @@ namespace OpenWorld
             while (Windows.All.Count > 1 && guard++ < 20)
             {
                 var at = Windows.Chunk(newer, b); at.z = anchor.z + 1; int distance = at.x - anchor.x; int step = distance <= 4 ? 1 : 2;
-                WindowTeleport(b, at + new IntVec3(-step, 0, 0));
+                if (Windows.Distance(Windows.Chunk(newer, b), anchor) <= Windows.MergeDistance) break;
+                var next = at + new IntVec3(-step, 0, 0);
+                // A fixture must acquire the real chunk before clearing it. Clearing foreign terrain
+                // made a 25x25 Soil island at local (13,13), and put B outside ownership during merges.
+                if (!newer.Owns(next.x, next.z))
+                {
+                    var owner = Windows.All.First(w => w.Owns(next.x, next.z));
+                    Handover.Enqueue(owner, newer, new List<IntVec3> { next });
+                    yield return () => !Loading.Busy;
+                }
+                WindowTeleport(b, next);
                 yield return WindowTicks(90); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; WindowsInvariant("return " + guard);
             }
+            var mergeWait = Stopwatch.StartNew();
+            yield return Until(() => (Windows.All.Count == 1 && !Loading.Busy) || mergeWait.Elapsed.TotalSeconds >= 120);
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Check(Windows.All.Count == 1 && old.Group.Count == group.Count && Find.CurrentMap == old.map, "windows: manager merged all colonists into oldest map");
             SelfTest.Check(old.Owns(marked.x, marked.z) && SameMarked(hash, old.map, steelCell), "windows: marked chunk returned with identical content hash");
             SelfTest.Check(old.map.zoneManager.AllZones.Any(z => z.ID == zoneId && z.ContainsCell(steelCell)), "windows: steel rejoins ORIGINAL stockpile zone");

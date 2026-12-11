@@ -142,6 +142,9 @@ namespace OpenWorld
                 var split = b.Map.GetComponent<Window>();
                 SelfTest.Check(FastTravel.Go(split, home), "travel: split group fast travels home");
                 yield return WindowTicks(90); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                var mergeWait = Stopwatch.StartNew();
+                yield return Until(() => (Windows.All.Count == 1 && !Loading.Busy) || mergeWait.Elapsed.TotalSeconds >= 120);
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 SelfTest.Check(Windows.All.Count == 1 && b.Map.uniqueID == homeMapId && b.Map.mapPawns.FreeColonistsSpawned.Count == groupCount, "travel: split group merges into original start map");
             }
             w = Windows.All.First(); TravelInvariant("merged");
