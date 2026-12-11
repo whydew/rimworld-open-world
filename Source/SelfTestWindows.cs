@@ -50,7 +50,7 @@ namespace OpenWorld
         }
         static void WindowTeleport(Pawn pawn, IntVec3 chunk)
         {
-            var w = pawn.Map.GetComponent<Window>(); var c = GlobalGrid.SlotRect(chunk.x, chunk.z).CenterCell;
+            var w = pawn.Map.GetComponent<Window>(); var c = w.SlotRect(chunk.x, chunk.z).CenterCell;
             if (!w.Owns(chunk.x, chunk.z)) throw new InvalidOperationException("Window teleport fixture requires an owned chunk: " + chunk);
             ClearFixture(pawn.Map, CellRect.CenteredOn(c, 12));
             pawn.Map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Teleport(pawn, c);
@@ -59,9 +59,9 @@ namespace OpenWorld
         static void QueuedSlotEntry(Window w, Pawn pawn)
         {
             var enter = AccessTools.Method(typeof(Pawn_PathFollower), "TryEnterNextPathCell");
-            bool Owned(IntVec3 c) => w.Owned.Count == 0 || w.Owned[c.z / 50 * 15 + c.x / 50];
+            bool Owned(IntVec3 c) => w.Owned.Count == 0 || w.Owned[c.z / 50 * w.Slots + c.x / 50];
             var border = Windows.Addresses(w).Where(c => !w.Owns(c.x, c.z))
-                .SelectMany(c => GlobalGrid.SlotRect(c.x, c.z).EdgeCells)
+                .SelectMany(c => w.SlotRect(c.x, c.z).EdgeCells)
                 .SelectMany(to => GenAdj.CardinalDirections.Select(d => (from: Cylinder.Wrap(to + d), to)))
                 .Where(p => Owned(p.from) && p.from.Standable(w.map) && p.to.GetEdifice(w.map) == null).Take(1).ToList();
             if (!SelfTest.Check(border.Count == 1, "windows: queued entry fixture has an owned/foreign border")) return;
@@ -84,7 +84,7 @@ namespace OpenWorld
                 var target = GenAdj.CardinalDirections.Select(d => Cylinder.Wrap(original + d))
                     .Where(c => Owned(c) && c.Standable(w.map) && c.GetEdifice(w.map) == null).Take(1).ToList();
                 if (!SelfTest.Check(target.Count == 1, "windows: queued entry fixture has an owned pending target")) return;
-                int slot = target[0].z / 50 * 15 + target[0].x / 50;
+                int slot = target[0].z / 50 * w.Slots + target[0].x / 50;
                 bool added = w.Pending.Add(slot);
                 try { CheckEntry(original, target[0], "pending owned"); }
                 finally { if (added) w.Pending.Remove(slot); }
@@ -103,7 +103,7 @@ namespace OpenWorld
             foreach (var p in group) WindowTeleport(p, anchor);
             WindowsInvariant("initial");
             var b = group.Last(); int bId = b.thingIDNumber, oldId = old.map.uniqueID;
-            var marked = anchor + new IntVec3(4, 0, 0); var rect = GlobalGrid.SlotRect(marked.x, marked.z);
+            var marked = anchor + new IntVec3(4, 0, 0); var rect = old.SlotRect(marked.x, marked.z);
             ClearFixture(old.map, rect);
             foreach (var c in rect) old.map.terrainGrid.SetTerrain(c, TerrainDefOf.Concrete);
             var steelCell = rect.CenterCell; var wallCell = steelCell + new IntVec3(2, 0, 0);
@@ -145,7 +145,7 @@ namespace OpenWorld
             Current.Game.CurrentMap = old.map;
             var ownership = Windows.All.Select(w => w.DumpOwnership()).ToList();
             var loaded = Windows.All.Select(w => LoadedHashes(w.map)).ToList(); var stored = StoreHashes();
-            var loadedLines = Windows.All.Select(w => Enumerable.Range(0, 225).Select(i => ChunkSnapshot.Capture(w.map, new CellRect(i % 15 * 50, i / 15 * 50, 50, 50).Cells).ContentLines()).ToList()).ToList();
+            var loadedLines = Windows.All.Select(w => Windows.Addresses(w).Select(c => ChunkSnapshot.Capture(w.map, w.SlotRect(c.x, c.z).Cells).ContentLines()).ToList()).ToList();
             foreach (var w in Windows.All) SelfTest.Info($"windows: before save map {w.map.uniqueID} pawns " + string.Join(" ", w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == Faction.OfPlayer).Select(p => $"{p.LabelShort}@{p.Position}")));
             var game = Current.Game; GameDataSaveLoader.SaveGame("OpenWorld_windows_selftest"); GameDataSaveLoader.LoadGame("OpenWorld_windows_selftest");
             yield return () => Current.Game != game && Current.ProgramState == ProgramState.Playing && Find.CurrentMap?.GetComponent<Window>().Initialized == true;
@@ -155,10 +155,10 @@ namespace OpenWorld
             SelfTest.Check(Windows.All.Count == 2 && ownership.SequenceEqual(Windows.All.Select(w => w.DumpOwnership())), "windows: two windows and ownership dumps survive save/load");
             var reloaded = Windows.All.Select(w => LoadedHashes(w.map)).ToList(); var restoredStore = StoreHashes();
             for (int m = 0; m < reloaded.Count; m++)
-                for (int i = 0; i < 225; i++)
+                for (int i = 0; i < reloaded[m].Count; i++)
                 {
-                    if (loaded[m][i] != reloaded[m][i]) SelfTest.Info($"windows: map {Windows.All[m].map.uniqueID} slot ({i % 15},{i / 15}) owned={Windows.All[m].Owned[i]} hash changed on save/load");
-                    if (loaded[m][i] != reloaded[m][i]) DiffLines(loadedLines[m][i], ChunkSnapshot.Capture(Windows.All[m].map, new CellRect(i % 15 * 50, i / 15 * 50, 50, 50).Cells).ContentLines());
+                    if (loaded[m][i] != reloaded[m][i]) SelfTest.Info($"windows: map {Windows.All[m].map.uniqueID} slot ({i % Windows.All[m].Slots},{i / Windows.All[m].Slots}) owned={Windows.All[m].Owned[i]} hash changed on save/load");
+                    if (loaded[m][i] != reloaded[m][i]) DiffLines(loadedLines[m][i], ChunkSnapshot.Capture(Windows.All[m].map, new CellRect(i % Windows.All[m].Slots * 50, i / Windows.All[m].Slots * 50, 50, 50).Cells).ContentLines());
                 }
             foreach (var line in stored.Except(restoredStore)) SelfTest.Info("windows: stored before save only " + line);
             foreach (var line in restoredStore.Except(stored)) SelfTest.Info("windows: stored after load only " + line);
@@ -187,7 +187,7 @@ namespace OpenWorld
             SelfTest.Check(Windows.All.Count == 1 && old.Group.Count == group.Count && Find.CurrentMap == old.map, "windows: manager merged all colonists into oldest map");
             SelfTest.Check(old.Owns(marked.x, marked.z) && SameMarked(hash, old.map, steelCell), "windows: marked chunk returned with identical content hash");
             SelfTest.Check(old.map.zoneManager.AllZones.Any(z => z.ID == zoneId && z.ContainsCell(steelCell)), "windows: steel rejoins ORIGINAL stockpile zone");
-            SelfTest.Check(Windows.Addresses(old).Where(c => old.Owns(c.x, c.z)).SelectMany(c => GlobalGrid.SlotRect(c.x, c.z).Cells).Where(c => c.Walkable(old.map)).All(c => c.GetRegion(old.map) != null), "windows: regions valid in every owned slot");
+            SelfTest.Check(Windows.Addresses(old).Where(c => old.Owns(c.x, c.z)).SelectMany(c => old.SlotRect(c.x, c.z).Cells).Where(c => c.Walkable(old.map)).All(c => c.GetRegion(old.map) != null), "windows: regions valid in every owned slot");
             SelfTest.Check(!Find.WorldObjects.AllWorldObjects.Any(o => o.ID == parentId), "windows: absorbed world object removed");
             WindowsInvariant("merged"); foreach (var wait in Screenshot("windows_merged", b.Position, 70)) yield return wait;
             SelfTest.Check(SelfTest.Errors == 0, $"windows: zero red errors ({SelfTest.Errors})"); CatchUp.Enabled = true;

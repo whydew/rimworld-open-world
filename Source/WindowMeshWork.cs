@@ -25,7 +25,7 @@ namespace OpenWorld
         static bool Begin(Section section, out long started)
         {
             started = 0;
-            if (Loading.Flushing || Current.ProgramState != ProgramState.Playing || !Cylinder.On(section.map)) return true;
+            if (Loading.Flushing || Current.ProgramState != ProgramState.Playing || !Windows.IsWindow(section.map)) return true;
             if (!Available()) { deferred++; return false; }
             started = Stopwatch.GetTimestamp(); return true;
         }

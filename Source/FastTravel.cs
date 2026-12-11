@@ -49,7 +49,7 @@ namespace OpenWorld
         public static void DebugOffset()
         {
             var w = Find.CurrentMap.GetComponent<Window>();
-            Find.WindowStack.Add(new FloatMenu(new[] { -30, -15, -6, 6, 15, 30 }.Select(n => new FloatMenuOption(n + " chunks east", () => Windows.Relocate(w, new IntVec3(w.OriginX + 7 + n, 0, w.OriginZ + 7)))).ToList()));
+            Find.WindowStack.Add(new FloatMenu(new[] { -30, -15, -6, 6, 15, 30 }.Select(n => new FloatMenuOption(n + " chunks east", () => Windows.Relocate(w, new IntVec3(w.Center.x + n, 0, w.Center.z)))).ToList()));
         }
         [DebugAction("Open World", "Relocate to destination", allowedGameStates = AllowedGameStates.PlayingOnMap)]
         public static void DebugDestination()

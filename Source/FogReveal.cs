@@ -9,9 +9,10 @@ namespace OpenWorld
     {
         public static IEnumerable<bool> Steps(Map map, IEnumerable<IntVec3> roots)
         {
+            bool torus = Cylinder.On(map);
             var queue = new Queue<IntVec3>();
             var visited = new HashSet<IntVec3>();
-            bool Pass(IntVec3 c) => map.fogGrid.IsFogged(c) && c.GetTerrain(map)?.defName != "OpenWorld_Void" &&
+            bool Pass(IntVec3 c) => c.InBounds(map) && map.fogGrid.IsFogged(c) && c.GetTerrain(map)?.defName != "OpenWorld_Void" &&
                 c.GetEdifice(map)?.def.MakeFog != true;
             foreach (var root in roots)
                 if (Pass(root) && visited.Add(root)) queue.Enqueue(root);
@@ -24,13 +25,13 @@ namespace OpenWorld
                     if (thing is Pawn pawn) pawn.mindState.Active = true;
                 foreach (var d in GenAdj.CardinalDirections)
                 {
-                    var next = Cylinder.Wrap(c + d);
+                    var next = torus ? Cylinder.Wrap(c + d) : c + d;
                     if (Pass(next) && visited.Add(next)) queue.Enqueue(next);
                 }
                 foreach (var d in GenAdj.AdjacentCells)
                 {
-                    var next = Cylinder.Wrap(c + d);
-                    if (map.fogGrid.IsFogged(next) && next.GetEdifice(map)?.def.MakeFog == true)
+                    var next = torus ? Cylinder.Wrap(c + d) : c + d;
+                    if (next.InBounds(map) && map.fogGrid.IsFogged(next) && next.GetEdifice(map)?.def.MakeFog == true)
                         map.fogGrid.Unfog(next);
                 }
                 if (++batch == 256) { batch = 0; yield return true; }

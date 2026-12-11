@@ -89,7 +89,7 @@ namespace OpenWorld
         }
         public static void Defend(Map map, IntVec3 chunk)
         {
-            var rect = GlobalGrid.SlotRect(chunk.x, chunk.z);
+            var rect = map.GetComponent<Window>().SlotRect(chunk.x, chunk.z);
             foreach (var d in Destinations.Current.At(chunk).Where(d => d.Settlement?.Faction != null))
             {
                 var faction = d.Settlement.Faction;

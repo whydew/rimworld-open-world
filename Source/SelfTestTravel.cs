@@ -26,14 +26,14 @@ namespace OpenWorld
         // A 1x1 door's rotation is redrawn from its walls every frame (Building_Door.DoorPreDraw), so it is not compared.
         static List<string> SettlementLines(Map map, IntVec3 chunk)
         {
-            var rect = GlobalGrid.SlotRect(chunk.x, chunk.z);
+            var rect = map.GetComponent<Window>().SlotRect(chunk.x, chunk.z);
             return rect.Cells.Select(c => $"{c}:{c.GetTerrain(map).defName}:{c.GetRoof(map)?.defName}")
                 .Concat(map.listerThings.AllThings.OfType<Building>().Where(b => rect.Contains(b.Position)).OrderBy(b => b.thingIDNumber)
                     .Select(b => $"{b.ThingID}:{b.def.defName}:{b.Stuff?.defName}:{b.Position}:{(b is Building_Door && b.def.size == IntVec2.One ? "door" : b.Rotation.AsInt.ToString())}:{b.HitPoints}")).ToList();
         }
         static bool Defended(Window w, Destination d, bool defend = true)
         {
-            var rect = GlobalGrid.SlotRect(d.Chunk.x, d.Chunk.z); var faction = d.Settlement.Faction;
+            var rect = w.SlotRect(d.Chunk.x, d.Chunk.z); var faction = d.Settlement.Faction;
             var pawns = w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == faction && p.RaceProps.Humanlike && rect.Contains(p.Position)).ToList();
             return pawns.Count > 0 && pawns.All(p => p.GetLord() != null && (!defend || p.GetLord().LordJob is LordJob_DefendBase));
         }
@@ -57,7 +57,7 @@ namespace OpenWorld
             var town = destinations.Entries.Where(d => d.Settlement != null && !d.Settlement.Faction.HostileTo(Faction.OfPlayer) && !d.Discovered && Windows.Distance(d.Chunk, home.Chunk) > 20 && !GlobalGrid.Current.IsPolar(d.Chunk.z - 3))
                 .OrderBy(d => Windows.Distance(d.Chunk, home.Chunk)).FirstOrDefault();
             foreach (var p in group) WindowTeleport(p, home.Chunk);
-            var marked = home.Chunk + new IntVec3(2, 0, 0); var rect = GlobalGrid.SlotRect(marked.x, marked.z); var steelCell = rect.CenterCell;
+            var marked = home.Chunk + new IntVec3(2, 0, 0); var rect = w.SlotRect(marked.x, marked.z); var steelCell = rect.CenterCell;
             ClearFixture(w.map, rect);
             foreach (var c in rect) w.map.terrainGrid.SetTerrain(c, TerrainDefOf.Concrete);
             var steel = ThingMaker.MakeThing(ThingDefOf.Steel); steel.stackCount = 37; GenSpawn.Spawn(steel, steelCell, w.map);
@@ -75,13 +75,13 @@ namespace OpenWorld
                 Windows.Relocate(w, town.Chunk + new IntVec3(0, 0, -3));
                 yield return () => !Loading.Busy; w = group[0].Map.GetComponent<Window>();
                 SelfTest.Check(w.Owns(town.Chunk.x, town.Chunk.z) && !town.Discovered, "travel: settlement generated three chunks north, still undiscovered");
-                SelfTest.Check(w.map.listerThings.AllThings.OfType<Building>().Any(b => b.Faction == town.Settlement.Faction && GlobalGrid.SlotRect(town.Chunk.x, town.Chunk.z).Contains(b.Position)), "travel: settlement has faction buildings");
+                SelfTest.Check(w.map.listerThings.AllThings.OfType<Building>().Any(b => b.Faction == town.Settlement.Faction && w.SlotRect(town.Chunk.x, town.Chunk.z).Contains(b.Position)), "travel: settlement has faction buildings");
                 SelfTest.Check(Defended(w, town, false), "travel: settlement has faction pawns with lords");
                 var townLines = SettlementLines(w.map, town.Chunk);
-                SelfTest.Info($"travel: town chunk {town.Chunk} slot centre {GlobalGrid.SlotRect(town.Chunk.x, town.Chunk.z).CenterCell}; travellers at {string.Join(" ", group.Select(p => p.Position))}");
+                SelfTest.Info($"travel: town chunk {town.Chunk} slot centre {w.SlotRect(town.Chunk.x, town.Chunk.z).CenterCell}; travellers at {string.Join(" ", group.Select(p => p.Position))}");
                 // The base is still fogged (undiscovered); draw it without fog for the evidence shot.
                 DebugViewSettings.drawFog = false;
-                foreach (var wait in Screenshot("travel_town", GlobalGrid.SlotRect(town.Chunk.x, town.Chunk.z).CenterCell, 45)) yield return wait;
+                foreach (var wait in Screenshot("travel_town", w.SlotRect(town.Chunk.x, town.Chunk.z).CenterCell, 45)) yield return wait;
                 DebugViewSettings.drawFog = true;
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 WindowTeleport(group[0], town.Arrival); yield return WindowTicks(30); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
@@ -113,7 +113,7 @@ namespace OpenWorld
             SelfTest.Check(loadedHashes.SequenceEqual(LoadedHashes(w.map)) && storedHashes.SequenceEqual(StoreHashes()), "travel: every loaded and stored chunk hash survives save/load");
             TravelInvariant("loaded");
             var start = Find.Maps.Single(m => m.uniqueID == homeMapId).GetComponent<Window>();
-            SelfTest.Check(start.Idle == idleHome && (!start.Idle || (start.Pending.Count == 225 && !Windows.All.Contains(start))), "travel: idle start shell survives save/load outside active windows");
+            SelfTest.Check(start.Idle == idleHome && (!start.Idle || (start.Pending.Count == start.Slots * start.Slots && !Windows.All.Contains(start))), "travel: idle start shell survives save/load outside active windows");
             SelfTest.Check(w.map.mapPawns.AllPawnsSpawned.Any(p => p.thingIDNumber == animalId && p.Faction == Faction.OfPlayer), "travel: travelling player animal survives save/load");
             Windows.Relocate(w, home.Chunk);
             yield return () => !Loading.Busy; w = Windows.LastBuilt; group = w.Group.Where(p => p.IsColonistPlayerControlled).ToList();

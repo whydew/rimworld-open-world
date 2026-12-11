@@ -48,6 +48,11 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | 2026-12-10 | 7 | All window maps share one ground-scatter point set, so the pebble and grass decoration layout repeats per 750² window. | `Source/WindowMeshes.cs` |
 | 2026-12-10 | 7 | While loading jobs run, the process-wide GC latency mode is `SustainedLowLatency`, and the default returns when they finish. It costs about 15% ms/tick, so it stays off in normal play. A GC is also forced under the loading screen after a save loads. Without these, blocking gen-2 collections paused frames for 1.5–2.2 s on a heap of about 4 GB. | `Source/Loading.cs` |
 | 2026-12-10 | 7 | After a save loads, loading jobs wait 5 playable frames. The first frame after a load is slow on its own (about 1.7 s, plus the old heap's GC). Those frames are not counted as loading hitches. | `Source/Loading.cs` |
+| 2026-12-11 | 8 | A loader-only window is a *fixed* window: a plain (non-torus) map of S×S chunks, S = 3 for one loader (150×150 cells), up to 15 for a spread-out cluster (bounding box + 1 chunk margin). It is addressed from its origin, never recycles and has no wrap edge, so its edges are real map edges. All torus windows stay 750². | `Source/Window.cs`, `Source/WindowJobs.cs` |
+| 2026-12-11 | 8 | A fixed window is always the absorbed side of a merge; nothing merges into it. It merges when a colonist's window comes within 3 chunks of its loader, as before. | `Source/Windows.cs` |
+| 2026-12-11 | 8 | A 750² window left holding only loaders (for example after fast travel) moves them into fixed windows ("shrink") and then closes; the start map becomes the idle shell. A player animal left with the loader keeps the big window (no shrink). | `Source/Windows.cs` |
+| 2026-12-11 | 8 | Loader clusters wider than 13 chunks get a 15×15 fixed window; loaders outside it stay in the old window. A multi-cell thing restored into a fixed window whose footprint would leave the map is shifted inward to fit (logged). | `Source/WindowJobs.cs`, `Source/ChunkStore.cs` |
+| 2026-12-11 | 8 | The Milestone 8 suite ran every mode except `chunks` (about 1 h), which runs once in Milestone 12 as decided on 2026-12-11. | `docs/milestone-8-results.md` |
 
 ## Decisions from review (2026-12-10)
 

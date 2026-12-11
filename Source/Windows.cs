@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using LudeonTK;
 using RimWorld;
 using RimWorld.Planet;
@@ -17,9 +18,9 @@ namespace OpenWorld
             foreach (var step in RevealSteps(w, chunks)) { }
         }
         public static IEnumerable<bool> RevealSteps(Window w, IEnumerable<IntVec3> chunks)
-            => FogReveal.Steps(w.map, chunks.SelectMany(a => GlobalGrid.SlotRect(a.x, a.z).EdgeCells)
+            => FogReveal.Steps(w.map, chunks.SelectMany(a => w.SlotRect(a.x, a.z).EdgeCells)
                 .Where(c => c.Walkable(w.map) && c.GetEdifice(w.map) == null &&
-                    GenAdj.CardinalDirections.Any(d => !w.map.fogGrid.IsFogged(Cylinder.Wrap(c + d)) && Cylinder.Wrap(c + d).Walkable(w.map))));
+                    GenAdj.CardinalDirections.Select(d => Cylinder.On(w.map) ? Cylinder.Wrap(c + d) : c + d).Any(n => n.InBounds(w.map) && !w.map.fogGrid.IsFogged(n) && n.Walkable(w.map))));
         public static void Enqueue(Window from, Window to, List<IntVec3> chunks)
             => Loading.Enqueue("handover", from, Steps(from, to, chunks));
         static IEnumerable<bool> Steps(Window from, Window to, List<IntVec3> chunks)
@@ -28,7 +29,7 @@ namespace OpenWorld
             {
                 if (!Find.Maps.Contains(from.map) || !Find.Maps.Contains(to.map) || from.Idle || to.Idle) yield break;
                 if (!from.Owns(c.x, c.z) || !to.InRange(c.x, c.z) || to.Owns(c.x, c.z) ||
-                    Windows.Travellers(from).Any(p => GlobalGrid.SlotRect(c.x, c.z).Contains(p.Position))) continue;
+                    Windows.Travellers(from).Any(p => from.SlotRect(c.x, c.z).Contains(p.Position))) continue;
                 foreach (var step in MoveSteps(from, to, new List<IntVec3> { c })) yield return step;
             }
         }
@@ -44,7 +45,7 @@ namespace OpenWorld
             {
                 if (!Find.Maps.Contains(from.map) || !Find.Maps.Contains(to.map) || from.Idle || to.Idle) yield break;
                 if (!from.Owns(c.x, c.z) || !to.InRange(c.x, c.z) || to.Owns(c.x, c.z)) throw new InvalidOperationException("Invalid handover");
-                var rect = GlobalGrid.SlotRect(c.x, c.z);
+                var rect = from.SlotRect(c.x, c.z);
                 if (beforeSwap == null && from.Group.Any(p => rect.Contains(p.Position))) throw new InvalidOperationException("Player pawn in handover");
                 bool oldFrom = from.Transferring, oldTo = to.Transferring;
                 from.Transferring = to.Transferring = true;
@@ -60,12 +61,21 @@ namespace OpenWorld
                     List<int> liftFrom = null, liftTo = null;
                     Run("liftFrom", () => liftFrom = from.LiftEdge(new[] { from.SlotIndex(c.x, c.z) })); yield return true;
                     Run("liftTo", () => liftTo = to.LiftEdge(new[] { to.SlotIndex(c.x, c.z) })); yield return true;
-                    Run("contents", () =>
+                    ChunkSnapshot snapshot = null;
+                    Run("capture", () => { beforeSwap?.Invoke(c); snapshot = ChunkSnapshot.Capture(from.map, rect.Cells); }); yield return true;
+                    Run("unload", () => ChunkSnapshot.UnloadMany(from.map, new[] { snapshot })); yield return true;
+                    Run("rebase", () => { from.MakeForeign(c.x, c.z); snapshot.Rebase(to.SlotRect(c.x, c.z)); }); yield return true;
+                    using (var restore = snapshot.RestoreSteps(to.map).GetEnumerator())
+                        while (true)
+                        {
+                            bool more = false;
+                            Run("restore", () => more = restore.MoveNext());
+                            if (!more) break;
+                            yield return true;
+                        }
+                    Run("ownership", () =>
                     {
-                        beforeSwap?.Invoke(c);
-                        var snapshot = ChunkSnapshot.Capture(from.map, rect.Cells);
-                        ChunkSnapshot.UnloadMany(from.map, new[] { snapshot });
-                        from.MakeForeign(c.x, c.z); snapshot.Restore(to.map); Settlements.Defend(to.map, c);
+                        Settlements.Defend(to.map, c);
                         to.SetOwned(c.x, c.z, true); to.Pending.Remove(to.SlotIndex(c.x, c.z));
                         afterSwap?.Invoke(c);
                     }); yield return true;
@@ -73,7 +83,7 @@ namespace OpenWorld
                     Run("sealTo", () => to.SealEdge(liftTo)); to.Transferring = oldTo; yield return true;
                     Run("regionsFrom", from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms); yield return true;
                     Run("regionsTo", to.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms); yield return true;
-                    foreach (var step in FogReveal.Steps(to.map, to.Group.Where(p => rect.Contains(p.Position)).Select(p => p.Position))) yield return step;
+                    foreach (var step in FogReveal.Steps(to.map, to.Group.Where(p => to.SlotRect(c.x, c.z).Contains(p.Position)).Select(p => p.Position))) yield return step;
                     // Each map resumes as soon as its edge is sealed; fog work needs no simulation pause.
                     using (var reveal = RevealSteps(to, new[] { c }).GetEnumerator())
                         while (true)
@@ -99,6 +109,9 @@ namespace OpenWorld
 
     public sealed partial class Windows : GameComponent
     {
+        static readonly ConditionalWeakTable<Map, Window> components = new ConditionalWeakTable<Map, Window>();
+        internal static void Register(Window w) { components.Remove(w.map); components.Add(w.map, w); }
+        public static bool IsWindow(Map map) => map != null && components.TryGetValue(map, out var w) && w.Initialized;
         public static bool AutoSplit = true, AutoMerge = true;
         public const int LinkDistance = 5, MergeDistance = 3, Hysteresis = 2;
         public static IntVec3? SplitCenter;
@@ -121,25 +134,32 @@ namespace OpenWorld
             if (Find.TickManager.TicksGame % 30 != 0) return;
             Destinations.Current.DiscoverNearby(); WorldOverlay.Refresh();
             if (Loading.Busy) return;
-            foreach (var w in All) if (!w.Building && w.AutoMove) w.UpdateWindow();
+            // A departed group can leave every remaining anchor behind. Shrink those clusters
+            // before considering recycles, since the old ring no longer needs to follow them.
+            foreach (var w in All.Where(w => !w.Fixed && !w.Building && LoaderOnly(w)))
+            {
+                Split(w, Clusters(w).First(), true); return;
+            }
+            foreach (var w in All) if (!w.Fixed && !w.Building && w.AutoMove) w.UpdateWindow();
             if (Loading.Busy) return;
             if (AutoSplit)
-                foreach (var w in All)
+                foreach (var w in All.Where(w => !w.Fixed && !w.Building))
                 {
                     var clusters = Clusters(w);
-                    if (clusters.Count > 1) { Split(w, clusters.OrderBy(c => c.Any(t => t is Pawn) ? 1 : 0).ThenBy(c => c.Count).ThenByDescending(c => Distance(Center(c.Select(p => Chunk(w, p))), new IntVec3(w.OriginX + 7, 0, w.OriginZ + 7))).First()); break; }
+                    if (clusters.Count > 1) { Split(w, clusters.OrderBy(c => c.Any(t => t is Pawn) ? 1 : 0).ThenBy(c => c.Count).ThenByDescending(c => Distance(Center(c.Select(p => Chunk(w, p))), w.Center)).First()); break; }
                 }
             if (Loading.Busy) return;
             var windows = All.Where(w => !w.Building).ToList();
             foreach (var w in windows) if (Anchors(w).Count == 0) { Close(w); return; }
             if (AutoMerge)
-                foreach (var newer in All.AsEnumerable().Reverse())
+                foreach (var from in All.AsEnumerable().Reverse())
                 {
-                    var older = All.FirstOrDefault(w => w.map.uniqueID < newer.map.uniqueID && CanMerge(newer, w));
-                    if (older != null) { Merge(newer, older, true); break; }
+                    var to = All.FirstOrDefault(w => w != from && !w.Fixed && (from.Fixed || w.map.uniqueID < from.map.uniqueID) && CanMerge(from, w));
+                    if (to != null) { Merge(from, to, true); break; }
                 }
             Rebalance();
         }
+        static bool LoaderOnly(Window w) => w.Group.Count == 0 && Travellers(w).Count == 0 && Loaders(w).Count > 0;
         static List<List<Thing>> Clusters(Window w)
         {
             var remaining = Anchors(w); var result = new List<List<Thing>>();
@@ -156,20 +176,20 @@ namespace OpenWorld
         {
             var timer = Stopwatch.StartNew();
             w.LazyMeshes = !w.Idle;
-            w.OriginX = center.x - 7; w.OriginZ = center.z - 7;
-            w.ChunkX = Enumerable.Repeat(0, 225).ToList(); w.ChunkZ = Enumerable.Repeat(0, 225).ToList(); w.Owned = Enumerable.Repeat(false, 225).ToList();
+            w.OriginX = center.x - w.Slots / 2; w.OriginZ = center.z - w.Slots / 2;
+            w.ChunkX = Enumerable.Repeat(0, w.Slots * w.Slots).ToList(); w.ChunkZ = Enumerable.Repeat(0, w.Slots * w.Slots).ToList(); w.Owned = Enumerable.Repeat(false, w.Slots * w.Slots).ToList();
             w.Generator = new ChunkGenerator(GlobalGrid.Current); w.Pending.Clear(); w.Idle = false; w.Building = true;
             var terrain = w.map.terrainGrid.topGrid;
             var empty = DefDatabase<TerrainDef>.GetNamed("OpenWorld_Void");
             for (int i = 0; i < terrain.Length; i++) terrain[i] = empty;
-            for (int z = w.OriginZ; z < w.OriginZ + 15; z++)
-                for (int x = w.OriginX; x < w.OriginX + 15; x++)
+            for (int z = w.OriginZ; z < w.OriginZ + w.Slots; z++)
+                for (int x = w.OriginX; x < w.OriginX + w.Slots; x++)
                 {
                     int i = w.SlotIndex(x, z); w.ChunkX[i] = x; w.ChunkZ[i] = z; w.Pending.Add(i);
                 }
-            w.StartCell = GlobalGrid.SlotRect(center.x, center.z).CenterCell; w.Initialized = true;
-            w.map.fogGrid.Refog(new CellRect(0, 0, 750, 750));
-            if (!WindowCreation.Constructing(w.map)) { Cylinder.Enable(w.map); MapGenerator.PlayerStartSpot = w.StartCell; }
+            w.StartCell = w.SlotRect(center.x, center.z).CenterCell; w.Initialized = true;
+            w.map.fogGrid.Refog(new CellRect(0, 0, w.Size, w.Size));
+            if (!WindowCreation.Constructing(w.map)) { if (!w.Fixed) Cylinder.Enable(w.map); MapGenerator.PlayerStartSpot = w.StartCell; }
             w.GenerationMilliseconds = timer.Elapsed.TotalMilliseconds;
         }
         static IntVec3 Center(IEnumerable<IntVec3> chunks)
@@ -200,18 +220,20 @@ namespace OpenWorld
             pawn.jobs.StopAll(); pawn.mindState?.priorityWork?.ClearPrioritizedWorkAndJobQueue();
             pawn.GetLord()?.Notify_PawnLost(pawn, PawnLostCondition.ExitedMap); pawn.DeSpawn();
         }
-        static void Spawn(List<(Pawn pawn, IntVec3 cell, bool drafted, Area area)> pawns, Window to)
+        static void Spawn(List<(Pawn pawn, IntVec3 cell, bool drafted, Area area)> pawns, Window to, Window from = null)
         {
             foreach (var p in pawns)
             {
-                GenSpawn.Spawn(p.pawn, p.cell, to.map); if (p.pawn.drafter != null) p.pawn.drafter.Drafted = p.drafted;
+                GenSpawn.Spawn(p.pawn, from == null ? p.cell : to.LocalCell(from.GlobalCell(p.cell)), to.map); if (p.pawn.drafter != null) p.pawn.drafter.Drafted = p.drafted;
                 if (p.area != null && p.pawn.playerSettings != null) p.pawn.playerSettings.AreaRestrictionInPawnCurrentMap = ChunkSnapshot.Twin(p.area, to.map);
                 // Handover/relocate reveal fog in yielded steps. A vanilla flood here can traverse
                 // the whole connected window again for every pawn in this same swap step.
             }
         }
-        static bool CanMerge(Window from, Window to) => Anchors(from).Count > 0 && Anchors(to).Count > 0 &&
-            Anchors(from).All(p => { var c = Chunk(from, p); return c.x >= to.OriginX + 1 && c.x < to.OriginX + 14 && c.z >= to.OriginZ + 1 && c.z < to.OriginZ + 14; }) &&
+        static bool Interior(Window w, IntVec3 c) => c.x >= w.OriginX + 1 && c.x < w.OriginX + w.Slots - 1 &&
+            c.z >= w.OriginZ + 1 && c.z < w.OriginZ + w.Slots - 1;
+        static bool CanMerge(Window from, Window to) => !to.Fixed && !from.Building && !to.Building && Anchors(from).Count > 0 && Anchors(to).Count > 0 &&
+            Anchors(from).All(p => Interior(to, Chunk(from, p))) &&
             Anchors(from).Any(p => Anchors(to).Any(q => Distance(Chunk(from, p), Chunk(to, q)) <= MergeDistance));
         public static List<Pawn> Travellers(Window w) => w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony).ToList();
         public static string CheckOwnership()
@@ -230,7 +252,7 @@ namespace OpenWorld
                     // Staged fills own nothing yet, but may contain restored grids/things while
                     // the entire map is suspended. Ordinary pending foreign slots must stay void.
                     if (w.Transferring && w.Pending.Contains(w.SlotIndex(c.x, c.z))) continue;
-                    var bad = GlobalGrid.SlotRect(c.x, c.z).Cells.Where(cell => cell.Walkable(w.map) || cell.GetThingList(w.map).Any(t => !w.EdgeWalls.Contains(t))).DefaultIfEmpty(IntVec3.Invalid).First();
+                    var bad = w.SlotRect(c.x, c.z).Cells.Where(cell => cell.Walkable(w.map) || cell.GetThingList(w.map).Any(t => !w.EdgeWalls.Contains(t))).DefaultIfEmpty(IntVec3.Invalid).First();
                     if (bad.IsValid)
                         errors.Add($"map {w.map.uniqueID} foreign {c}: cell {bad} {bad.GetTerrain(w.map).defName} holds [{string.Join(",", bad.GetThingList(w.map).Select(t => $"{t.ThingID}@{t.Position}"))}]");
                 }
