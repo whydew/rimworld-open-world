@@ -43,6 +43,10 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | 2026-12-10 | 7 | A split or fast travel builds its window first and swaps the group in when it's done, a few seconds after the trigger (the group stays in its old window meanwhile). No split prediction before the existing 6-chunk trigger. Chunks the new group takes over from the old window move after the swap, nearest first. | `Source/Windows.cs` |
 | 2026-12-10 | 7 | The start map is never removed: when its group leaves, its chunks are stored and it stays as an empty "idle shell" that the next split or fast travel reuses. | `Source/Windows.cs` |
 | 2026-12-10 | 7 | Settlement chunks get no wild plants or natural rock inside the base area (BaseGen would clear them), and BaseGen runs one symbol per step. | `Source/ChunkGenerator.cs`, `Source/Settlements.cs` |
+| 2026-12-10 | 7 | Rebuilding the meshes of visible sections is capped at about 6 ms per frame, shared by every map. Sections that changed recently can show their old mesh for a few frames, and the arrival area is warmed before a fast-travel swap. | `Source/WindowMeshes.cs`, `Source/WindowMeshWork.cs` |
+| 2026-12-10 | 7 | On window maps, once more than 12,000 cells change in one batch, path data is rebuilt in full (about 80 ms) instead of cell by cell (about 7 µs per cell). | `Source/PathDataBatch.cs` |
+| 2026-12-10 | 7 | All window maps share one ground-scatter point set, so the pebble and grass decoration layout repeats per 750² window. | `Source/WindowMeshes.cs` |
+| 2026-12-10 | 7 | The mod sets the process-wide GC latency mode to `SustainedLowLatency`, and forces a GC under the loading screen after a save loads. Without these, blocking gen-2 collections paused frames for 1.5–2.2 s on a heap of about 4 GB. | `Source/Window.cs`, `Source/Loading.cs` |
 
 ## Decisions from review (2026-12-10)
 
