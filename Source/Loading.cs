@@ -69,15 +69,20 @@ namespace OpenWorld
         }
         // The first playable frames after a load are slow on their own (up to ~1.7 s); start no loading work in them.
         int settleFrames;
+        int backlogUntil; float backlogStart;
         public override void GameComponentUpdate()
         {
             if (Current.ProgramState != ProgramState.Playing || LongEventHandler.AnyEventNowOrWaiting) return;
             if (settleFrames > 0) { settleFrames--; return; }
-            // Loading jobs allocate heavily on a ~4 GB heap, where a blocking gen-2 collection paused 1.5-2.2 s.
-            // Ask for background gen-2 collections only while they run; the mode costs ~15% ms/tick in normal play.
-            var latency = jobs.Count > 0 ? GCLatencyMode.SustainedLowLatency : GCLatencyMode.Interactive;
+            // Loading jobs, and the section mesh backlog a job leaves, allocate heavily on a ~4 GB heap, where a blocking
+            // gen-2 collection paused 0.8-2.2 s. Ask for background gen-2 collections only then: the mode costs ~15% ms/tick
+            // in normal play, which also keeps some sections dirty. So the backlog ends when it first clears (held 10 frames,
+            // as Background serves one window per frame in turn) or after 30 s.
+            if (jobs.Count > 0) { backlogStart = Time.realtimeSinceStartup; backlogUntil = Time.frameCount + 10; }
+            var latency = jobs.Count > 0 || (Time.frameCount < backlogUntil && Time.realtimeSinceStartup - backlogStart < 30f)
+                ? GCLatencyMode.SustainedLowLatency : GCLatencyMode.Interactive;
             if (GCSettings.LatencyMode != latency) GCSettings.LatencyMode = latency;
-            if (jobs.Count == 0) { WindowMeshes.Background(); return; }
+            if (jobs.Count == 0) { if (WindowMeshes.Background() && Time.frameCount < backlogUntil) backlogUntil = Time.frameCount + 10; return; }
             var timer = Stopwatch.StartNew();
             do { if (!Step()) break; } while (jobs.Count > 0 && timer.Elapsed.TotalMilliseconds < 6);
         }

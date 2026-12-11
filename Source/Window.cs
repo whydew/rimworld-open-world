@@ -89,6 +89,7 @@ namespace OpenWorld
         public override void MapComponentTick()
         {
             if (!Initialized || Idle || Building) return;
+            if (Find.TickManager.TicksGame % 250 == 0) PathPoolTrim.Trim(map);
             DriveWalk();
         }
         public int ClimateWanted = -1;

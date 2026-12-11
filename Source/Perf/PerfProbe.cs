@@ -24,7 +24,7 @@ namespace OpenWorld.Perf
         static readonly Dictionary<string, HitchStats> hitches = new Dictionary<string, HitchStats>();
         static readonly Dictionary<int, HashSet<string>> hitchFrames = new Dictionary<int, HashSet<string>>();
         static int pendingFrame = -1;
-        static double pendingDelta, pendingGcMs, lastGcMs; static int pendingGen2, lastGen2;
+        static double pendingDelta, pendingGcMs, lastGcMs; static int pendingGen2, lastGen2, lastGen0;
         public static void Hitch(string op)
         {
             if (!hitches.ContainsKey(op)) hitches.Add(op, new HitchStats());
@@ -66,16 +66,63 @@ namespace OpenWorld.Perf
                 {
                     frames++;
                     worstFrameMs = Math.Max(worstFrameMs, delta);
+                    if (delta > 40) Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf probeframe ms={0:F1} gcPauseMs={1:F1} gen0={2} gen2={3} jobs={4}",
+                        delta, gcMs - lastGcMs, GC.CollectionCount(0) - lastGen0, gen2 - lastGen2, hitchFrames.ContainsKey(Time.frameCount) || hitchFrames.ContainsKey(Time.frameCount - 1)));
                 }
             }
-            lastFrameMs = now; lastGcMs = gcMs; lastGen2 = gen2;
+            lastFrameMs = now; lastGcMs = gcMs; lastGen2 = gen2; lastGen0 = GC.CollectionCount(0);
             lastFrame = Time.frameCount;
             previousPlaying = playing;
+        }
+
+        /// <summary>Bytes of native allocations Waylith's allocator still tracks (Unity.Collections and similar); -1 if unknown.</summary>
+        public static long TrackedNativeBytes()
+        {
+            try
+            {
+                var type = Type.GetType("Waylith.Runtime.NativeAllocationRuntime, Waylith");
+                var table = (System.Collections.IDictionary)type.GetField("Allocations", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
+                long total = 0;
+                lock (table) foreach (var record in table.Values) total += (long)record.GetType().GetProperty("Size").GetValue(record);
+                return total;
+            }
+            catch { return -1; }
+        }
+
+        static string NativeByFrame()
+        {
+            try
+            {
+                var type = Type.GetType("Waylith.Runtime.NativeAllocationRuntime, Waylith");
+                var table = (System.Collections.IDictionary)type.GetField("Allocations", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
+                var buckets = new SortedDictionary<int, (long bytes, int count)>();
+                var kinds = new SortedDictionary<string, (long bytes, int count)>();
+                var sizes = new SortedDictionary<int, (long bytes, int count)>();
+                void Add<K>(SortedDictionary<K, (long bytes, int count)> d, K key, long size) { d.TryGetValue(key, out var b); d[key] = (b.bytes + size, b.count + 1); }
+                lock (table) foreach (var record in table.Values)
+                {
+                    long size = (long)record.GetType().GetProperty("Size").GetValue(record);
+                    Add(buckets, (int)record.GetType().GetProperty("FrameAllocated").GetValue(record) / 500 * 500, size);
+                    Add(kinds, record.GetType().GetProperty("Allocator").GetValue(record).ToString(), size);
+                    int log2 = 0; while ((1L << (log2 + 2)) <= size) log2 += 2;
+                    Add(sizes, log2, size);
+                }
+                string Format<K>(SortedDictionary<K, (long bytes, int count)> d, Func<K, string> key) => string.Join(" ", d.Where(p => p.Value.bytes > 20 << 20).Select(p => string.Format(CultureInfo.InvariantCulture, "{0}:{1:F0}MB/{2}", key(p.Key), p.Value.bytes / 1048576d, p.Value.count)));
+                return Format(buckets, k => k.ToString()) + " byKind=" + Format(kinds, k => k) + " bySize=" + Format(sizes, k => "2^" + k);
+            }
+            catch (Exception e) { return e.GetType().Name; }
         }
 
         public static IEnumerable<Func<bool>> Summary(string mode)
         {
             yield return () => Ready;
+            // -openWorldProbeAtTick=N: run at Ultrafast until game tick N first, so modes and vanilla compare at the same game age
+            // (from about tick 20,000 wild plants start dying of old age, and each death scans whole-map lists).
+            if (GenCommandLine.TryGetCommandLineArg("openWorldProbeAtTick", out string atTick) && int.TryParse(atTick, out int probeTick) && Find.TickManager.TicksGame < probeTick)
+            {
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Ultrafast;
+                yield return () => Find.TickManager.TicksGame >= probeTick;
+            }
             // Same view in every host: map centre at a fixed zoom, then let the camera and meshes settle.
             Find.CameraDriver.SetRootPosAndSize(Find.CurrentMap.Center.ToVector3Shifted(), CameraZoom);
             Find.TickManager.CurTimeSpeed = TimeSpeed.Normal;
@@ -91,6 +138,7 @@ namespace OpenWorld.Perf
             double worst = worstFrameMs;
 
             Find.TickManager.CurTimeSpeed = TimeSpeed.Ultrafast;
+            Log.Message("[OWTEST] perf ultrafast start"); // profiler hook: Tools/profile.ps1 attaches here
             int ticks = Find.TickManager.TicksGame;
             timer.Restart();
             yield return () => timer.Elapsed.TotalSeconds >= 10;
@@ -105,6 +153,10 @@ namespace OpenWorld.Perf
                 workingSetMB = process.WorkingSet64 / 1048576d;
             }
 
+            var gcInfo = GC.GetGCMemoryInfo(GCKind.Any);
+            Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf nativeTracked MB={0:F1} frame={1} byFrame={2}", TrackedNativeBytes() / 1048576d, Time.frameCount, NativeByFrame()));
+            Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf memory gcMB={0:F1} privateMB={1:F1} gcCommittedMB={2:F1} gcFragmentedMB={3:F1} gcHeapMB={4:F1}",
+                gcMB, privateMB, gcInfo.TotalCommittedBytes / 1048576d, gcInfo.FragmentedBytes / 1048576d, gcInfo.HeapSizeBytes / 1048576d));
             string save = "OpenWorld_perf_" + mode;
             timer.Restart();
             GameDataSaveLoader.SaveGame(save);
@@ -121,10 +173,10 @@ namespace OpenWorld.Perf
                 Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf hitch op={0} frames={1} worstFrameMs={2:F2}", pair.Key, pair.Value.Frames, pair.Value.Worst));
             var hitch = hitches.OrderByDescending(p => p.Value.Worst).FirstOrDefault();
             Log.Message(string.Format(CultureInfo.InvariantCulture,
-                "[OWTEST] perf summary mode={0} biome={1} seed={2} size={3} maps={4} things={5} fps={6:F1} worstFrameMs={7:F2} runWorstFrameMs={8:F2} tps={9:F1} msPerTick={10:F2} gcMB={11:F1} privateMB={12:F1} workingSetMB={13:F1} saveMB={14:F2} saveS={15:F2} loadS={16:F2} hitchWorstFrameMs={17:F2} hitchOp={18}",
+                "[OWTEST] perf summary mode={0} biome={1} seed={2} size={3} maps={4} things={5} fps={6:F1} worstFrameMs={7:F2} runWorstFrameMs={8:F2} tps={9:F1} msPerTick={10:F2} gcMB={11:F1} privateMB={12:F1} workingSetMB={13:F1} saveMB={14:F2} saveS={15:F2} loadS={16:F2} hitchWorstFrameMs={17:F2} hitchOp={18} ticks={19}",
                 mode, Find.WorldGrid[Find.GameInfo.startingTile].PrimaryBiome.defName, Find.World.info.seedString, map.Size.x, Find.Maps.Count,
                 Find.Maps.Sum(m => m.listerThings.AllThings.Count), fps, worst, RunWorstFrameMs,
-                tps, msPerTick, gcMB, privateMB, workingSetMB, saveMB, saveS, loadS, hitch.Value?.Worst ?? 0, hitch.Key ?? "none"));
+                tps, msPerTick, gcMB, privateMB, workingSetMB, saveMB, saveS, loadS, hitch.Value?.Worst ?? 0, hitch.Key ?? "none", Find.TickManager.TicksGame));
         }
     }
 }

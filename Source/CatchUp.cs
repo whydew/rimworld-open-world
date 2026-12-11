@@ -59,6 +59,9 @@ namespace OpenWorld
             int plants = 0, grown = 0, rotted = 0, deteriorated = 0, fuel = 0, batteries = 0, animals = 0;
             ApplyPower(map, snapshot, cellSet, elapsed, meanSun);
             var growthFactors = new Dictionary<ThingDef, float>();
+            // Plants start at a random age (as vanilla), so many reach their lifespan over a gap; one batched removal
+            // instead of a whole-map list scan per plant (5 s for one fixture chunk).
+            var deadPlants = new List<Thing>();
             foreach (var thing in snapshot.Things)
             {
                 if (!thing.Spawned || thing.Map != map) continue;
@@ -99,7 +102,7 @@ namespace OpenWorld
                     // Vanilla: past its lifespan a plant takes 0.005 HP of rot per tick until it dies.
                     int overshoot = plant.def.plant.LimitedLifespan ? Math.Min(elapsed, plant.Age - plant.def.plant.LifespanTicks) : 0;
                     int dying = overshoot > 0 ? Mathf.CeilToInt(overshoot * .005f) : 0;
-                    if (dying >= plant.HitPoints) plant.Destroy(DestroyMode.Vanish);
+                    if (dying >= plant.HitPoints) deadPlants.Add(plant);
                     else { if (dying > 0) plant.HitPoints -= dying; checkMakeLeafless(plant); }
                     continue;
                 }
@@ -134,10 +137,11 @@ namespace OpenWorld
                 var battery = thing.TryGetComp<CompPowerBattery>();
                 if (battery != null) batteries++;
             }
+            if (deadPlants.Count > 0) BatchRemoval.Run(map, deadPlants, () => { foreach (var p in deadPlants) if (p.Spawned) p.Destroy(DestroyMode.Vanish); });
             ApplySnow(map, snapshot, temperatures, snowRates, elapsed);
             int regrown = Regrow(map, snapshot, elapsed);
             FeedAnimals(map, snapshot, elapsed);
-            if (SelfTest.Enabled) SelfTest.Info($"catchup chunk=({snapshot.X},{snapshot.Z}) elapsedDays={elapsed / 60000f:F2} meanTemp={meanTemp:F2} plants={plants} grown={grown} rotted={rotted} deteriorated={deteriorated} fuel={fuel} batteries={batteries} animals={animals} ms={timer.Elapsed.TotalMilliseconds:F2}");
+            if (SelfTest.Enabled) SelfTest.Info($"catchup chunk=({snapshot.X},{snapshot.Z}) elapsedDays={elapsed / 60000f:F2} meanTemp={meanTemp:F2} plants={plants} grown={grown} died={deadPlants.Count} rotted={rotted} deteriorated={deteriorated} fuel={fuel} batteries={batteries} animals={animals} ms={timer.Elapsed.TotalMilliseconds:F2}");
             if (SelfTest.Enabled && SelfTest.Mode == "catchup") SelfTest.Info($"catchup: regrown={regrown}");
             AwayEvents.Resolve(map, snapshot, elapsed);
         }

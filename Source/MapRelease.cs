@@ -1,0 +1,66 @@
+using System.Collections.Generic;
+using System.Linq;
+using HarmonyLib;
+using RimWorld;
+using Verse;
+
+namespace OpenWorld
+{
+    /// <summary>
+    /// Vanilla caches that outlive a removed map and keep it (about 1.5 GB for a 750² window) reachable.
+    /// Vanilla rarely removes a map; Open World removes one on every close, merge and fast travel.
+    /// </summary>
+    [HarmonyPatch(typeof(Game), nameof(Game.DeinitAndRemoveMap))]
+    static class Patch_ReleaseRemovedMap
+    {
+        static readonly AccessTools.FieldRef<WorkGiver_TakeToPen, Dictionary<Map, AnimalPenBalanceCalculator>> penCalculators =
+            AccessTools.FieldRefAccess<WorkGiver_TakeToPen, Dictionary<Map, AnimalPenBalanceCalculator>>("balanceCalculatorsCached");
+        static readonly AccessTools.FieldRef<WorkGiver_TakeToPen, Pawn> penPawn =
+            AccessTools.FieldRefAccess<WorkGiver_TakeToPen, Pawn>("balanceCalculatorsCachedForPawn");
+        static readonly AccessTools.FieldRef<StudyManager, Dictionary<Map, HashSet<Thing>>> studiableThings =
+            AccessTools.FieldRefAccess<StudyManager, Dictionary<Map, HashSet<Thing>>>("studiableThingsCache");
+        static readonly AccessTools.FieldRef<WorkGiver_TakeToPen, int> penTick =
+            AccessTools.FieldRefAccess<WorkGiver_TakeToPen, int>("balanceCalculatorsCachedTick");
+
+        static readonly System.Lazy<List<System.Reflection.FieldInfo>> StaticMapCaches = new System.Lazy<List<System.Reflection.FieldInfo>>(() =>
+            typeof(Map).Assembly.GetTypes().Where(t => !t.ContainsGenericParameters)
+                .SelectMany(t => t.GetFields(System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic))
+                .Where(f => f.FieldType.IsGenericType && f.FieldType.GetGenericTypeDefinition() == typeof(Dictionary<,>) && f.FieldType.GetGenericArguments()[0] == typeof(Map))
+                .ToList());
+        static readonly List<(int id, System.WeakReference<Map> map)> removed = new List<(int, System.WeakReference<Map>)>();
+        /// <summary>Self-test diagnostic: logs removed maps still alive after a full GC and the live pawns that point into them.</summary>
+        public static void ReportLeaks()
+        {
+            System.GC.Collect(); System.GC.WaitForPendingFinalizers(); System.GC.Collect();
+            var alive = new List<Map>();
+            foreach (var (id, weak) in removed) if (weak.TryGetTarget(out var m)) alive.Add(m);
+            Log.Message($"[OWTEST] perf removedMaps total={removed.Count} alive={alive.Count} ids={string.Join(",", alive.Select(m => m.uniqueID))}");
+            if (alive.Count == 0) return;
+            if (LeakScan.Enabled) LeakScan.Run(alive);
+            foreach (var def in DefDatabase<WorkGiverDef>.AllDefsListForReading)
+                if (def.Worker is WorkGiver_TakeToPen pen && penCalculators(pen).Keys.Any(alive.Contains))
+                    Log.Message($"[OWTEST] perf removedMap held by {def.defName} cache");
+            var pawns = Find.Maps.SelectMany(m => m.mapPawns.AllPawns).Concat(Find.WorldPawns.AllPawnsAliveOrDead);
+            foreach (var p in pawns.Concat(pawns.SelectMany(p => p.relations?.DirectRelations?.Select(r => r.otherPawn) ?? Enumerable.Empty<Pawn>())).Distinct())
+                if (p?.holdingOwner?.Owner is Map m && alive.Contains(m))
+                    Log.Message($"[OWTEST] perf removedMap {m.uniqueID} holds pawn {p.ThingID} spawned={p.Spawned} dead={p.Dead} worldPawn={Find.WorldPawns.Contains(p)} faction={p.Faction}");
+        }
+
+        static void Prefix(out long __state) => __state = Perf.PerfProbe.TrackedNativeBytes();
+        static void Postfix(Map map, long __state)
+        {
+            Log.Message($"[OWTEST] perf mapRemoved id={map.uniqueID} nativeFreedMB={(__state - Perf.PerfProbe.TrackedNativeBytes()) / 1048576d:F1} nativeMB={Perf.PerfProbe.TrackedNativeBytes() / 1048576d:F1} frame={UnityEngine.Time.frameCount}");
+            removed.Add((map.uniqueID, new System.WeakReference<Map>(map)));
+            studiableThings(Find.StudyManager).Remove(map);
+            if (Windows.LastBuilt?.map == map) Windows.LastBuilt = null;
+            // Static per-map caches (e.g. SlaveRebellionUtility's rebellion MTB) keep their key forever.
+            foreach (var field in StaticMapCaches.Value) (field.GetValue(null) as System.Collections.IDictionary)?.Remove(map);
+            foreach (var def in DefDatabase<WorkGiverDef>.AllDefsListForReading)
+                if (def.Worker is WorkGiver_TakeToPen pen)
+                {
+                    penCalculators(pen).Remove(map);
+                    penPawn(pen) = null; penTick(pen) = -1; // rebuilt on next use
+                }
+        }
+    }
+}

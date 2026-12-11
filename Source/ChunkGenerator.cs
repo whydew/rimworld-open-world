@@ -244,7 +244,14 @@ namespace OpenWorld
                         terrain = cell.GetTerrain(map);
                         if (cell.GetEdifice(map) != null || terrain.IsWater) continue;
                     }
-                    if (!settlement && !terrain.passability.Equals(Traversability.Impassable) && terrain.fertility > 0 && !cell.Roofed(map) && Rand.Value < biome.plantDensity * data.PlantDensityFactor * terrain.fertility)
+                    // WildPlantSpawner.GetDesiredPlantsCountAt multiplies the base fertility by
+                    // density * fertility again. Use its target as a chunk-local expectation;
+                    // vanilla's region/global saturation checks would depend on loaded slots.
+                    // VanillaSaturation stands in for SaturatedAt, which has no per-cell closed form: measured on clear unroofed Soil,
+                    // vanilla map gen gave 0.4959 plants per cell against our 0.6472 (TemperateForest, seed openworld, 2026-12-11).
+                    // Other biomes are unmeasured.
+                    float plantChance = Mathf.Clamp01(biome.plantDensity * data.PlantDensityFactor * terrain.fertility * terrain.fertility * VanillaSaturation);
+                    if (!settlement && !terrain.passability.Equals(Traversability.Impassable) && terrain.fertility > 0 && !cell.Roofed(map) && Rand.Value < plantChance)
                     {
                         // As vanilla CanEverPlantAt (chunks are never polluted): a wild plant off its terrain tags or pollution dies, and each death scans whole-map lists.
                         var plants = biome.AllWildPlants.Where(p => p.plant.fertilityMin <= terrain.fertility && !p.plant.cavePlant && !p.plant.RequiresPollution &&
@@ -254,7 +261,9 @@ namespace OpenWorld
                         {
                             var def = plants.RandomElementByWeight(p => biome.CommonalityOfPlant(p));
                             var plant = (Plant)ThingMaker.MakeThing(def);
-                            plant.Growth = Rand.Range(0.15f, 1f);
+                            plant.Growth = Mathf.Clamp01(WildPlantSpawner.InitialGrowthRandomRange.RandomInRange);
+                            if (plant.def.plant.LimitedLifespan)
+                                plant.Age = Rand.Range(0, Mathf.Max(plant.def.plant.LifespanTicks - 50, 0));
                             // respawningAfterLoad skips CheckMakeLeafless, whose GetRoom() rebuilds dirty regions per plant
                             // on a live map (a recycle). The plant's long tick makes the same check.
                             GenSpawn.Spawn(plant, cell, map, Rot4.North, WipeMode.Vanish, respawningAfterLoad: true);
@@ -294,19 +303,44 @@ namespace OpenWorld
                 }
             }
         }
+        const float VanillaSaturation = 0.763f;
         void GenerateAnimals(Map map, CellRect rect, int cx, int cz)
         {
-            var tile = Find.WorldGrid[grid.TileAtChunk(cx, cz)];
-            var kinds = tile.PrimaryBiome.AllWildAnimals.Where(a => tile.PrimaryBiome.CommonalityOfAnimal(a) > 0 && tile.temperature >= a.race.GetStatValueAbstract(StatDefOf.ComfyTemperatureMin) && tile.temperature <= a.race.GetStatValueAbstract(StatDefOf.ComfyTemperatureMax)).OrderBy(a => a.defName).ToList();
-            if (kinds.Count == 0) return;
-            float budget = tile.AnimalDensity * 0.25f;
-            for (int groups = 0; budget > 0 && groups < 50; groups++)
+            int tileId = grid.TileAtChunk(cx, cz);
+            var tile = Find.WorldGrid[tileId];
+            var biome = tile.PrimaryBiome;
+            // Freeze the season at world start so recycling a chunk later has identical contents.
+            float temperature = biome.constantOutdoorTemperature ??
+                (tile.temperature + GenTemperature.OffsetFromSeasonCycle(Math.Max(1, Find.TickManager.gameStartAbsTick), tileId));
+            float Commonality(PawnKindDef kind) => biome.CommonalityOfAnimal(kind) + (tile.IsCoastal ? biome.CommonalityOfCoastalAnimal(kind) : 0f);
+            bool Acceptable(PawnKindDef kind) => temperature > kind.race.GetStatValueAbstract(StatDefOf.ComfyTemperatureMin) &&
+                temperature < kind.race.GetStatValueAbstract(StatDefOf.ComfyTemperatureMax);
+            var allKinds = biome.AllWildAnimals.OrderBy(a => a.defName).ToList();
+            float allCommonality = allKinds.Sum(Commonality);
+            var kinds = allKinds.Where(a => Commonality(a) > 0 && a.ecoSystemWeight > 0 && Acceptable(a)).ToList();
+            if (kinds.Count == 0 || allCommonality <= 0) return;
+            float budget = tile.AnimalDensity * (rect.Area / 10000f) * kinds.Sum(Commonality) / allCommonality;
+            if (ModsConfig.BiotechActive)
+                budget *= Mathf.Lerp(1f, 0.25f, Mathf.InverseLerp(0.1f, 1f, tile.pollution));
+            float GroupCommonality(PawnKindDef kind)
             {
-                var kind = kinds.RandomElementByWeight(k => tile.PrimaryBiome.CommonalityOfAnimal(k) / Math.Max(1, k.wildGroupSize.Average));
-                float weight = Math.Max(0.1f, kind.ecoSystemWeight);
+                float commonality = Commonality(kind);
+                foreach (var mutator in tile.Mutators)
+                    if (mutator.Worker != null) commonality *= mutator.Worker.AnimalCommonalityFactorFor(kind, tileId);
+                return commonality / kind.wildGroupSize.Average;
+            }
+            float groupCommonality = kinds.Sum(GroupCommonality);
+            if (groupCommonality <= 0) return;
+            float meanGroupWeight = kinds.Sum(k => GroupCommonality(k) * k.wildGroupSize.Average * k.ecoSystemWeight) / groupCommonality;
+            float expectedGroups = budget / meanGroupWeight;
+            int groupCount = Mathf.FloorToInt(expectedGroups) + (Rand.Value < expectedGroups % 1f ? 1 : 0);
+            // A residual-budget acceptance test biases tiny chunks towards cheap animals.
+            // Sample independent groups instead: E[groups] * E[group weight] = target weight,
+            // preserving vanilla's species proportions even for herds heavier than one chunk.
+            for (int groups = 0; groups < groupCount; groups++)
+            {
+                var kind = kinds.RandomElementByWeight(GroupCommonality);
                 int herd = kind.wildGroupSize.RandomInRange;
-                float herdWeight = weight * herd;
-                if (budget < herdWeight && Rand.Value > budget / herdWeight) break;
                 for (int n = 0; n < herd; n++)
                 {
                     for (int attempt = 0; attempt < 30; attempt++)
@@ -321,7 +355,6 @@ namespace OpenWorld
                         GenSpawn.Spawn(animal, cell, map);
                         break;
                     }
-                    budget -= weight;
                 }
             }
         }
