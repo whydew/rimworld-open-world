@@ -75,6 +75,20 @@ namespace OpenWorld.Perf
             previousPlaying = playing;
         }
 
+        /// <summary>Bytes of native allocations Waylith's allocator still tracks (Unity.Collections and similar); -1 if unknown.</summary>
+        static long TrackedNativeBytes()
+        {
+            try
+            {
+                var type = Type.GetType("Waylith.Runtime.NativeAllocationRuntime, Waylith");
+                var table = (System.Collections.IDictionary)type.GetField("Allocations", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null);
+                long total = 0;
+                lock (table) foreach (var record in table.Values) total += (long)record.GetType().GetProperty("Size").GetValue(record);
+                return total;
+            }
+            catch { return -1; }
+        }
+
         public static IEnumerable<Func<bool>> Summary(string mode)
         {
             yield return () => Ready;
@@ -116,6 +130,7 @@ namespace OpenWorld.Perf
             }
 
             var gcInfo = GC.GetGCMemoryInfo(GCKind.Any);
+            Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf nativeTracked MB={0:F1}", TrackedNativeBytes() / 1048576d));
             Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf memory gcMB={0:F1} privateMB={1:F1} gcCommittedMB={2:F1} gcFragmentedMB={3:F1} gcHeapMB={4:F1}",
                 gcMB, privateMB, gcInfo.TotalCommittedBytes / 1048576d, gcInfo.FragmentedBytes / 1048576d, gcInfo.HeapSizeBytes / 1048576d));
             string save = "OpenWorld_perf_" + mode;
