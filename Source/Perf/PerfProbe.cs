@@ -24,7 +24,7 @@ namespace OpenWorld.Perf
         static readonly Dictionary<string, HitchStats> hitches = new Dictionary<string, HitchStats>();
         static readonly Dictionary<int, HashSet<string>> hitchFrames = new Dictionary<int, HashSet<string>>();
         static int pendingFrame = -1;
-        static double pendingDelta, pendingGcMs, lastGcMs; static int pendingGen2, lastGen2;
+        static double pendingDelta, pendingGcMs, lastGcMs; static int pendingGen2, lastGen2, lastGen0;
         public static void Hitch(string op)
         {
             if (!hitches.ContainsKey(op)) hitches.Add(op, new HitchStats());
@@ -66,9 +66,11 @@ namespace OpenWorld.Perf
                 {
                     frames++;
                     worstFrameMs = Math.Max(worstFrameMs, delta);
+                    if (delta > 40) Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf probeframe ms={0:F1} gcPauseMs={1:F1} gen0={2} gen2={3} jobs={4}",
+                        delta, gcMs - lastGcMs, GC.CollectionCount(0) - lastGen0, gen2 - lastGen2, hitchFrames.ContainsKey(Time.frameCount) || hitchFrames.ContainsKey(Time.frameCount - 1)));
                 }
             }
-            lastFrameMs = now; lastGcMs = gcMs; lastGen2 = gen2;
+            lastFrameMs = now; lastGcMs = gcMs; lastGen2 = gen2; lastGen0 = GC.CollectionCount(0);
             lastFrame = Time.frameCount;
             previousPlaying = playing;
         }
@@ -113,7 +115,9 @@ namespace OpenWorld.Perf
                 workingSetMB = process.WorkingSet64 / 1048576d;
             }
 
-            Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf memory gcMB={0:F1} privateMB={1:F1}", gcMB, privateMB));
+            var gcInfo = GC.GetGCMemoryInfo(GCKind.Any);
+            Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf memory gcMB={0:F1} privateMB={1:F1} gcCommittedMB={2:F1} gcFragmentedMB={3:F1} gcHeapMB={4:F1}",
+                gcMB, privateMB, gcInfo.TotalCommittedBytes / 1048576d, gcInfo.FragmentedBytes / 1048576d, gcInfo.HeapSizeBytes / 1048576d));
             string save = "OpenWorld_perf_" + mode;
             timer.Restart();
             GameDataSaveLoader.SaveGame(save);
