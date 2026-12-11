@@ -42,7 +42,7 @@ namespace OpenWorld
                 var loader = ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed("OpenWorld_ChunkLoader")); loader.SetFaction(Faction.OfPlayer);
                 GenSpawn.Spawn(loader, center + new IntVec3(5, 0, 0), main.map);
                 main.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); foreach (var p in main.Group) FloodFillerFog.FloodUnfog(p.Position, main.map); // ClearFixture refogs
-                int loaderId = loader.thingIDNumber, mainId = main.map.uniqueID;
+                int loaderId = loader.thingIDNumber, mainId = main.map.uniqueID, startParentId = main.map.Parent.ID;
                 int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
                 yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return timer.Elapsed.TotalSeconds >= 20; });
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; LoaderPerf(1, ticks, timer);
@@ -102,12 +102,13 @@ namespace OpenWorld
                 yield return () => !Loading.Busy; main = group[0].Map.GetComponent<Window>();
                 SelfTest.Check(pet.Spawned && pet.Map == main.map, "loader: a player animal beside the loader travels with the group");
                 var shrinkWait = Stopwatch.StartNew();
-                yield return Until(() => { KeepAlive(group); return (!Loading.Busy && loader.Map?.GetComponent<Window>().Fixed == true && Find.Maps.Single(m => m.uniqueID == mainId).GetComponent<Window>().Idle) || shrinkWait.Elapsed.TotalSeconds >= 180; });
+                yield return Until(() => { KeepAlive(group); return (!Loading.Busy && loader.Map?.GetComponent<Window>().Fixed == true && !Find.Maps.Any(m => m.uniqueID == mainId)) || shrinkWait.Elapsed.TotalSeconds >= 180; });
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-                SelfTest.Check(Windows.All.Count == 2 && loader.Spawned && loader.Map != main.map && loader.Map.GetComponent<Window>().Fixed && loader.Map.GetComponent<Window>().Slots == 3 && Find.Maps.Single(m => m.uniqueID == mainId).GetComponent<Window>().Idle && loader.Map.GetComponent<Window>().Owns(home.x, home.z) && !ChunkStore.Current.Snapshots.Any(s => s.X == GlobalGrid.Mod(home.x, GlobalGrid.Current.CircumferenceChunks) && s.Z == home.z), "loader: fast travel shrinks old loader window, idles start shell and keeps chunk loaded"); LoaderInvariant("relocated");
+                SelfTest.Check(Windows.All.Count == 2 && Find.Maps.Count == 2 && loader.Spawned && loader.Map != main.map && loader.Map.GetComponent<Window>().Fixed && loader.Map.GetComponent<Window>().Slots == 3 && !Find.Maps.Any(m => m.uniqueID == mainId) && loader.Map.GetComponent<Window>().Owns(home.x, home.z) && !ChunkStore.Current.Snapshots.Any(s => s.X == GlobalGrid.Mod(home.x, GlobalGrid.Current.CircumferenceChunks) && s.Z == home.z), "loader: fast travel shrinks old loader window, removes start map and keeps chunk loaded"); LoaderInvariant("relocated");
+                SelfTest.Check(Find.WorldObjects.Settlements.Any(s => s.ID == startParentId && s.Faction == Faction.OfPlayer && !s.HasMap), "loader: start settlement survives without a map");
                 var closed = loader.Map; Current.Game.CurrentMap = closed; loader.Destroy(DestroyMode.Vanish);
                 yield return WindowTicks(120); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-                SelfTest.Check(Windows.All.Count == 1 && Windows.All[0] == main && !Find.Maps.Contains(closed) && Find.Maps.Single(m => m.uniqueID == mainId).GetComponent<Window>().Idle && Find.CurrentMap == main.map && ChunkStore.Current.Snapshots.Any(s => s.X == GlobalGrid.Mod(home.x, GlobalGrid.Current.CircumferenceChunks) && s.Z == home.z), "loader: destroyed loader removes fixed map, stores chunk and selects travelling map"); LoaderInvariant("closed");
+                SelfTest.Check(Windows.All.Count == 1 && Find.Maps.Count == 1 && Windows.All[0] == main && !Find.Maps.Contains(closed) && !Find.Maps.Any(m => m.uniqueID == mainId) && Find.CurrentMap == main.map && ChunkStore.Current.Snapshots.Any(s => s.X == GlobalGrid.Mod(home.x, GlobalGrid.Current.CircumferenceChunks) && s.Z == home.z), "loader: destroyed loader removes fixed map, stores chunk and selects travelling map"); LoaderInvariant("closed");
                 SelfTest.Check(SelfTest.Errors == 0, $"loader: zero red errors ({SelfTest.Errors})");
             }
             finally { CatchUp.Enabled = catchup; Windows.AutoSplit = split; Windows.AutoMerge = merge; }

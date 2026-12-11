@@ -72,6 +72,7 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 |---|---|
 | Fast travel cost | Keep it instant and free. |
 | Window cap / memory | No total cap. Groupless chunk-loader windows use a small map, not 750². |
+| Idle start map (M11, 2026-12-11) | Supersedes the M5/M7/M8 shell assumptions above: dispose the empty start map with the normal stepped close, retaining its player Settlement without a map. Later windows use stepped creation; old saved idle shells close on the next manager pass. |
 | Hitches (split, fast travel, settlement gen) | Loading must be seamless, so the player never notices it. Pre-generate chunks and windows in the background, spread over many frames, before they're needed. |
 | Away raids | Keep the paper rule. Add an on/off toggle and odds and damage sliders in mod settings. |
 | Relocated window climate | The climate updates to the tile the group traveled to. |

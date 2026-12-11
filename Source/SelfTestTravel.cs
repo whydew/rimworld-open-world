@@ -67,7 +67,7 @@ namespace OpenWorld
             var animal = PawnGenerator.GeneratePawn(DefDatabase<PawnKindDef>.GetNamed("Deer")); animal.SetFaction(Faction.OfPlayer);
             GenSpawn.Spawn(animal, group[0].Position, w.map); int animalId = animal.thingIDNumber;
             group[0].drafter.Drafted = true;
-            int homeMapId = w.map.uniqueID, groupCount = group.Count;
+            int homeMapId = w.map.uniqueID, startParentId = w.map.Parent.ID, groupCount = group.Count;
             if (town == null) SelfTest.Info("travel: no reachable peaceful undiscovered settlement far enough from home; skipping settlement trip steps 2-5");
             else
             {
@@ -89,7 +89,7 @@ namespace OpenWorld
                 SelfTest.Check(FastTravel.Go(w, home), "travel: fast travel home accepted");
                 yield return () => !Loading.Busy; w = group[0].Map.GetComponent<Window>();
                 SelfTest.Check(Windows.All.Count == 1 && group.All(p => p.Map == w.map && Windows.Distance(Windows.Chunk(w, p), home.Chunk) <= 1), "travel: one window and every colonist home");
-                SelfTest.Check(SameMarked(markedLines, w.map, steelCell) && stockpile.ContainsCell(steelCell), "travel: home marked chunk and stockpile restored identically");
+                SelfTest.Check(SameMarked(markedLines, w.map, steelCell) && w.map.zoneManager.AllZones.Any(z => z.RenamableLabel == "OW travel marked" && z.ContainsCell(steelCell)), "travel: home marked chunk and stockpile restored identically");
                 SelfTest.Check(ChunkStore.Current.Snapshots.Any(s => s.X == town.Chunk.x && s.Z == town.Chunk.z), "travel: settlement chunk stored after departure");
                 SelfTest.Check(animal.Spawned && animal.Map == w.map && Windows.Distance(Windows.Chunk(w, animal), home.Chunk) <= 1 && group[0].Drafted, "travel: player animal travels with group and drafted state survives");
                 TravelInvariant("home");
@@ -103,7 +103,9 @@ namespace OpenWorld
                 TravelInvariant("town restored");
             }
             var savedDestinations = destinations.Entries.Select(d => $"{d.Name}:{d.Tile}:{d.Chunk}:{d.Discovered}:{d.Settlement?.ID}").ToList();
-            bool idleHome = Find.Maps.Single(m => m.uniqueID == homeMapId).GetComponent<Window>().Idle;
+            bool removedHome = town != null;
+            SelfTest.Check(Find.Maps.Any(m => m.uniqueID == homeMapId) == !removedHome && Find.Maps.Count == 1,
+                "travel: departed start map is removed with no idle shell");
             var loadedHashes = LoadedHashes(w.map); var storedHashes = StoreHashes();
             var game = Current.Game; GameDataSaveLoader.SaveGame("OpenWorld_travel_selftest"); GameDataSaveLoader.LoadGame("OpenWorld_travel_selftest");
             yield return () => Current.Game != game && Current.ProgramState == ProgramState.Playing && Find.CurrentMap?.GetComponent<Window>().Initialized == true;
@@ -112,8 +114,10 @@ namespace OpenWorld
             SelfTest.Check(savedDestinations.SequenceEqual(destinations.Entries.Select(d => $"{d.Name}:{d.Tile}:{d.Chunk}:{d.Discovered}:{d.Settlement?.ID}")), "travel: destinations, settlement references and discovery survive save/load");
             SelfTest.Check(loadedHashes.SequenceEqual(LoadedHashes(w.map)) && storedHashes.SequenceEqual(StoreHashes()), "travel: every loaded and stored chunk hash survives save/load");
             TravelInvariant("loaded");
-            var start = Find.Maps.Single(m => m.uniqueID == homeMapId).GetComponent<Window>();
-            SelfTest.Check(start.Idle == idleHome && (!start.Idle || (start.Pending.Count == start.Slots * start.Slots && !Windows.All.Contains(start))), "travel: idle start shell survives save/load outside active windows");
+            var start = Find.WorldObjects.Settlements.SingleOrDefault(s => s.ID == startParentId);
+            SelfTest.Check(start != null && start.Faction == Faction.OfPlayer && start.HasMap == !removedHome &&
+                Find.Maps.Any(m => m.uniqueID == homeMapId) == !removedHome && Find.Maps.Count == 1,
+                "travel: start settlement and removed-map state survive save/load without an idle shell");
             SelfTest.Check(w.map.mapPawns.AllPawnsSpawned.Any(p => p.thingIDNumber == animalId && p.Faction == Faction.OfPlayer), "travel: travelling player animal survives save/load");
             Windows.Relocate(w, home.Chunk);
             yield return () => !Loading.Busy; w = Windows.LastBuilt; group = w.Group.Where(p => p.IsColonistPlayerControlled).ToList();
@@ -145,7 +149,7 @@ namespace OpenWorld
                 var mergeWait = Stopwatch.StartNew();
                 yield return Until(() => (Windows.All.Count == 1 && !Loading.Busy) || mergeWait.Elapsed.TotalSeconds >= 120);
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-                SelfTest.Check(Windows.All.Count == 1 && b.Map.uniqueID == homeMapId && b.Map.mapPawns.FreeColonistsSpawned.Count == groupCount, "travel: split group merges into original start map");
+                SelfTest.Check(Windows.All.Count == 1 && Find.Maps.Count == 1 && b.Map == w.map && b.Map.mapPawns.FreeColonistsSpawned.Count == groupCount, "travel: split group merges into home window without an idle shell");
             }
             w = Windows.All.First(); TravelInvariant("merged");
             SelfTest.Check(w.Group.All(p => p.CanReach(w.Group[0], PathEndMode.Touch, Danger.Deadly)), "travel: reunited group can path after relocation and merge");
