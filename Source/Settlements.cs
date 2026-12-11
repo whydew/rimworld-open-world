@@ -16,35 +16,76 @@ namespace OpenWorld
         public static CellRect Chunk;
         static int seed, sequence;
         public static int NextSeed() => unchecked(seed + ++sequence * 176681);
-        public static void Generate(Map map, int x, int z, CellRect chunk)
+        static int Seed(int x, int z) => unchecked(GlobalGrid.Current.Seed ^ GlobalGrid.Mod(x, GlobalGrid.Current.CircumferenceChunks) * 73856093 ^ z * 19349663);
+        static Destination DestinationAt(int x, int z) => Destinations.Current.At(new IntVec3(x, 0, z)).FirstOrDefault(d => d.Settlement?.Faction != null && !d.Settlement.Destroyed);
+        public static CellRect? Clearing(int x, int z, CellRect chunk)
         {
-            var destination = Destinations.Current.At(new IntVec3(x, 0, z)).FirstOrDefault(d => d.Settlement?.Faction != null && !d.Settlement.Destroyed);
-            if (destination == null) return;
-            Perf.PerfProbe.Hitch("settlement");
-            var timer = Stopwatch.StartNew(); var faction = destination.Settlement.Faction;
-            seed = unchecked(GlobalGrid.Current.Seed ^ GlobalGrid.Mod(x, GlobalGrid.Current.CircumferenceChunks) * 73856093 ^ z * 19349663); sequence = 0;
-            Rand.PushState(seed);
-            var settings = BaseGen.globalSettings; var stack = BaseGen.symbolStack;
-            var used = MapGenerator.GetVar<List<CellRect>>("UsedRects");
-            try
+            if (DestinationAt(x, z) == null) return null;
+            using (Rand.Block(Seed(x, z)))
             {
-                using var scope = new SnapshotScope();
-                Generating = true; Chunk = chunk;
-                BaseGen.globalSettings = new GlobalSettings { map = map, minBuildings = 1, minBarracks = 1, minThroneRooms = faction == Faction.OfEmpire ? 1 : 0 };
-                BaseGen.symbolStack = new SymbolStack(); MapGenerator.SetVar("UsedRects", new List<CellRect>());
+                int width = Rand.RangeInclusive(34, 38), height = Rand.RangeInclusive(34, 38);
+                return new CellRect(chunk.CenterCell.x - width / 2, chunk.CenterCell.z - height / 2, width, height).ExpandedBy(4);
+            }
+        }
+        static readonly Action<SymbolStack.Element> resolve = AccessTools.MethodDelegate<Action<SymbolStack.Element>>(AccessTools.Method(typeof(BaseGen), "Resolve"));
+        static readonly AccessTools.FieldRef<bool> working = AccessTools.StaticFieldRefAccess<bool>(AccessTools.Field(typeof(BaseGen), "working"));
+        static readonly AccessTools.FieldRef<string> symbolPath = AccessTools.StaticFieldRefAccess<string>(AccessTools.Field(typeof(BaseGen), "currentSymbolPath"));
+        public static IEnumerable<bool> Steps(Map map, int x, int z, CellRect chunk)
+        {
+            var destination = DestinationAt(x, z);
+            if (destination == null || GlobalGrid.Current.IsPolar(z)) yield break;
+            var faction = destination.Settlement.Faction;
+            var settings = new GlobalSettings { map = map, minBuildings = 1, minBarracks = 1, minThroneRooms = faction == Faction.OfEmpire ? 1 : 0 };
+            settings.ClearResult();
+            var stack = new SymbolStack(); var used = new List<CellRect>();
+            int localSeed = Seed(x, z), localSequence = 0, main = 0, count = 0; double total = 0, worst = 0;
+            using (Rand.Block(localSeed))
+            {
                 int width = Rand.RangeInclusive(34, 38), height = Rand.RangeInclusive(34, 38);
                 var rect = new CellRect(chunk.CenterCell.x - width / 2, chunk.CenterCell.z - height / 2, width, height);
                 foreach (var c in rect.ExpandedBy(4)) if (c.GetRoof(map)?.isNatural == true) map.roofGrid.SetRoof(c, null);
-                // No real map edge exists in a window; never let BaseGen tunnel through neighbouring chunks to reach it.
-                var rp = new ResolveParams { rect = rect, faction = faction, edgeThingMustReachMapEdge = false,
-                    singlePawnSpawnCellExtraPredicate = c => chunk.Contains(c) && c.Standable(map),
-                    settlementPawnGroupSeed = seed };
-                BaseGen.symbolStack.Push("settlement", rp); BaseGen.Generate();
+                stack.Push("settlement", new ResolveParams { rect = rect, faction = faction, edgeThingMustReachMapEdge = false,
+                    singlePawnSpawnCellExtraPredicate = c => chunk.Contains(c) && c.Standable(map), settlementPawnGroupSeed = localSeed });
             }
-            finally { MapGenerator.SetVar("UsedRects", used ?? new List<CellRect>()); BaseGen.globalSettings = settings; BaseGen.symbolStack = stack; Generating = false; Rand.PopState(); }
+            while (!stack.Empty && count < 100000)
+            {
+                Perf.PerfProbe.Hitch("settlement"); var timer = Stopwatch.StartNew();
+                var oldSettings = BaseGen.globalSettings; var oldStack = BaseGen.symbolStack;
+                var oldUsed = MapGenerator.GetVar<List<CellRect>>("UsedRects");
+                bool oldWorking = working(), oldGenerating = Generating; string oldPath = symbolPath();
+                int oldSeed = seed, oldSequence = sequence; var oldChunk = Chunk;
+                var element = stack.Pop();
+                try
+                {
+                    using var scope = new SnapshotScope();
+                    BaseGen.globalSettings = settings; BaseGen.symbolStack = stack; MapGenerator.SetVar("UsedRects", used);
+                    working() = true; symbolPath() = element.symbolPath; Generating = true; Chunk = chunk; seed = localSeed; sequence = localSequence;
+                    if (stack.Count == main) { settings.mainRect = element.resolveParams.rect; main--; }
+                    using (Rand.Block(map.NextGenSeed))
+                    {
+                        try { resolve(element); }
+                        catch (Exception ex) { Log.Error($"[OpenWorld] Error resolving settlement symbol {element.symbol}: {ex}"); }
+                    }
+                    localSequence = sequence;
+                }
+                finally
+                {
+                    MapGenerator.SetVar("UsedRects", oldUsed ?? new List<CellRect>()); BaseGen.globalSettings = oldSettings; BaseGen.symbolStack = oldStack;
+                    working() = oldWorking; symbolPath() = oldPath; Generating = oldGenerating; Chunk = oldChunk; seed = oldSeed; sequence = oldSequence;
+                }
+                map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                double ms = timer.Elapsed.TotalMilliseconds; total += ms; worst = Math.Max(worst, ms); count++;
+                if (ms > 100) Log.Message($"[OWTEST] perf settlementSymbol symbol={element.symbol} ms={ms:F1}");
+                yield return true;
+            }
+            if (!stack.Empty) { Log.Error("[OpenWorld] Settlement symbol limit exceeded"); stack.Clear(); }
+            var finish = Stopwatch.StartNew(); Perf.PerfProbe.Hitch("settlement");
+            settings.landingPadsGenerated = settings.basePart_landingPadsResolved; settings.Clear();
             map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); map.powerNetManager.UpdatePowerNetsAndConnections_First();
             Defend(map, new IntVec3(x, 0, z));
-            Log.Message($"[OWTEST] perf settlement ms={timer.Elapsed.TotalMilliseconds:F1} chunk=({x},{z}) faction={faction.Name}");
+            double finishMs = finish.Elapsed.TotalMilliseconds; total += finishMs; worst = Math.Max(worst, finishMs); count++;
+            Log.Message($"[OWTEST] perf settlement ms={total:F1} chunk=({x},{z}) faction={faction.Name} steps={count} worstStepMs={worst:F1}");
+            yield return true;
         }
         public static void Defend(Map map, IntVec3 chunk)
         {

@@ -39,7 +39,7 @@ namespace OpenWorld
         static Func<bool> WindowTicks(int count)
         {
             int target = Find.TickManager.TicksGame + count;
-            return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return Find.TickManager.TicksGame >= target; });
+            return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return Find.TickManager.TicksGame >= target && !Loading.Busy; });
         }
         static void WindowTeleport(Pawn pawn, IntVec3 chunk)
         {

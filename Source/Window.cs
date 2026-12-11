@@ -14,7 +14,7 @@ namespace OpenWorld
     public sealed class Window : MapComponent
     {
         public int OriginX, OriginZ;
-        public bool Initialized;
+        public bool Initialized, Idle, Building, LazyMeshes;
         public List<bool> Owned = new List<bool>();
         public List<int> ChunkX = new List<int>(), ChunkZ = new List<int>();
         public ChunkGenerator Generator;
@@ -59,12 +59,12 @@ namespace OpenWorld
         }
         public override void MapComponentTick()
         {
-            if (!Initialized) return;
+            if (!Initialized || Idle || Building) return;
             DriveWalk();
         }
         public void UpdateWindow()
         {
-            if (Loading.ForWindow(this)) return;
+            if (Idle || Building || Loading.ForWindow(this)) return;
             // Loaders hold the window like colonists, so a chain of loaders linked to the group is never recycled away.
             var cells = Windows.Anchors(this).Select(p => GlobalCell(p.Position)).ToList();
             if (cells.Count == 0) return;
@@ -98,6 +98,7 @@ namespace OpenWorld
         }
         public RecycleInfo Recycle(int dx, int dz)
         {
+            if (Idle || Building) return null;
             if (Math.Abs(dx) + Math.Abs(dz) != 1) throw new ArgumentException("Recycle needs one cardinal step");
             var leaving = new List<IntVec3>();
             for (int i = 0; i < 15; i++) leaving.Add(dx != 0
@@ -208,30 +209,10 @@ namespace OpenWorld
             {
                 timer.Restart();
                 int nx = address.x + dx * 15, nz = address.z + dz * 15, index = SlotIndex(nx, nz);
-                var rect = GlobalGrid.SlotRect(nx, nz);
-                bool foreign = Windows.All.Any(w => w != this && w.Owns(nx, nz));
-                if (foreign) MakeForeign(nx, nz);
-                else
+                foreach (var step in Windows.FillSlot(this, new IntVec3(nx, 0, nz), info))
                 {
-                    double phase = timer.Elapsed.TotalMilliseconds;
-                    var arriving = ChunkStore.Current.Take(nx, nz);
-                    if (arriving != null)
-                    {
-                        int elapsed = Find.TickManager.TicksGame - arriving.UnloadTick;
-                        arriving.Rebase(rect); arriving.Restore(map); Settlements.Defend(map, new IntVec3(nx, 0, nz));
-                        info.ThingsMoved += arriving.Things.Count; info.LoadMs += timer.Elapsed.TotalMilliseconds - phase;
-                        phase = timer.Elapsed.TotalMilliseconds;
-                        map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-                        info.RegionsMs += timer.Elapsed.TotalMilliseconds - phase; phase = timer.Elapsed.TotalMilliseconds;
-                        CatchUp.Apply(map, arriving, elapsed); info.CatchUpMs += timer.Elapsed.TotalMilliseconds - phase;
-                    }
-                    else { map.fogGrid.Refog(rect); Generator.Generate(map, nx, nz, rect); info.GenerateMs += timer.Elapsed.TotalMilliseconds - phase; }
+                    FinishStep(); yield return step; timer.Restart();
                 }
-                Pending.Remove(index); SetOwned(nx, nz, !foreign);
-                double t = timer.Elapsed.TotalMilliseconds; SealEdge(new[] { index }); info.EdgePlaceMs += timer.Elapsed.TotalMilliseconds - t;
-                t = timer.Elapsed.TotalMilliseconds; map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); info.RegionsMs += timer.Elapsed.TotalMilliseconds - t;
-                t = timer.Elapsed.TotalMilliseconds; Handover.Reveal(this, new[] { new IntVec3(nx, 0, nz) }); info.FogMs += timer.Elapsed.TotalMilliseconds - t;
-                FinishStep(); yield return true;
             }
             timer.Restart(); Recycles++; LastRecycle = info;
             Log.Message($"[OWTEST] perf recycle={Recycles} dx={dx} dz={dz} totalMs={info.TotalMs:F1} unloadMs={info.UnloadMs:F1} loadMs={info.LoadMs:F1} generateMs={info.GenerateMs:F1} thingsMoved={info.ThingsMoved} phases: edgeRemove={info.EdgeRemoveMs:F0} capture={info.CaptureMs:F0} edgePlace={info.EdgePlaceMs:F0} regions={info.RegionsMs:F0} fog={info.FogMs:F0} catchUp={info.CatchUpMs:F0}; generate: sample={Generator.PhaseMs[0] - genBefore[0]:F0} grids={Generator.PhaseMs[1] - genBefore[1]:F0} rock={Generator.PhaseMs[2] - genBefore[2]:F0} plants={Generator.PhaseMs[3] - genBefore[3]:F0} total={Generator.PhaseMs[4] - genBefore[4]:F0}; unload: meta={ChunkSnapshot.UnloadPhaseMs[0] - unloadBefore[0]:F0} jobs={ChunkSnapshot.UnloadPhaseMs[1] - unloadBefore[1]:F0} despawn={ChunkSnapshot.UnloadPhaseMs[2] - unloadBefore[2]:F0} clear={ChunkSnapshot.UnloadPhaseMs[3] - unloadBefore[3]:F0} steps={info.Steps} worstStepMs={info.WorstStepMs:F1}");
@@ -302,6 +283,7 @@ namespace OpenWorld
                     var slot = GlobalGrid.SlotOf(x, z); int index = slot.z * 15 + slot.x;
                     ChunkX[index] = x; ChunkZ[index] = z;
                     Generator.Generate(map, x, z, GlobalGrid.SlotRect(x, z));
+                    foreach (var step in Settlements.Steps(map, x, z, GlobalGrid.SlotRect(x, z))) { }
                 }
             StartCell = new IntVec3(GlobalGrid.Mod((int)center.x, 750), 0, GlobalGrid.Mod((int)center.y, 750));
             var centerRect = GlobalGrid.SlotRect(cx, cz).ContractedBy(12);
@@ -398,6 +380,8 @@ namespace OpenWorld
         public override void ExposeData()
         {
             Scribe_Values.Look(ref Initialized, "openWorldWindow");
+            Scribe_Values.Look(ref Idle, "idleShell");
+            if (Scribe.mode == LoadSaveMode.PostLoadInit && Idle) Pending.UnionWith(Enumerable.Range(0, 225));
             Scribe_Values.Look(ref AutoMove, "autoMove", true);
             if (Initialized)
             {

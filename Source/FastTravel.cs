@@ -13,8 +13,9 @@ namespace OpenWorld
     {
         public const int ThreatRadius = 100;
         public static List<Destination> Offered { get { Destinations.Current.Ensure(); return Destinations.Current.Entries.Where(d => d.Discovered).ToList(); } }
-        public static string Refusal(Window w, Destination d)
+        public static string Refusal(Window w, Destination d, bool preparing = false)
         {
+            if (Loading.Busy && !preparing) return "A window operation is already in progress.";
             if (!d.Discovered) return "This destination has not been discovered.";
             if (d.Settlement != null && d.Settlement.Destroyed) return "This settlement no longer exists.";
             // A colonist in a cryptosleep casket or similar would stay behind with the building.
@@ -31,7 +32,8 @@ namespace OpenWorld
         {
             string refusal = Refusal(w, d);
             if (refusal != null) { Messages.Message(refusal, MessageTypeDefOf.RejectInput, false); return false; }
-            Windows.Relocate(w, d.Arrival); return true;
+            Messages.Message("Preparing fast travel...", MessageTypeDefOf.TaskCompletion, false);
+            Windows.Relocate(w, d.Arrival, d); return true;
         }
         public static void Menu(Window w)
         {

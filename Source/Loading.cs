@@ -19,7 +19,7 @@ namespace OpenWorld
             public Action<int, double> Finished;
             public readonly Stopwatch Wall = Stopwatch.StartNew();
             public int Count, Frames, LastFrame = -1;
-            public double Worst;
+            public double Worst, Total;
         }
         readonly Queue<Job> jobs = new Queue<Job>();
         static Loading Instance => Current.Game?.GetComponent<Loading>();
@@ -36,12 +36,20 @@ namespace OpenWorld
             var timer = Stopwatch.StartNew();
             bool more = job.Steps.MoveNext();
             double ms = timer.Elapsed.TotalMilliseconds;
-            job.Worst = Math.Max(job.Worst, ms);
+            job.Worst = Math.Max(job.Worst, ms); job.Total += ms;
             if (more) job.Count++;
             else
             {
                 jobs.Dequeue(); job.Steps.Dispose();
                 job.Finished?.Invoke(job.Count, job.Worst);
+                if (job.Op != "recycle") Log.Message($"[OWTEST] perf {job.Op} ms={job.Total:F1} steps={job.Count} worstStepMs={job.Worst:F1}");
+                if (SelfTest.Enabled)
+                {
+                    PerfProbe.ScriptWork();
+                    SelfTest.Check(job.Worst <= 351, $"loading: {job.Op} worst step {job.Worst:F1} ms <= 351 ms");
+                    string errors = Windows.CheckOwnership();
+                    SelfTest.Check(errors.Length == 0, $"loading: {job.Op} ownership " + (errors.Length == 0 ? "OK" : errors));
+                }
                 Log.Message($"[OWTEST] perf job op={job.Op} steps={job.Count} frames={job.Frames} wallMs={job.Wall.Elapsed.TotalMilliseconds:F1} worstStepMs={job.Worst:F1}");
             }
             return more && job.Steps.Current;
