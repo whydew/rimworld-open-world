@@ -196,6 +196,32 @@ namespace OpenWorld
             return terrain;
         }
 
+        struct WildPlantPool { public ThingDef[] Plants; public float[] Weights; public float TotalWeight; }
+        readonly Dictionary<(BiomeDef biome, TerrainDef terrain), WildPlantPool> wildPlantCache = new Dictionary<(BiomeDef, TerrainDef), WildPlantPool>();
+        WildPlantPool WildPlantsFor(BiomeDef biome, TerrainDef terrain)
+        {
+            if (wildPlantCache.TryGetValue((biome, terrain), out var cached)) return cached;
+            var list = biome.AllWildPlants.Where(p => p.plant.fertilityMin <= terrain.fertility && !p.plant.cavePlant && !p.plant.RequiresPollution &&
+                (p.plant.WildTerrainTags.Count == 0 || p.plant.WildTerrainTags.Overlaps(terrain.tags.OrElseEmptyEnumerable())) &&
+                (p.plant.terrainBlacklist == null || !p.plant.terrainBlacklist.Contains(terrain))).ToArray();
+            var weights = new float[list.Length];
+            float total = 0f;
+            for (int i = 0; i < list.Length; i++) { weights[i] = biome.CommonalityOfPlant(list[i]); total += weights[i]; }
+            var pool = new WildPlantPool { Plants = list, Weights = weights, TotalWeight = total };
+            wildPlantCache[(biome, terrain)] = pool;
+            return pool;
+        }
+        static ThingDef PickPlant(WildPlantPool pool)
+        {
+            float r = Rand.Value * pool.TotalWeight;
+            float acc = 0f;
+            for (int i = 0; i < pool.Plants.Length - 1; i++)
+            {
+                acc += pool.Weights[i];
+                if (r < acc) return pool.Plants[i];
+            }
+            return pool.Plants[pool.Plants.Length - 1];
+        }
         // Preserve the chunk's exact random sequence without exposing it to other frames.
         static readonly Func<ulong> ReadRandom = AccessTools.MethodDelegate<Func<ulong>>(AccessTools.PropertyGetter(typeof(Rand), "StateCompressed"));
         static readonly Action<ulong> WriteRandom = AccessTools.MethodDelegate<Action<ulong>>(AccessTools.PropertySetter(typeof(Rand), "StateCompressed"));
@@ -214,8 +240,14 @@ namespace OpenWorld
             int seed = unchecked((int)Hash(canonicalX, cz, grid.Seed));
             int countBefore = map.listerThings.AllThings.Count;
             var clearing = Settlements.Clearing(cx, cz, rect);
-            var allowed = new HashSet<TerrainDef>();
-            var sampledTiles = new HashSet<int>();
+            bool collectAllowed = SelfTest.Enabled && SelfTest.Mode == "gen";
+            var allowed = collectAllowed ? new HashSet<TerrainDef>() : null;
+            var sampledTiles = collectAllowed ? new HashSet<int>() : null;
+            var voidDef = DefDatabase<TerrainDef>.GetNamed("OpenWorld_Void");
+            var tg = map.terrainGrid; var tgUnder = ChunkSnapshot.Under(tg); var tgTemp = ChunkSnapshot.Temp(tg);
+            var tgWater = ChunkSnapshot.Water(tg); var ci = map.cellIndices;
+            var rg = map.roofGrid; var sg = map.snowGrid; var rd = map.regionDirtyer;
+            bool fastDirty = false;
             int processed = 0;
             Rand.PushState(seed);
             try
@@ -246,18 +278,39 @@ namespace OpenWorld
                     bool settlement = clearing.HasValue && clearing.Value.Contains(cell);
                     TerrainDef terrain = TerrainAt(x, z, tile, rock, elevation, out clearRock, landmarkTerrain ? MapGenerator.Fertility[cell] : null);
                     if (polar) terrain = TerrainDefOf.Ice;
-                    if (sampledTiles.Add(tile)) allowed.UnionWith(TerrainsFor(tile));
-                    if (polar) allowed.Add(TerrainDefOf.Ice);
+                    if (collectAllowed)
+                    {
+                        if (sampledTiles.Add(tile)) allowed.UnionWith(TerrainsFor(tile));
+                        if (polar) allowed.Add(TerrainDefOf.Ice);
+                    }
                     // A recycled rect can still have a foundation or temporary terrain over its old floor.
                     PhaseMs[0] += Lap();
+                    RoofDef roof = null;
                     if (!landmarkThings)
                     {
-                        if (map.terrainGrid.TempTerrainAt(cell) != null) map.terrainGrid.RemoveTempTerrain(cell, false, true);
-                        if (map.terrainGrid.FoundationAt(cell) != null) map.terrainGrid.RemoveFoundation(cell, false);
-                        if (terrain.layerable || terrain.isFoundation) map.terrainGrid.SetTerrain(cell, TerrainDefOf.Sand);
-                        map.terrainGrid.SetTerrain(cell, terrain);
-                        map.roofGrid.SetRoof(cell, polar ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.798f ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.728f ? RoofDefOf.RoofRockThin : null);
-                        map.snowGrid.SetDepth(cell, polar ? 1f : 0f);
+                        roof = polar ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.798f ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.728f ? RoofDefOf.RoofRockThin : null;
+                        int idx = ci.CellToIndex(cell);
+                        if (tg.topGrid[idx] == voidDef && tgUnder[idx] == null && tgTemp[idx] == null && tg.foundationGrid[idx] == null &&
+                            !terrain.layerable && !terrain.isFoundation && terrain.glowRadius == 0f)
+                        {
+                            tg.topGrid[idx] = terrain;
+                            if (voidDef.waterBodyType != terrain.waterBodyType) map.waterBodyTracker?.Notify_TerrainChanged(cell, voidDef, terrain);
+                            if (terrain.IsWater) tgWater.Add(cell);
+                            if (roof != null) rg.SetRoof(cell, roof);
+                            if (polar) sg.SetDepth(cell, 1f);
+                            map.pathing.RecalculatePerceivedPathCostAt(cell);
+                            if (terrain.passability != Traversability.Impassable) ChunkSnapshot.NotifyWalkability(rd, cell, true);
+                            fastDirty = true;
+                        }
+                        else
+                        {
+                            if (tgTemp[idx] != null) tg.RemoveTempTerrain(cell, false, true);
+                            if (tg.FoundationAt(idx) != null) tg.RemoveFoundation(cell, false);
+                            if (terrain.layerable || terrain.isFoundation) tg.SetTerrain(cell, TerrainDefOf.Sand);
+                            tg.SetTerrain(cell, terrain);
+                            rg.SetRoof(cell, roof);
+                            sg.SetDepth(cell, polar ? 1f : 0f);
+                        }
                         PhaseMs[1] += Lap();
                         if (polar || (!settlement && !clearRock && elevation > 0.7f)) { GenSpawn.Spawn(rock, cell, map); PhaseMs[2] += Lap(); continue; }
                     }
@@ -266,6 +319,7 @@ namespace OpenWorld
                     {
                         terrain = cell.GetTerrain(map);
                         if (cell.GetEdifice(map) != null || terrain.IsWater) continue;
+                        roof = rg.RoofAt(cell);
                     }
                     // WildPlantSpawner.GetDesiredPlantsCountAt multiplies the base fertility by
                     // density * fertility again. Use its target as a chunk-local expectation;
@@ -274,15 +328,13 @@ namespace OpenWorld
                     // vanilla map gen gave 0.4959 plants per cell against our 0.6472 (TemperateForest, seed openworld, 2026-12-11).
                     // Other biomes are unmeasured.
                     float plantChance = Mathf.Clamp01(biome.plantDensity * data.PlantDensityFactor * terrain.fertility * terrain.fertility * VanillaSaturation);
-                    if (!settlement && !terrain.passability.Equals(Traversability.Impassable) && terrain.fertility > 0 && !cell.Roofed(map) && Rand.Value < plantChance)
+                    if (!settlement && !terrain.passability.Equals(Traversability.Impassable) && terrain.fertility > 0 && roof == null && Rand.Value < plantChance)
                     {
                         // As vanilla CanEverPlantAt (chunks are never polluted): a wild plant off its terrain tags or pollution dies, and each death scans whole-map lists.
-                        var plants = biome.AllWildPlants.Where(p => p.plant.fertilityMin <= terrain.fertility && !p.plant.cavePlant && !p.plant.RequiresPollution &&
-                            (p.plant.WildTerrainTags.Count == 0 || p.plant.WildTerrainTags.Overlaps(terrain.tags.OrElseEmptyEnumerable())) &&
-                            (p.plant.terrainBlacklist == null || !p.plant.terrainBlacklist.Contains(terrain))).ToList();
-                        if (plants.Count > 0)
+                        var pool = WildPlantsFor(biome, terrain);
+                        if (pool.Plants.Length > 0 && pool.TotalWeight > 0f)
                         {
-                            var def = plants.RandomElementByWeight(p => biome.CommonalityOfPlant(p));
+                            var def = PickPlant(pool);
                             var plant = (Plant)ThingMaker.MakeThing(def);
                             plant.Growth = Mathf.Clamp01(WildPlantSpawner.InitialGrowthRandomRange.RandomInRange);
                             if (plant.def.plant.LimitedLifespan)
@@ -295,6 +347,7 @@ namespace OpenWorld
                 }
                 PhaseMs[3] += Lap();
                 if (!landmarkTerrain && !grid.IsPolar(cz)) { GenerateOre(map, rect, canonicalX, cz); GenerateAnimals(map, rect, canonicalX, cz); }
+                if (fastDirty) { ChunkSnapshot.DirtySections(map, rect); tg.Drawer.SetDirty(); map.fertilityGrid.Drawer.SetDirty(); }
             }
             finally { Rand.PopState(); }
             PhaseMs[4] += timer.Elapsed.TotalMilliseconds;
@@ -302,8 +355,11 @@ namespace OpenWorld
             GeneratedChunks++; TotalMilliseconds += timer.Elapsed.TotalMilliseconds; MaxMilliseconds = Math.Max(MaxMilliseconds, timer.Elapsed.TotalMilliseconds);
             GeneratedThings += map.listerThings.AllThings.Count - countBefore;
             var address = new IntVec3(cx, 0, cz);
-            InitialHashes[address] = ContentHash(map, rect);
-            AllowedTerrains[address] = allowed;
+            if (SelfTest.Enabled && SelfTest.Mode == "gen")
+            {
+                InitialHashes[address] = ContentHash(map, rect);
+                AllowedTerrains[address] = allowed;
+            }
             yield return processed;
         }
 

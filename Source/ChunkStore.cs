@@ -119,14 +119,24 @@ namespace OpenWorld
         static readonly AccessTools.FieldRef<TerrainGrid, TerrainDef[]> under = AccessTools.FieldRefAccess<TerrainGrid, TerrainDef[]>("underGrid");
         static readonly AccessTools.FieldRef<TerrainGrid, TerrainDef[]> temp = AccessTools.FieldRefAccess<TerrainGrid, TerrainDef[]>("tempGrid");
         static readonly AccessTools.FieldRef<TerrainGrid, HashSet<IntVec3>> water = AccessTools.FieldRefAccess<TerrainGrid, HashSet<IntVec3>>("waterCells");
+        internal static TerrainDef[] Under(TerrainGrid tg) => under(tg);
+        internal static TerrainDef[] Temp(TerrainGrid tg) => temp(tg);
+        internal static HashSet<IntVec3> Water(TerrainGrid tg) => water(tg);
         static readonly AccessTools.FieldRef<ZoneManager, Zone[]> zoneGrid = AccessTools.FieldRefAccess<ZoneManager, Zone[]>("zoneGrid");
 
         static readonly AccessTools.FieldRef<FogGrid, NativeBitArray> fog = AccessTools.FieldRefAccess<FogGrid, NativeBitArray>("fogGrid");
         static readonly Action<RegionDirtyer, IntVec3, bool> dirty = AccessTools.MethodDelegate<Action<RegionDirtyer, IntVec3, bool>>(AccessTools.Method(typeof(RegionDirtyer), "Notify_WalkabilityChanged"));
+        internal static void NotifyWalkability(RegionDirtyer rd, IntVec3 c, bool walk) => dirty(rd, c, walk);
 
         static readonly AccessTools.FieldRef<PlanManager, Plan[]> planGrid = AccessTools.FieldRefAccess<PlanManager, Plan[]>("planGrid");
         static readonly AccessTools.FieldRef<Plan, int> planId = AccessTools.FieldRefAccess<Plan, int>("ID");
         static readonly AccessTools.FieldRef<Plan, List<IntVec3>> planCells = AccessTools.FieldRefAccess<Plan, List<IntVec3>>("cells");
+        static readonly AccessTools.FieldRef<Thing, sbyte> thingMapIndex = AccessTools.FieldRefAccess<Thing, sbyte>("mapIndexOrState");
+        static readonly AccessTools.FieldRef<GasGrid, uint[]> gasDensity = AccessTools.FieldRefAccess<GasGrid, uint[]>("gasDensity");
+        static readonly AccessTools.FieldRef<Verse.AI.Pathing, Dictionary<PathGridDef, Verse.AI.PathingContext>> pathContexts =
+            AccessTools.FieldRefAccess<Verse.AI.Pathing, Dictionary<PathGridDef, Verse.AI.PathingContext>>("contexts");
+        static readonly AccessTools.FieldRef<TickManager, TickList> tickListLong = AccessTools.FieldRefAccess<TickManager, TickList>("tickListLong");
+        static readonly AccessTools.FieldRef<TickManager, TickList> tickListRare = AccessTools.FieldRefAccess<TickManager, TickList>("tickListRare");
 
         public void ExposeData()
         {
@@ -156,45 +166,77 @@ namespace OpenWorld
             Scribe_Collections.Look(ref TerrainTimers, "terrainTimers", LookMode.Deep);
         }
 
-        public static ChunkSnapshot Capture(Map map, IEnumerable<IntVec3> cells, bool metadata = true, bool intersecting = false)
+        public static bool HasUnfoggedCell(Map map, CellRect rect)
         {
-            var s = new ChunkSnapshot { Cells = cells.ToList(), UnloadTick = Find.TickManager.TicksGame };
-            var set = new HashSet<IntVec3>(s.Cells);
-            var things = new HashSet<Thing>();
+            var fg = fog(map.fogGrid); var ci = map.cellIndices;
+            for (int z = rect.minZ; z <= rect.maxZ; z++)
+                for (int x = rect.minX; x <= rect.maxX; x++)
+                    if (!fg.IsSet(ci.CellToIndex(x, z))) return true;
+            return false;
+        }
+
+        public static ChunkSnapshot Capture(Map map, CellRect rect, bool metadata = true, bool intersecting = false)
+            => CaptureInternal(map, rect.Cells, rect, metadata, intersecting);
+
+        public static ChunkSnapshot Capture(Map map, IEnumerable<IntVec3> cells, bool metadata = true, bool intersecting = false)
+            => CaptureInternal(map, cells, null, metadata, intersecting);
+
+        static ChunkSnapshot CaptureInternal(Map map, IEnumerable<IntVec3> cells, CellRect? rectOpt, bool metadata, bool intersecting)
+        {
+            var s = new ChunkSnapshot { Cells = new List<IntVec3>(rectOpt?.Area ?? 2500), UnloadTick = Find.TickManager.TicksGame };
+            if (rectOpt is CellRect r)
+            {
+                for (int z = r.minZ; z <= r.maxZ; z++)
+                    for (int x = r.minX; x <= r.maxX; x++) s.Cells.Add(new IntVec3(x, 0, z));
+            }
+            else s.Cells.AddRange(cells);
+
+            var set = rectOpt.HasValue ? null : new HashSet<IntVec3>(s.Cells);
+            bool Contains(IntVec3 c) => rectOpt is CellRect rect ? rect.Contains(c) : set.Contains(c);
+            var things = new HashSet<Thing>(ReferenceEqualityComparer.Instance);
+            var tgThings = map.thingGrid;
             foreach (var c in s.Cells)
-                foreach (var t in c.GetThingList(map))
-                    if ((intersecting || set.Contains(t.Position)) && !Window.PlayerPawn(t)) things.Add(t);
-            s.Things = things.Where(t => !(t is Fire) && t.def.category != ThingCategory.Mote).ToList();
+                foreach (var t in tgThings.ThingsListAtFast(c))
+                    if ((intersecting || Contains(t.Position)) && !Window.PlayerPawn(t)) things.Add(t);
+            s.Things = new List<Thing>(things.Count);
+            foreach (var t in things) if (!(t is Fire) && t.def.category != ThingCategory.Mote) s.Things.Add(t);
             if (metadata && !intersecting)
                 foreach (var t in s.Things)
-                    if (t.OccupiedRect().Cells.Any(c => !set.Contains(c)))
+                    if (t.OccupiedRect().Cells.Any(c => !Contains(c)))
                         Log.Warning($"[OpenWorld] Known gap: multi-cell thing {t.ThingID} crosses a chunk boundary; ownership follows Position {t.Position}.");
-            var palette = new Dictionary<string, int>();
+            var palette = new Dictionary<Def, int>();
             int DefIndex(Def d)
             {
                 if (d == null) return 0;
-                if (!palette.TryGetValue(d.defName, out int index)) { index = s.Palette.Count + 1; palette.Add(d.defName, index); s.Palette.Add(d.defName); }
+                if (!palette.TryGetValue(d, out int index)) { index = s.Palette.Count + 1; palette.Add(d, index); s.Palette.Add(d.defName); }
                 return index;
             }
             var values = new int[s.Cells.Count * 8];
+            var tg = map.terrainGrid; var tgUnder = under(tg); var tgTemp = temp(tg);
+            var rg = map.roofGrid; var sg = map.snowGrid; var fg = fog(map.fogGrid); var ci = map.cellIndices;
+            Dictionary<Zone, List<int>> zoneCellsMap = metadata && map.zoneManager.AllZones.Count > 0 ? new Dictionary<Zone, List<int>>() : null;
+            Dictionary<Plan, List<int>> planCellsMap = map.planManager.AllPlans.Count > 0 ? new Dictionary<Plan, List<int>>() : null;
+            var zGrid = zoneCellsMap != null ? zoneGrid(map.zoneManager) : null;
+            var pGrid = planCellsMap != null ? planGrid(map.planManager) : null;
+
             for (int n = 0; n < s.Cells.Count; n++)
             {
-                var c = s.Cells[n]; int i = map.cellIndices.CellToIndex(c), p = n * 8; var tg = map.terrainGrid;
-                values[p] = DefIndex(tg.topGrid[i]); values[p + 1] = DefIndex(under(tg)[i]);
-                values[p + 2] = DefIndex(tg.foundationGrid[i]); values[p + 3] = DefIndex(temp(tg)[i]);
-                values[p + 4] = DefIndex(tg.colorGrid[i]); values[p + 5] = DefIndex(map.roofGrid.RoofAt(c));
-                values[p + 6] = BitConverter.SingleToInt32Bits(map.snowGrid.GetDepth(c)); values[p + 7] = map.fogGrid.IsFogged(c) ? 1 : 0;
+                var c = s.Cells[n]; int i = ci.CellToIndex(c), p = n * 8;
+                values[p] = DefIndex(tg.topGrid[i]); values[p + 1] = DefIndex(tgUnder[i]);
+                values[p + 2] = DefIndex(tg.foundationGrid[i]); values[p + 3] = DefIndex(tgTemp[i]);
+                values[p + 4] = DefIndex(tg.colorGrid[i]); values[p + 5] = DefIndex(rg.RoofAt(c));
+                values[p + 6] = BitConverter.SingleToInt32Bits(sg.GetDepth(c)); values[p + 7] = fg.IsSet(i) ? 1 : 0;
+                if (zGrid != null) { var z = zGrid[i]; if (z != null) { if (!zoneCellsMap.TryGetValue(z, out var zl)) zoneCellsMap[z] = zl = new List<int>(); zl.Add(n); } }
+                if (pGrid != null) { var pl = pGrid[i]; if (pl != null) { if (!planCellsMap.TryGetValue(pl, out var pll)) planCellsMap[pl] = pll = new List<int>(); pll.Add(n); } }
             }
             s.Grids = DataSerializeUtility.SerializeInt(values);
             if (metadata)
             {
-                s.Designations = map.designationManager.AllDesignations.Where(d => set.Contains(d.target.Cell)).ToList();
-                foreach (var zone in map.zoneManager.AllZones)
-                {
-                    var m = new CellMembership { Id = zone.ID };
-                    for (int i = 0; i < s.Cells.Count; i++) if (zone.ContainsCell(s.Cells[i])) m.Cells.Add(i);
-                    if (m.Cells.Count > 0) s.Zones.Add(m);
-                }
+                foreach (var d in map.designationManager.AllDesignations) if (Contains(d.target.Cell)) s.Designations.Add(d);
+                if (zoneCellsMap != null)
+                    foreach (var zone in map.zoneManager.AllZones)
+                        if (zoneCellsMap.TryGetValue(zone, out var zCells) && zCells.Count > 0)
+                            s.Zones.Add(new CellMembership { Id = zone.ID, Cells = zCells });
                 foreach (var area in map.areaManager.AllAreas)
                 {
                     var m = new CellMembership { Id = area.ID };
@@ -202,18 +244,18 @@ namespace OpenWorld
                     if (m.Cells.Count > 0) s.Areas.Add(m);
                 }
             }
-            foreach (var plan in map.planManager.AllPlans)
-            {
-                var m = new CellMembership { Id = planId(plan) };
-                for (int i = 0; i < s.Cells.Count; i++) if (planCells(plan).Contains(s.Cells[i])) m.Cells.Add(i);
-                if (m.Cells.Count > 0) s.Plans.Add(m);
-            }
+            if (planCellsMap != null)
+                foreach (var plan in map.planManager.AllPlans)
+                    if (planCellsMap.TryGetValue(plan, out var pCells) && pCells.Count > 0)
+                        s.Plans.Add(new CellMembership { Id = planId(plan), Cells = pCells });
             // Timed temp terrain must not later remove terrain from a different chunk in this slot.
-            foreach (var entry in PendingTerrain(map))
-            {
-                int index = s.Cells.IndexOf(entry.cell);
-                if (index >= 0) s.TerrainTimers.Add(new CellMembership { Id = Math.Max(0, entry.tick - s.UnloadTick), Cells = new List<int> { index } });
-            }
+            var pendingQueue = terrainQueue.GetValue(map.tempTerrain);
+            if (pendingQueue != null && (int)pendingQueue.GetType().GetProperty("Count").GetValue(pendingQueue) > 0)
+                foreach (var entry in PendingTerrain(map))
+                {
+                    int index = s.Cells.IndexOf(entry.cell);
+                    if (index >= 0) s.TerrainTimers.Add(new CellMembership { Id = Math.Max(0, entry.tick - s.UnloadTick), Cells = new List<int> { index } });
+                }
             return s;
         }
 
@@ -225,14 +267,24 @@ namespace OpenWorld
         /// <summary>Unloads several snapshots with one batched removal: each BatchRemoval pass scans whole-map lists.</summary>
         public static void UnloadMany(Map map, IList<ChunkSnapshot> snapshots, bool metadata = true)
         {
-            if (snapshots.Count == 0) return;
+            foreach (var _ in UnloadManySteps(map, snapshots, metadata)) { }
+        }
+
+        public static IEnumerable<bool> UnloadManySteps(Map map, IList<ChunkSnapshot> snapshots, bool metadata = true, bool clearToVoid = false, bool closingMap = false)
+        {
+            if (snapshots.Count == 0) yield break;
             var phase = System.Diagnostics.Stopwatch.StartNew();
-            if (metadata) foreach (var s in snapshots) s.UnloadMetadata(map);
-            foreach (var s in snapshots) s.UnloadPlans(map);
+            if (!closingMap)
+            {
+                if (metadata) foreach (var s in snapshots) s.UnloadMetadata(map);
+                foreach (var s in snapshots) s.UnloadPlans(map);
+            }
             UnloadPhaseMs[0] += phase.Elapsed.TotalMilliseconds; phase.Restart();
-            var set = new HashSet<Thing>(snapshots.SelectMany(s => s.Things));
+            var set = new HashSet<Thing>(ReferenceEqualityComparer.Instance);
+            foreach (var s in snapshots) foreach (var t in s.Things) set.Add(t);
             // Stop active jobs before releasing reservations; no pawn may keep a job on frozen things/cells.
-            var cells = new HashSet<IntVec3>(snapshots.SelectMany(s => s.Cells));
+            var cells = new HashSet<IntVec3>();
+            foreach (var s in snapshots) foreach (var c in s.Cells) cells.Add(c);
             foreach (var pawn in map.mapPawns.AllPawnsSpawned.ToList())
             {
                 var job = pawn.CurJob;
@@ -240,42 +292,318 @@ namespace OpenWorld
                     (job.targetQueueA?.Any(Target) ?? false) || (job.targetQueueB?.Any(Target) ?? false))) pawn.jobs.StopAll();
             }
             bool Target(LocalTargetInfo target) => target.HasThing ? set.Contains(target.Thing) : target.IsValid && cells.Contains(target.Cell);
-            foreach (var r in map.reservationManager.ReservationsReadOnly.Where(r => Target(r.Target)).ToList())
-                map.reservationManager.Release(r.Target, r.Claimant, r.Job);
-            RemovePendingTerrain(map, cells);
-            map.roofCollapseBuffer.CellsMarkedToCollapse.RemoveAll(cells.Contains);
+            if (!closingMap)
+            {
+                foreach (var r in map.reservationManager.ReservationsReadOnly.Where(r => Target(r.Target)).ToList())
+                    map.reservationManager.Release(r.Target, r.Claimant, r.Job);
+                RemovePendingTerrain(map, cells);
+                map.roofCollapseBuffer.CellsMarkedToCollapse.RemoveAll(cells.Contains);
+            }
             UnloadPhaseMs[1] += phase.Elapsed.TotalMilliseconds; phase.Restart();
-            var all = new HashSet<Thing>(set);
-            foreach (var c in cells) foreach (var t in c.GetThingList(map))
+            var all = new HashSet<Thing>(set, ReferenceEqualityComparer.Instance);
+            var tg = map.thingGrid;
+            foreach (var c in cells) foreach (var t in tg.ThingsListAtFast(c))
                 if (cells.Contains(t.Position) && !Window.PlayerPawn(t)) all.Add(t);
             // Stopping a job above can drop a carried thing into these cells; it belongs to that cell's snapshot.
-            var owner = new Dictionary<IntVec3, ChunkSnapshot>();
+            var owner = new Dictionary<IntVec3, ChunkSnapshot>(cells.Count);
             foreach (var s in snapshots) foreach (var c in s.Cells) owner[c] = s;
-            foreach (var t in all.Where(t => !set.Contains(t) && !(t is Fire) && t.def.category != ThingCategory.Mote).ToList()) owner[t.Position].Things.Add(t);
-            using (new SnapshotScope())
-                BatchRemoval.Run(map, all, () =>
+            foreach (var t in all)
+                if (!set.Contains(t) && !(t is Fire) && t.def.category != ThingCategory.Mote) owner[t.Position].Things.Add(t);
+
+            static bool IsPurePlant(Thing t) => t is Plant plant && !plant.Blighted && (plant.AllComps == null || plant.AllComps.Count == 0) && !t.def.receivesSignals;
+
+            if (closingMap)
+            {
+                var purePlants = new List<Thing>(all.Count);
+                var otherThings = new List<Thing>();
+                foreach (var t in all)
                 {
-                    foreach (var t in all.OrderBy(t => t is Building ? (t.def.building?.isAttachment == true ? 1 : 2) : 0))
+                    if (IsPurePlant(t)) purePlants.Add(t);
+                    else otherThings.Add(t);
+                }
+                if (otherThings.Count > 0)
+                {
+                    otherThings.Sort((a, b) => (a is Building ? (a.def.building?.isAttachment == true ? 1 : 2) : 0).CompareTo(b is Building ? (b.def.building?.isAttachment == true ? 1 : 2) : 0));
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    SnapshotScope.Enter();
+                    try
                     {
-                        if (!t.Spawned) continue;
-                        map.reservationManager.ReleaseAllForTarget(t);
-                        if (t is IAttackTarget attack) map.attackTargetReservationManager.ReleaseAllForTarget(attack);
-                        if (t is Pawn p && Find.WorldPawns.Contains(p)) throw new InvalidOperationException("Snapshot pawn is also a world pawn: " + p);
-                        // A lord is map state; a pawn leaving the window (to the store or another map) leaves it.
-                        if (t is Pawn lordPawn) lordPawn.GetLord()?.Notify_PawnLost(lordPawn, PawnLostCondition.ExitedMap);
-                        t.DeSpawn(DestroyMode.Vanish);
+                        BatchRemoval.Begin(map, otherThings);
+                        if (timer.Elapsed.TotalMilliseconds >= 6)
+                        {
+                            BatchRemoval.AddDespawnMs(timer.Elapsed.TotalMilliseconds);
+                            SnapshotScope.Exit(); yield return true; SnapshotScope.Enter();
+                            timer.Restart();
+                        }
+                        try
+                        {
+                            for (int i = 0; i < otherThings.Count; i++)
+                            {
+                                var t = otherThings[i];
+                                if (!t.Spawned) continue;
+                                map.reservationManager.ReleaseAllForTarget(t);
+                                if (t is IAttackTarget attack) map.attackTargetReservationManager.ReleaseAllForTarget(attack);
+                                if (t is Pawn p && Find.WorldPawns.Contains(p)) throw new InvalidOperationException("Snapshot pawn is also a world pawn: " + p);
+                                if (t is Pawn lordPawn) lordPawn.GetLord()?.Notify_PawnLost(lordPawn, PawnLostCondition.ExitedMap);
+                                t.DeSpawn(DestroyMode.Vanish);
+                                if (timer.Elapsed.TotalMilliseconds >= 6)
+                                {
+                                    BatchRemoval.AddDespawnMs(timer.Elapsed.TotalMilliseconds);
+                                    SnapshotScope.Exit(); yield return true; SnapshotScope.Enter();
+                                    timer.Restart();
+                                }
+                            }
+                            BatchRemoval.AddDespawnMs(timer.Elapsed.TotalMilliseconds);
+                        }
+                        finally { BatchRemoval.End(); }
                     }
-                });
+                    finally { SnapshotScope.Exit(); }
+                }
+                // A despawning pawn's job ends and can drop what it carried into these cells after capture.
+                var dropped = new HashSet<Thing>(ReferenceEqualityComparer.Instance);
+                foreach (var c in cells) foreach (var t in tg.ThingsListAtFast(c))
+                    if (cells.Contains(t.Position) && !Window.PlayerPawn(t) && !all.Contains(t) && !(t is Fire) && t.def.category != ThingCategory.Mote && dropped.Add(t))
+                        owner[t.Position].Things.Add(t);
+                if (dropped.Count > 0)
+                    using (new SnapshotScope())
+                        BatchRemoval.Run(map, dropped, () => { foreach (var t in dropped) if (t.Spawned) { map.reservationManager.ReleaseAllForTarget(t); t.DeSpawn(DestroyMode.Vanish); } });
+                yield return true;
+                if (Find.Selector.SelectedObjects.Count > 0)
+                    foreach (var p in purePlants) if (Find.Selector.IsSelected(p)) Find.Selector.Deselect(p);
+                Find.TickManager.RemoveAllFromMap(map);
+                map.spawnedThings.Clear();
+                map.listerThings.Clear();
+                int ticks = Find.TickManager.TicksGame;
+                var plantTimer = System.Diagnostics.Stopwatch.StartNew();
+                for (int i = 0; i < purePlants.Count; i++)
+                {
+                    var p = purePlants[i];
+                    thingMapIndex(p) = -1;
+                    p.holdingOwner = null;
+                    p.spawnedTick = -1;
+                    p.despawnedTick = ticks;
+                    if (plantTimer.Elapsed.TotalMilliseconds >= 6 && i + 1 < purePlants.Count) { yield return true; plantTimer.Restart(); }
+                }
+                UnloadPhaseMs[2] += phase.Elapsed.TotalMilliseconds;
+                yield break;
+            }
+
+            if (clearToVoid && all.Count > 256)
+            {
+                var purePlants = new List<Thing>(all.Count);
+                var otherThings = new List<Thing>();
+                foreach (var t in all)
+                {
+                    if (IsPurePlant(t)) purePlants.Add(t);
+                    else otherThings.Add(t);
+                }
+                if (otherThings.Count > 0)
+                    otherThings.Sort((a, b) => (a is Building ? (a.def.building?.isAttachment == true ? 1 : 2) : 0).CompareTo(b is Building ? (b.def.building?.isAttachment == true ? 1 : 2) : 0));
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                SnapshotScope.Enter();
+                try
+                {
+                    BatchRemoval.Begin(map, all);
+                    if (timer.Elapsed.TotalMilliseconds >= 6)
+                    {
+                        BatchRemoval.AddDespawnMs(timer.Elapsed.TotalMilliseconds);
+                        SnapshotScope.Exit(); yield return true; SnapshotScope.Enter();
+                        timer.Restart();
+                    }
+                    try
+                    {
+                        for (int i = 0; i < otherThings.Count; i++)
+                        {
+                            var t = otherThings[i];
+                            if (!t.Spawned) continue;
+                            map.reservationManager.ReleaseAllForTarget(t);
+                            if (t is IAttackTarget attack) map.attackTargetReservationManager.ReleaseAllForTarget(attack);
+                            if (t is Pawn p && Find.WorldPawns.Contains(p)) throw new InvalidOperationException("Snapshot pawn is also a world pawn: " + p);
+                            if (t is Pawn lordPawn) lordPawn.GetLord()?.Notify_PawnLost(lordPawn, PawnLostCondition.ExitedMap);
+                            t.DeSpawn(DestroyMode.Vanish);
+                            if (timer.Elapsed.TotalMilliseconds >= 6)
+                            {
+                                BatchRemoval.AddDespawnMs(timer.Elapsed.TotalMilliseconds);
+                                SnapshotScope.Exit(); yield return true; SnapshotScope.Enter();
+                                timer.Restart();
+                            }
+                        }
+                    }
+                    finally { BatchRemoval.End(); }
+                }
+                finally { SnapshotScope.Exit(); }
+
+                if (purePlants.Count > 0)
+                {
+                    var plantTimer = System.Diagnostics.Stopwatch.StartNew();
+                    if (Find.Selector.SelectedObjects.Count > 0)
+                        foreach (var p in purePlants) if (Find.Selector.IsSelected(p)) Find.Selector.Deselect(p);
+                    var pureSet = new HashSet<Thing>(purePlants, ReferenceEqualityComparer.Instance);
+                    bool hasRare = false;
+                    foreach (var p in purePlants) if (p.def.tickerType == TickerType.Rare) { hasRare = true; break; }
+                    tickListLong(Find.TickManager).RemoveWhere(pureSet.Contains);
+                    if (hasRare) tickListRare(Find.TickManager).RemoveWhere(pureSet.Contains);
+                    if (plantTimer.Elapsed.TotalMilliseconds >= 6) { BatchRemoval.AddDespawnMs(plantTimer.Elapsed.TotalMilliseconds); yield return true; plantTimer.Restart(); }
+                    int ticks = Find.TickManager.TicksGame;
+                    for (int i = 0; i < purePlants.Count; i++)
+                    {
+                        var p = purePlants[i];
+                        map.overlayDrawer.DisposeHandle(p);
+                        int mx = p.Position.x % 50, mz = p.Position.z % 50;
+                        if (mx == 0 || mx == 49 || mz == 0 || mz == 49) RegionListersUpdater.DeregisterInRegions(p, map);
+                        tg.Deregister(p);
+                        if (p.def.Fillage != FillCategory.None) map.coverGrid.DeRegister(p);
+                        thingMapIndex(p) = -1;
+                        p.holdingOwner = null;
+                        p.spawnedTick = -1;
+                        p.despawnedTick = ticks;
+                        if (plantTimer.Elapsed.TotalMilliseconds >= 6 && i + 1 < purePlants.Count) { BatchRemoval.AddDespawnMs(plantTimer.Elapsed.TotalMilliseconds); yield return true; plantTimer.Restart(); }
+                    }
+                    BatchRemoval.AddDespawnMs(plantTimer.Elapsed.TotalMilliseconds);
+                }
+            }
+            else
+            {
+                var ordered = all.OrderBy(t => t is Building ? (t.def.building?.isAttachment == true ? 1 : 2) : 0).ToList();
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                SnapshotScope.Enter();
+                try
+                {
+                    BatchRemoval.Begin(map, ordered);
+                    try
+                    {
+                        for (int i = 0; i < ordered.Count; i++)
+                        {
+                            var t = ordered[i];
+                            if (!t.Spawned) continue;
+                            map.reservationManager.ReleaseAllForTarget(t);
+                            if (t is IAttackTarget attack) map.attackTargetReservationManager.ReleaseAllForTarget(attack);
+                            if (t is Pawn p && Find.WorldPawns.Contains(p)) throw new InvalidOperationException("Snapshot pawn is also a world pawn: " + p);
+                            // A lord is map state; a pawn leaving the window (to the store or another map) leaves it.
+                            if (t is Pawn lordPawn) lordPawn.GetLord()?.Notify_PawnLost(lordPawn, PawnLostCondition.ExitedMap);
+                            t.DeSpawn(DestroyMode.Vanish);
+                            if (timer.Elapsed.TotalMilliseconds >= 6)
+                            {
+                                BatchRemoval.AddDespawnMs(timer.Elapsed.TotalMilliseconds);
+                                SnapshotScope.Exit(); yield return true; SnapshotScope.Enter();
+                                timer.Restart();
+                            }
+                        }
+                        BatchRemoval.AddDespawnMs(timer.Elapsed.TotalMilliseconds);
+                    }
+                    finally { BatchRemoval.End(); }
+                }
+                finally { SnapshotScope.Exit(); }
+            }
             // A despawning pawn's job ends and can drop what it carried (a hauled corpse) into these cells after capture.
-            var dropped = new HashSet<Thing>();
-            foreach (var c in cells) foreach (var t in c.GetThingList(map))
-                if (cells.Contains(t.Position) && !Window.PlayerPawn(t) && !(t is Fire) && t.def.category != ThingCategory.Mote && dropped.Add(t)) owner[t.Position].Things.Add(t);
-            if (dropped.Count > 0)
+            var dropped2 = new HashSet<Thing>(ReferenceEqualityComparer.Instance);
+            foreach (var c in cells) foreach (var t in tg.ThingsListAtFast(c))
+                if (cells.Contains(t.Position) && !Window.PlayerPawn(t) && !(t is Fire) && t.def.category != ThingCategory.Mote && dropped2.Add(t)) owner[t.Position].Things.Add(t);
+            if (dropped2.Count > 0)
                 using (new SnapshotScope())
-                    BatchRemoval.Run(map, dropped, () => { foreach (var t in dropped) if (t.Spawned) { map.reservationManager.ReleaseAllForTarget(t); t.DeSpawn(DestroyMode.Vanish); } });
+                    BatchRemoval.Run(map, dropped2, () => { foreach (var t in dropped2) if (t.Spawned) { map.reservationManager.ReleaseAllForTarget(t); t.DeSpawn(DestroyMode.Vanish); } });
             UnloadPhaseMs[2] += phase.Elapsed.TotalMilliseconds; phase.Restart();
-            foreach (var c in cells) ClearCell(map, c);
+            if (clearToVoid)
+                foreach (var _ in ClearCellsToVoidSteps(map, snapshots)) yield return true;
+            else
+                foreach (var c in cells) ClearCell(map, c);
             UnloadPhaseMs[3] += phase.Elapsed.TotalMilliseconds;
+        }
+
+        public static IEnumerable<bool> ClearCellsToVoidSteps(Map map, IList<ChunkSnapshot> snapshots)
+        {
+            var voidDef = DefDatabase<TerrainDef>.GetNamed("OpenWorld_Void");
+            var tg = map.terrainGrid; var tgUnder = under(tg); var tgTemp = temp(tg); var tgWater = water(tg);
+            var fg = fog(map.fogGrid); var ci = map.cellIndices;
+            var rg = map.roofGrid; var sg = map.snowGrid; var gg = map.gasGrid;
+            var gasArr = gg.CalculateGasEffects ? gasDensity(gg) : null;
+            var pGrids = pathContexts(map.pathing).Values.Select(c => c.pathGrid)
+                .Where(pg => !pg.def.flying || !voidDef.forcePassableByFlyingPawns).Select(pg => pg.Grid_Unsafe).ToArray();
+            var flyGrids = pathContexts(map.pathing).Values.Select(c => c.pathGrid)
+                .Where(pg => pg.def.flying && voidDef.forcePassableByFlyingPawns).ToArray();
+            var md = map.pathFinder.MapData;
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            foreach (var s in snapshots)
+            {
+                if (s.Cells.Count == 0) continue;
+                int minX = int.MaxValue, minZ = int.MaxValue, maxX = int.MinValue, maxZ = int.MinValue;
+                for (int n = 0; n < s.Cells.Count; n++)
+                {
+                    var c = s.Cells[n]; int i = ci.CellToIndex(c);
+                    if (c.x < minX) minX = c.x; if (c.x > maxX) maxX = c.x;
+                    if (c.z < minZ) minZ = c.z; if (c.z > maxZ) maxZ = c.z;
+                    ClearCellToVoidFast(map, c, i, voidDef, tg, tgUnder, tgTemp, tgWater, fg, rg, sg, gg, gasArr, pGrids, flyGrids);
+                }
+                var rect = new CellRect(minX, minZ, maxX - minX + 1, maxZ - minZ + 1);
+                md.Notify_CellDelta(rect);
+                DirtySections(map, rect);
+                if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+            }
+            tg.Drawer.SetDirty(); map.fertilityGrid.Drawer.SetDirty(); rg.Drawer.SetDirty(); map.mapTemperature.Drawer.SetDirty();
+        }
+
+        public static IEnumerable<bool> ClearRectsToVoidSteps(Map map, IEnumerable<CellRect> rects)
+        {
+            var voidDef = DefDatabase<TerrainDef>.GetNamed("OpenWorld_Void");
+            var tg = map.terrainGrid; var tgUnder = under(tg); var tgTemp = temp(tg); var tgWater = water(tg);
+            var fg = fog(map.fogGrid); var ci = map.cellIndices;
+            var rg = map.roofGrid; var sg = map.snowGrid; var gg = map.gasGrid;
+            var gasArr = gg.CalculateGasEffects ? gasDensity(gg) : null;
+            var pGrids = pathContexts(map.pathing).Values.Select(c => c.pathGrid)
+                .Where(pg => !pg.def.flying || !voidDef.forcePassableByFlyingPawns).Select(pg => pg.Grid_Unsafe).ToArray();
+            var flyGrids = pathContexts(map.pathing).Values.Select(c => c.pathGrid)
+                .Where(pg => pg.def.flying && voidDef.forcePassableByFlyingPawns).ToArray();
+            var md = map.pathFinder.MapData;
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            foreach (var rect in rects)
+            {
+                for (int z = rect.minZ; z <= rect.maxZ; z++)
+                    for (int x = rect.minX; x <= rect.maxX; x++)
+                    {
+                        var c = new IntVec3(x, 0, z);
+                        ClearCellToVoidFast(map, c, ci.CellToIndex(x, z), voidDef, tg, tgUnder, tgTemp, tgWater, fg, rg, sg, gg, gasArr, pGrids, flyGrids);
+                    }
+                md.Notify_CellDelta(rect);
+                DirtySections(map, rect);
+                if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+            }
+            tg.Drawer.SetDirty(); map.fertilityGrid.Drawer.SetDirty(); rg.Drawer.SetDirty(); map.mapTemperature.Drawer.SetDirty();
+        }
+
+        internal static void DirtySections(Map map, CellRect rect)
+        {
+            ulong flags = (ulong)MapMeshFlagDefOf.Terrain | (ulong)MapMeshFlagDefOf.FogOfWar | (ulong)MapMeshFlagDefOf.Things;
+            int maxX = Math.Min(rect.maxX, map.Size.x - 1), maxZ = Math.Min(rect.maxZ, map.Size.z - 1);
+            for (int z = rect.minZ; z <= maxZ; z += Section.Size)
+                for (int x = rect.minX; x <= maxX; x += Section.Size)
+                    map.mapDrawer.MapMeshDirty(new IntVec3(x, 0, z), flags, regenAdjacentCells: false, regenAdjacentSections: false);
+            map.mapDrawer.MapMeshDirty(new IntVec3(maxX, 0, maxZ), flags, regenAdjacentCells: true, regenAdjacentSections: false);
+            map.mapDrawer.MapMeshDirty(new IntVec3(rect.minX, 0, rect.minZ), flags, regenAdjacentCells: true, regenAdjacentSections: false);
+        }
+
+        static void ClearCellToVoidFast(Map map, IntVec3 c, int i, TerrainDef voidDef, TerrainGrid tg, TerrainDef[] tgUnder, TerrainDef[] tgTemp, HashSet<IntVec3> tgWater, NativeBitArray fg, RoofGrid rg, SnowGrid sg, GasGrid gg, uint[] gasArr, NativeArray<int>[] pGrids, Verse.AI.PathGrid[] flyGrids)
+        {
+            var oldTop = tg.topGrid[i];
+            if (oldTop == voidDef && tgUnder[i] == null && tgTemp[i] == null && tg.foundationGrid[i] == null && tg.colorGrid[i] == null && fg.IsSet(i))
+                return;
+            map.TemperatureVacuumCache.ResetCachedCellInfo(c);
+            if (oldTop?.glowRadius > 0f) map.glowGrid.DeregisterTerrain(c);
+            if (oldTop?.waterBodyType != voidDef.waterBodyType) map.waterBodyTracker?.Notify_TerrainChanged(c, oldTop, voidDef);
+            tgUnder[i] = null; tgTemp[i] = null; tg.foundationGrid[i] = null; tg.colorGrid[i] = null;
+            if (oldTop?.IsWater == true) tgWater.Remove(c);
+            tg.topGrid[i] = voidDef;
+            if (rg.RoofAt(c) != null) rg.SetRoof(c, null);
+            if (sg.GetDepth(c) != 0f) sg.SetDepth(c, 0f);
+            if (gasArr != null && gasArr[i] != 0u) gg.SetDirect(c, 0u);
+            if (!fg.IsSet(i))
+            {
+                fg.Set(i, true);
+                map.events.Notify_CellFogChanged(c, true);
+            }
+            for (int k = 0; k < pGrids.Length; k++) pGrids[k][i] = Verse.AI.PathGrid.ImpassableCost;
+            for (int k = 0; k < flyGrids.Length; k++) { bool n = false; flyGrids[k].RecalculatePerceivedPathCostAt(c, ref n); }
+            if (oldTop == null || oldTop.passability != Traversability.Impassable)
+                dirty(map.regionDirtyer, c, false);
         }
 
         void UnloadMetadata(Map map)
@@ -341,7 +669,6 @@ namespace OpenWorld
         public IEnumerable<string> RestoreSteps(Map map, bool metadata = true)
         {
             using (new SnapshotScope()) { RemapMembership(map); RemapBills(map); }
-            yield return "remap";
             var values = new int[Cells.Count * 8];
             DataSerializeUtility.LoadInt(Grids, values.Length, (i, v) => values[i] = v);
             foreach (var step in RestoreGrids(map, values)) yield return "grids";
@@ -350,7 +677,7 @@ namespace OpenWorld
             int next = 0;
             while (next < things.Count)
             {
-                var timer = System.Diagnostics.Stopwatch.StartNew(); int count = 0;
+                var timer = System.Diagnostics.Stopwatch.StartNew();
                 using (new SnapshotScope())
                 do
                 {
@@ -378,12 +705,20 @@ namespace OpenWorld
                     }
                     finally { t.def.randomizeRotationOnSpawn = randomRotation; }
                 }
-                while (next < things.Count && ++count < 32 && timer.Elapsed.TotalMilliseconds < 4);
+                while (next < things.Count && timer.Elapsed.TotalMilliseconds < 6);
                 yield return "things";
             }
-            // SpawnSetup clears snow beneath edifices; restore the exact saved grid afterwards.
-            foreach (var step in RestoreGrids(map, values)) yield return "gridsFinal";
-            using (new SnapshotScope()) RestoreMetadata(map, metadata);
+            // SpawnSetup clears snow beneath edifices; restore exact non-zero snow cells afterwards.
+            using (new SnapshotScope())
+            {
+                var sg = map.snowGrid;
+                for (int n = 0; n < Cells.Count; n++)
+                {
+                    float depth = BitConverter.Int32BitsToSingle(values[n * 8 + 6]);
+                    if (depth != 0f && sg.GetDepth(Cells[n]) != depth) sg.SetDepth(Cells[n], depth);
+                }
+                RestoreMetadata(map, metadata);
+            }
             yield return "metadata";
         }
 
@@ -519,39 +854,65 @@ namespace OpenWorld
         }
         IEnumerable<bool> RestoreGrids(Map map, int[] values)
         {
+            var terrains = new TerrainDef[Palette.Count + 1];
+            var colors = new ColorDef[Palette.Count + 1];
+            var roofs = new RoofDef[Palette.Count + 1];
+            for (int k = 0; k < Palette.Count; k++)
+            {
+                string name = Palette[k];
+                terrains[k + 1] = DefDatabase<TerrainDef>.GetNamedSilentFail(name);
+                colors[k + 1] = DefDatabase<ColorDef>.GetNamedSilentFail(name);
+                roofs[k + 1] = DefDatabase<RoofDef>.GetNamedSilentFail(name);
+            }
+            var timer = System.Diagnostics.Stopwatch.StartNew();
             for (int start = 0; start < Cells.Count; start += Loading.CellsPerStep)
             {
-                using (new SnapshotScope()) RestoreRange(map, values, start, Math.Min(start + Loading.CellsPerStep, Cells.Count));
-                yield return true;
+                using (new SnapshotScope()) RestoreRange(map, values, terrains, colors, roofs, start, Math.Min(start + Loading.CellsPerStep, Cells.Count));
+                if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+            }
+            if (Cells.Count > 0)
+            {
+                int minX = int.MaxValue, minZ = int.MaxValue, maxX = int.MinValue, maxZ = int.MinValue;
+                for (int n = 0; n < Cells.Count; n++)
+                {
+                    var c = Cells[n];
+                    if (c.x < minX) minX = c.x; if (c.x > maxX) maxX = c.x;
+                    if (c.z < minZ) minZ = c.z; if (c.z > maxZ) maxZ = c.z;
+                }
+                DirtySections(map, new CellRect(minX, minZ, maxX - minX + 1, maxZ - minZ + 1));
             }
             map.terrainGrid.Drawer.SetDirty(); map.fertilityGrid.Drawer.SetDirty(); map.roofGrid.Drawer.SetDirty(); map.mapTemperature.Drawer.SetDirty();
         }
 
-        void RestoreRange(Map map, int[] values, int start, int end)
+        void RestoreRange(Map map, int[] values, TerrainDef[] terrains, ColorDef[] colors, RoofDef[] roofs, int start, int end)
         {
-            T DefAt<T>(int index) where T : Def => index == 0 ? null : DefDatabase<T>.GetNamed(Palette[index - 1]);
+            var tg = map.terrainGrid; var tgUnder = under(tg); var tgTemp = temp(tg); var tgWater = water(tg);
+            var fg = fog(map.fogGrid); var ci = map.cellIndices;
+            var rg = map.roofGrid; var sg = map.snowGrid;
             for (int n = start; n < end; n++)
             {
-                var c = Cells[n]; int i = map.cellIndices.CellToIndex(c), p = n * 8; var tg = map.terrainGrid;
-                if (tg.topGrid[i]?.glowRadius > 0f) map.glowGrid.DeregisterTerrain(c);
+                var c = Cells[n]; int i = ci.CellToIndex(c), p = n * 8;
                 var oldTop = tg.topGrid[i];
-                tg.topGrid[i] = DefAt<TerrainDef>(values[p]); under(tg)[i] = DefAt<TerrainDef>(values[p + 1]);
+                if (oldTop?.glowRadius > 0f) map.glowGrid.DeregisterTerrain(c);
+                var newTop = terrains[values[p]];
+                tg.topGrid[i] = newTop; tgUnder[i] = terrains[values[p + 1]];
                 // Direct grid writes bypass SetTerrain; keep Odyssey's water bodies in step (a stale body throws on a later SetTerrain).
-                if (oldTop?.waterBodyType != tg.topGrid[i]?.waterBodyType) map.waterBodyTracker?.Notify_TerrainChanged(c, oldTop, tg.topGrid[i]);
-                tg.foundationGrid[i] = DefAt<TerrainDef>(values[p + 2]); temp(tg)[i] = DefAt<TerrainDef>(values[p + 3]); tg.colorGrid[i] = DefAt<ColorDef>(values[p + 4]);
-                if (tg.topGrid[i]?.IsWater == true) water(tg).Add(c); else water(tg).Remove(c);
-                if (tg.topGrid[i]?.glowRadius > 0f) map.glowGrid.RegisterTerrain(c);
-                map.roofGrid.SetRoof(c, DefAt<RoofDef>(values[p + 5])); map.snowGrid.SetDepth(c, BitConverter.Int32BitsToSingle(values[p + 6]));
+                if (oldTop?.waterBodyType != newTop?.waterBodyType) map.waterBodyTracker?.Notify_TerrainChanged(c, oldTop, newTop);
+                tg.foundationGrid[i] = terrains[values[p + 2]]; tgTemp[i] = terrains[values[p + 3]]; tg.colorGrid[i] = colors[values[p + 4]];
+                if (newTop?.IsWater == true) tgWater.Add(c); else tgWater.Remove(c);
+                if (newTop?.glowRadius > 0f) map.glowGrid.RegisterTerrain(c);
+                var roof = roofs[values[p + 5]];
+                if (roof != null || rg.RoofAt(c) != null) rg.SetRoof(c, roof);
+                float snow = BitConverter.Int32BitsToSingle(values[p + 6]);
+                if (snow != 0f || sg.GetDepth(c) != 0f) sg.SetDepth(c, snow);
                 bool fogged = values[p + 7] != 0;
-                if (fog(map.fogGrid).IsSet(i) != fogged)
+                if (fg.IsSet(i) != fogged)
                 {
-                    fog(map.fogGrid).Set(i, fogged);
+                    fg.Set(i, fogged);
                     map.events.Notify_CellFogChanged(c, fogged);
-                    map.mapDrawer.MapMeshDirty(c, (ulong)MapMeshFlagDefOf.FogOfWar | (ulong)MapMeshFlagDefOf.Things);
                 }
                 map.pathing.RecalculatePerceivedPathCostAt(c);
-                dirty(map.regionDirtyer, c, c.Walkable(map));
-                map.mapDrawer.MapMeshDirty(c, MapMeshFlagDefOf.Terrain);
+                dirty(map.regionDirtyer, c, newTop?.passability != Traversability.Impassable);
             }
         }
 
@@ -588,6 +949,8 @@ namespace OpenWorld
     {
         static int depth;
         public static bool Active => depth > 0;
+        internal static void Enter() => depth++;
+        internal static void Exit() => depth--;
         public SnapshotScope() { depth++; }
         public void Dispose() { depth--; }
     }

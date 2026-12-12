@@ -26,13 +26,11 @@ namespace OpenWorld
             => Loading.Enqueue("handover", from, Steps(from, to, chunks));
         static IEnumerable<bool> Steps(Window from, Window to, List<IntVec3> chunks)
         {
-            foreach (var c in chunks)
-            {
-                if (!Find.Maps.Contains(from.map) || !Find.Maps.Contains(to.map) || from.Idle || to.Idle) yield break;
-                if (!from.Owns(c.x, c.z) || !to.InRange(c.x, c.z) || to.Owns(c.x, c.z) ||
-                    Windows.Travellers(from).Any(p => from.SlotRect(c.x, c.z).Contains(p.Position))) continue;
-                foreach (var step in MoveSteps(from, to, new List<IntVec3> { c })) yield return step;
-            }
+            var batch = chunks.Where(c => Find.Maps.Contains(from.map) && Find.Maps.Contains(to.map) && !from.Idle && !to.Idle &&
+                from.Owns(c.x, c.z) && to.InRange(c.x, c.z) && !to.Owns(c.x, c.z) &&
+                !Windows.Travellers(from).Any(p => from.SlotRect(c.x, c.z).Contains(p.Position))).ToList();
+            if (batch.Count == 0) yield break;
+            foreach (var step in MoveBatchSteps(from, to, batch)) yield return step;
         }
         public static void Move(Window from, Window to, List<IntVec3> chunks)
         { foreach (var step in MoveSteps(from, to, chunks)) { } }
@@ -42,72 +40,136 @@ namespace OpenWorld
         public static IEnumerable<bool> MoveSteps(Window from, Window to, List<IntVec3> chunks,
             Action<IntVec3> beforeSwap = null, Action<IntVec3> afterSwap = null)
         {
+            if (chunks.Count == 0) yield break;
+            if (beforeSwap == null && afterSwap == null)
+            {
+                foreach (var step in MoveBatchSteps(from, to, chunks)) yield return step;
+                yield break;
+            }
+            foreach (var step in MoveBatchSteps(from, to, chunks,
+                beforeSwap: () => { foreach (var c in chunks) beforeSwap(c); },
+                afterSwap: () => { foreach (var c in chunks) afterSwap(c); }))
+                yield return step;
+        }
+
+        public static IEnumerable<bool> MoveBatchSteps(Window from, Window to, List<IntVec3> chunks,
+            bool closingFrom = false, List<IntVec3> extraStoreOnClose = null,
+            Action beforeSwap = null, Action afterSwap = null)
+        {
+            if (!Find.Maps.Contains(from.map) || !Find.Maps.Contains(to.map) || from.Idle || to.Idle) yield break;
+            var moveChunks = new List<IntVec3>(chunks.Count);
             foreach (var c in chunks)
             {
-                if (!Find.Maps.Contains(from.map) || !Find.Maps.Contains(to.map) || from.Idle || to.Idle) yield break;
-                if (!from.Owns(c.x, c.z) || !to.InRange(c.x, c.z) || to.Owns(c.x, c.z)) throw new InvalidOperationException("Invalid handover");
-                var rect = from.SlotRect(c.x, c.z);
-                if (beforeSwap == null && from.Group.Any(p => rect.Contains(p.Position))) throw new InvalidOperationException("Player pawn in handover");
-                bool oldFrom = from.Transferring, oldTo = to.Transferring;
-                from.Transferring = to.Transferring = true;
-                double total = 0, worst = 0; int count = 0;
-                void Run(string phase, Action action)
+                if (!from.Owns(c.x, c.z) || !to.InRange(c.x, c.z) || to.Owns(c.x, c.z)) continue;
+                if (beforeSwap == null && from.Group.Any(p => from.SlotRect(c.x, c.z).Contains(p.Position)))
+                    throw new InvalidOperationException("Player pawn in handover");
+                moveChunks.Add(c);
+            }
+            var storeChunks = extraStoreOnClose?.Where(c => from.Owns(c.x, c.z)).ToList() ?? new List<IntVec3>();
+            if (moveChunks.Count == 0 && storeChunks.Count == 0) yield break;
+
+            bool oldFrom = from.Transferring, oldTo = to.Transferring;
+            from.Transferring = to.Transferring = true;
+            if (closingFrom) from.Building = true;
+            double total = 0, worst = 0; int count = 0;
+            double capMs = 0, unloadMs = 0, fromRegMs = 0, restoreMs = 0, pathMs = 0, toRegMs = 0, fogMs = 0;
+            var batchTimer = Stopwatch.StartNew();
+            void RecordStep(ref double bucket)
+            {
+                double ms = batchTimer.Elapsed.TotalMilliseconds; total += ms; bucket += ms; worst = Math.Max(worst, ms); count++;
+            }
+            try
+            {
+                Perf.PerfProbe.Hitch("handover");
+                beforeSwap?.Invoke();
+                var handoverSnapshots = new List<(IntVec3 chunk, ChunkSnapshot snap)>(moveChunks.Count);
+                var storeSnapshots = new List<(IntVec3 chunk, ChunkSnapshot snap)>(storeChunks.Count);
+                var allSnapshots = new List<ChunkSnapshot>(moveChunks.Count + storeChunks.Count);
+
+                foreach (var c in moveChunks)
                 {
-                    Perf.PerfProbe.Hitch("handover"); var timer = Stopwatch.StartNew(); action();
-                    double ms = timer.Elapsed.TotalMilliseconds; total += ms; worst = Math.Max(worst, ms); count++;
-                    if (ms > 75) Log.Message($"[OWTEST] perf handoverPhase phase={phase} chunk={c} ms={ms:F1}");
+                    var snap = ChunkSnapshot.Capture(from.map, from.SlotRect(c.x, c.z));
+                    handoverSnapshots.Add((c, snap)); allSnapshots.Add(snap);
+                    if (batchTimer.Elapsed.TotalMilliseconds >= 6) { RecordStep(ref capMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart(); }
                 }
-                try
+                foreach (var c in storeChunks)
                 {
-                    ChunkSnapshot snapshot = null;
-                    Run("capture", () =>
+                    var rect = from.SlotRect(c.x, c.z);
+                    if (ChunkSnapshot.HasUnfoggedCell(from.map, rect)) FrozenChunks.Capture(from, c.x, c.z, rect);
+                    var snap = ChunkSnapshot.Capture(from.map, rect);
+                    storeSnapshots.Add((c, snap)); allSnapshots.Add(snap);
+                    if (batchTimer.Elapsed.TotalMilliseconds >= 6) { RecordStep(ref capMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart(); }
+                }
+                RecordStep(ref capMs); batchTimer.Restart();
+
+                using (var unload = ChunkSnapshot.UnloadManySteps(from.map, allSnapshots, metadata: !closingFrom, clearToVoid: !closingFrom, closingMap: closingFrom).GetEnumerator())
+                    while (unload.MoveNext())
                     {
-                        FrozenChunks.Capture(from, c.x, c.z, rect);
-                        beforeSwap?.Invoke(c);
-                        snapshot = ChunkSnapshot.Capture(from.map, rect.Cells);
-                    }); yield return true;
-                    Run("unload", () => ChunkSnapshot.UnloadMany(from.map, new[] { snapshot })); yield return true;
-                    Run("rebase", () =>
+                        RecordStep(ref unloadMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart();
+                    }
+                RecordStep(ref unloadMs); batchTimer.Restart();
+
+                foreach (var (c, snap) in storeSnapshots)
+                {
+                    ChunkStore.Current.Put(c.x, c.z, snap);
+                    from.SetOwned(c.x, c.z, false);
+                }
+                foreach (var (c, snap) in handoverSnapshots)
+                {
+                    from.SetOwned(c.x, c.z, false);
+                    snap.Rebase(to.SlotRect(c.x, c.z));
+                    to.Pending.Add(to.SlotIndex(c.x, c.z));
+                }
+                if (!closingFrom)
+                {
+                    from.Transferring = oldFrom;
+                    from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                    RecordStep(ref fromRegMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart();
+                }
+
+                if (handoverSnapshots.Count > 0)
+                {
+                    to.map.pathing.DisableIncrementalDirtying();
+                    try
                     {
-                        from.MakeForeign(c.x, c.z);
-                        snapshot.Rebase(to.SlotRect(c.x, c.z));
-                    }); yield return true;
-                    using (var restore = snapshot.RestoreSteps(to.map).GetEnumerator())
-                        while (true)
+                        foreach (var (c, snap) in handoverSnapshots)
                         {
-                            bool more = false;
-                            Run("restore", () => more = restore.MoveNext());
-                            if (!more) break;
-                            yield return true;
+                            using (var restore = snap.RestoreSteps(to.map).GetEnumerator())
+                                while (restore.MoveNext())
+                                    if (batchTimer.Elapsed.TotalMilliseconds >= 6) { RecordStep(ref restoreMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart(); }
+                            Settlements.Defend(to.map, c);
+                            to.SetOwned(c.x, c.z, true);
+                            to.Pending.Remove(to.SlotIndex(c.x, c.z));
+                            if (batchTimer.Elapsed.TotalMilliseconds >= 6) { RecordStep(ref restoreMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart(); }
                         }
-                    Run("ownership", () =>
-                    {
-                        Settlements.Defend(to.map, c);
-                        to.SetOwned(c.x, c.z, true); to.Pending.Remove(to.SlotIndex(c.x, c.z));
-                        afterSwap?.Invoke(c);
-                    });
-                    from.Transferring = oldFrom; to.Transferring = oldTo; yield return true;
-                    Run("regionsFrom", from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms); yield return true;
-                    Run("regionsTo", to.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms); yield return true;
-                    foreach (var step in FogReveal.Steps(to.map, to.Group.Where(p => to.SlotRect(c.x, c.z).Contains(p.Position)).Select(p => p.Position))) yield return step;
-                    // Each map resumes as soon as its edge is sealed; fog work needs no simulation pause.
-                    using (var reveal = RevealSteps(to, new[] { c }).GetEnumerator())
-                        while (true)
-                        {
-                            var timer = Stopwatch.StartNew(); bool more = reveal.MoveNext();
-                            double ms = timer.Elapsed.TotalMilliseconds;
-                            total += ms; worst = Math.Max(worst, ms); count++;
-                            if (ms > 75) Log.Message($"[OWTEST] perf handoverPhase phase=fog chunk={c} ms={ms:F1}");
-                            if (!more) break;
-                            yield return reveal.Current;
-                        }
-                    WorldOverlay.Invalidate();
-                    Log.Message($"[OWTEST] perf handover chunks=1 ms={total:F1} steps={count} worstStepMs={worst:F1}");
+                        RecordStep(ref restoreMs); batchTimer.Restart();
+                    }
+                    finally { to.map.pathing.ReEnableIncrementalDirtying(); }
+                    RecordStep(ref pathMs); yield return true; batchTimer.Restart();
                 }
-                finally
+
+                afterSwap?.Invoke();
+                to.Transferring = oldTo;
+                to.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                RecordStep(ref toRegMs); yield return true; batchTimer.Restart();
+
+                if (moveChunks.Count > 0)
                 {
-                    from.Transferring = oldFrom; to.Transferring = oldTo;
+                    var pawnRoots = to.Group.Where(p => moveChunks.Any(c => to.SlotRect(c.x, c.z).Contains(p.Position))).Select(p => p.Position).ToList();
+                    if (pawnRoots.Count > 0)
+                        using (var r = FogReveal.Steps(to.map, pawnRoots).GetEnumerator())
+                            while (r.MoveNext()) { RecordStep(ref fogMs); yield return r.Current; batchTimer.Restart(); }
+                    using (var r = RevealSteps(to, moveChunks).GetEnumerator())
+                        while (r.MoveNext()) { RecordStep(ref fogMs); yield return r.Current; batchTimer.Restart(); }
+                    RecordStep(ref fogMs);
                 }
+                WorldOverlay.Invalidate();
+                Log.Message($"[OWTEST] perf handover chunks={moveChunks.Count} stored={storeSnapshots.Count} ms={total:F1} steps={count} worstStepMs={worst:F1} phases: cap={capMs:F1} unload={unloadMs:F1} fromReg={fromRegMs:F1} restore={restoreMs:F1} path={pathMs:F1} toReg={toRegMs:F1} fog={fogMs:F1}");
+            }
+            finally
+            {
+                if (!closingFrom) from.Transferring = oldFrom;
+                to.Transferring = oldTo;
             }
         }
 
@@ -123,8 +185,9 @@ namespace OpenWorld
         // A loader merges at distance two. Keep it linked after the merge even on the smallest window.
         static int LinkRange(int slots) => Math.Max(2, (slots - 5) / 2);
         public static int LinkDistance => LinkRange(Window.RingSlots);
-        public static int MergeDistance => Math.Max(1, LinkDistance - 2);
+        public static int MergeDistance => LinkDistance;
         public const int Hysteresis = 2;
+        const int SplitCellHysteresis = 25;
         public static IntVec3? SplitCenter;
         public Windows(Game game) { }
         public static List<Window> All => Find.Maps.Where(m => !WindowCreation.Constructing(m)).Select(m => m.GetComponent<Window>()).Where(w => w.Initialized && !w.Idle).OrderBy(w => w.map.uniqueID).ToList();
@@ -164,6 +227,14 @@ namespace OpenWorld
             {
                 Split(w, Clusters(w).First(), true); return;
             }
+            var windows = All.Where(w => !w.Building).ToList();
+            foreach (var w in windows) if (Anchors(w).Count == 0) { Close(w); return; }
+            if (AutoMerge)
+                foreach (var from in All.AsEnumerable().Reverse())
+                {
+                    var to = All.FirstOrDefault(w => w != from && !w.Fixed && (from.Fixed || w.map.uniqueID < from.map.uniqueID) && CanMerge(from, w));
+                    if (to != null) { Merge(from, to, true); return; }
+                }
             foreach (var w in All) if (!w.Fixed && !w.Building && w.AutoMove) w.UpdateWindow();
             if (Loading.Busy) return;
             if (AutoSplit)
@@ -172,26 +243,26 @@ namespace OpenWorld
                     var clusters = Clusters(w);
                     if (clusters.Count > 1) { Split(w, clusters.OrderBy(c => c.Any(t => t is Pawn) ? 1 : 0).ThenBy(c => c.Count).ThenByDescending(c => Distance(Center(c.Select(p => Chunk(w, p))), w.Center)).First()); break; }
                 }
-            if (Loading.Busy) return;
-            var windows = All.Where(w => !w.Building).ToList();
-            foreach (var w in windows) if (Anchors(w).Count == 0) { Close(w); return; }
-            if (AutoMerge)
-                foreach (var from in All.AsEnumerable().Reverse())
-                {
-                    var to = All.FirstOrDefault(w => w != from && !w.Fixed && (from.Fixed || w.map.uniqueID < from.map.uniqueID) && CanMerge(from, w));
-                    if (to != null) { Merge(from, to, true); break; }
-                }
             Rebalance();
         }
         static bool LoaderOnly(Window w) => w.Group.Count == 0 && Travellers(w).Count == 0 && Loaders(w).Count > 0;
+        static int CellDistance(Window a, Thing pa, Window b, Thing pb)
+        {
+            int circ = GlobalGrid.Current.CircumferenceCells;
+            var ca = a.GlobalCell(pa.Position); var cb = b.GlobalCell(pb.Position);
+            int dx = GlobalGrid.Mod(ca.x - cb.x, circ);
+            return Math.Max(Math.Min(dx, circ - dx), Math.Abs(ca.z - cb.z));
+        }
         static List<List<Thing>> Clusters(Window w)
         {
             var remaining = Anchors(w); var result = new List<List<Thing>>();
+            int range = LinkRange(w.Slots), maxCellDist = range * 50 + SplitCellHysteresis;
             while (remaining.Count > 0)
             {
                 var cluster = new List<Thing> { remaining[0] }; remaining.RemoveAt(0);
                 for (int i = 0; i < cluster.Count; i++)
-                    foreach (var p in remaining.Where(p => Distance(Chunk(w, p), Chunk(w, cluster[i])) <= LinkRange(w.Slots)).ToList()) { cluster.Add(p); remaining.Remove(p); }
+                    foreach (var p in remaining.Where(p => Distance(Chunk(w, p), Chunk(w, cluster[i])) <= range || CellDistance(w, p, w, cluster[i]) <= maxCellDist).ToList())
+                    { cluster.Add(p); remaining.Remove(p); }
                 result.Add(cluster);
             }
             return result;
@@ -283,15 +354,34 @@ namespace OpenWorld
         }
         static bool Interior(Window w, IntVec3 c) => c.x >= w.OriginX + 1 && c.x < w.OriginX + w.Slots - 1 &&
             c.z >= w.OriginZ + 1 && c.z < w.OriginZ + w.Slots - 1;
-        static bool CanMerge(Window from, Window to) => !to.Fixed && !from.Building && !to.Building && Anchors(from).Count > 0 && Anchors(to).Count > 0 &&
-            Anchors(from).All(p => Interior(to, Chunk(from, p))) &&
-            Anchors(from).Any(p => Anchors(to).Any(q => Distance(Chunk(from, p), Chunk(to, q)) <= MergeRange(from, to)));
-        // Fixed windows can own the one-chunk margin around their loaders. A colonist
-        // approaching over owned ground must be able to trigger a merge from outside it.
+        internal static bool CombinedFit(Window from, Window to, out IntVec3 combinedCenter)
+        {
+            var circ = GlobalGrid.Current.CircumferenceChunks;
+            var chunks = Anchors(to).Select(a => Chunk(to, a)).Concat(Anchors(from).Select(a => Chunk(from, a))).ToList();
+            int refX = to.Center.x;
+            int minX = int.MaxValue, maxX = int.MinValue, minZ = int.MaxValue, maxZ = int.MinValue;
+            foreach (var c in chunks)
+            {
+                int ux = refX + GlobalGrid.Mod(c.x - refX + circ / 2, circ) - circ / 2;
+                if (ux < minX) minX = ux; if (ux > maxX) maxX = ux;
+                if (c.z < minZ) minZ = c.z; if (c.z > maxZ) maxZ = c.z;
+            }
+            combinedCenter = new IntVec3(GlobalGrid.FloorDiv(minX + maxX, 2), 0, GlobalGrid.FloorDiv(minZ + maxZ, 2));
+            return maxX - minX + 1 <= to.Slots - 2 && maxZ - minZ + 1 <= to.Slots - 2;
+        }
+        static bool CanMerge(Window from, Window to)
+        {
+            if (to.Fixed || from.Building || to.Building) return false;
+            var af = Anchors(from); var at = Anchors(to);
+            if (af.Count == 0 || at.Count == 0) return false;
+            int range = MergeRange(from, to);
+            if (!af.Any(p => at.Any(q => Distance(Chunk(from, p), Chunk(to, q)) <= range))) return false;
+            return CombinedFit(from, to, out _);
+        }
         static int MergeRange(Window from, Window to)
         {
             int slots = from.Fixed ? to.Slots : Math.Min(from.Slots, to.Slots);
-            return Math.Max(from.Fixed ? 2 : 1, LinkRange(slots) - 2);
+            return Math.Max(from.Fixed ? 2 : 1, LinkRange(slots));
         }
         public static List<Pawn> Travellers(Window w) => w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony).ToList();
         public static string CheckOwnership()
@@ -310,7 +400,8 @@ namespace OpenWorld
                     // Staged fills own nothing yet, but may contain restored grids/things while
                     // the entire map is suspended. Ordinary pending foreign slots must stay void.
                     if (w.Transferring && w.Pending.Contains(w.SlotIndex(c.x, c.z))) continue;
-                    var bad = w.SlotRect(c.x, c.z).Cells.Where(cell => cell.Walkable(w.map) || cell.GetThingList(w.map).Any(t => !w.EdgeWalls.Contains(t))).DefaultIfEmpty(IntVec3.Invalid).First();
+                    var bad = w.SlotRect(c.x, c.z).Cells.Where(cell => cell.Walkable(w.map) || cell.GetThingList(w.map).Any(t =>
+                        !w.EdgeWalls.Contains(t) && (!t.Position.InBounds(w.map) || !w.Owns(w.ChunkX[t.Position.z / 50 * w.Slots + t.Position.x / 50], w.ChunkZ[t.Position.z / 50 * w.Slots + t.Position.x / 50])))).DefaultIfEmpty(IntVec3.Invalid).First();
                     if (bad.IsValid)
                         errors.Add($"map {w.map.uniqueID} foreign {c}: cell {bad} {bad.GetTerrain(w.map).defName} holds [{string.Join(",", bad.GetThingList(w.map).Select(t => $"{t.ThingID}@{t.Position}"))}]");
                 }

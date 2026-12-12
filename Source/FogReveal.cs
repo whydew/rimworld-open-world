@@ -16,7 +16,7 @@ namespace OpenWorld
                 c.GetEdifice(map)?.def.MakeFog != true;
             foreach (var root in roots)
                 if (Pass(root) && visited.Add(root)) queue.Enqueue(root);
-            int batch = 0;
+            var timer = System.Diagnostics.Stopwatch.StartNew();
             while (queue.Count > 0)
             {
                 var c = queue.Dequeue();
@@ -34,9 +34,9 @@ namespace OpenWorld
                     if (next.InBounds(map) && map.fogGrid.IsFogged(next) && next.GetEdifice(map)?.def.MakeFog == true)
                         map.fogGrid.Unfog(next);
                 }
-                if (++batch == 256) { batch = 0; yield return true; }
+                if (timer.Elapsed.TotalMilliseconds >= 4) { yield return true; timer.Restart(); }
             }
-            if (batch > 0) yield return true;
+            if (visited.Count > 0) yield return true;
         }
     }
 }

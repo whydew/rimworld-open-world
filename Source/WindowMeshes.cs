@@ -41,9 +41,9 @@ namespace OpenWorld
                 timer.Restart(); if (layer.Visible) { layer.Regenerate(); layer.RefreshSubMeshBounds(); }
                 Lap(); yield return true;
             }
+            timer.Restart();
             for (int x = 0; x < width; x++)
             {
-                timer.Restart();
                 for (int z = 0; z < height; z++)
                 {
                     grid[x, z] ??= new Section(new IntVec3(x, 0, z), m);
@@ -51,7 +51,7 @@ namespace OpenWorld
                     // Ghost sections may be drawn before their first normal TryUpdate.
                     grid[x, z].TryUpdate(CellRect.Empty);
                 }
-                Lap(); yield return true;
+                if (timer.Elapsed.TotalMilliseconds >= 4 || x == width - 1) { Lap(); yield return true; timer.Restart(); }
             }
             LastMilliseconds = total;
         }
