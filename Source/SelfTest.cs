@@ -128,6 +128,7 @@ namespace OpenWorld
                     "travel" => SelfTestScripts.Travel(),
                     "ui" => SelfTestScripts.Ui(),
                     "fidelity" => SelfTestScripts.Fidelity(),
+                    "site" => SelfTestScripts.SiteQuest(),
                     "loader" => SelfTestScripts.Loader(),
                     "chunks" => SelfTestScripts.Chunks(),
                     "stream" => SelfTestScripts.Stream(),

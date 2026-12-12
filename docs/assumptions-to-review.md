@@ -90,3 +90,4 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | Catch-up scope | Add wild plant regrowth, snow and weather, power grids, and player animal hunger. |
 | Landmarks | Run the vanilla tile mutators when a landmark's chunk first generates. |
 | Performance target | Performance must match vanilla RimWorld with no mods: the same TPS, frame time, memory and save/load time. Every self-test's `[OWTEST] perf` lines are compared against a vanilla baseline. |
+| Quest sites | Run extra generation steps on fresh 5x5 surface areas only. First visit signals map generation. Taking an original stash stack ends the site. Other temporary Sites with an active NoWorldObject listener end on departure. Persistent parents keep their own lifecycle. |
