@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using HarmonyLib;
+using RimWorld;
+using UnityEngine;
 using Verse;
 using Waylith.Rendering;
 using NMatrix = System.Numerics.Matrix4x4;
@@ -8,35 +10,244 @@ using NMatrix = System.Numerics.Matrix4x4;
 namespace OpenWorld
 {
     /// <summary>
-    /// Option C stage 2: drawing across the map seam. When the camera looks past either axis, the map
-    /// meshes and dynamic things on the other side are drawn a second time ("ghost pass"): vanilla culling runs
-    /// with the view rect shifted by -offset, and every mesh queued meanwhile is moved by +offset. A corner view draws three extra copies; the camera wraps in both axes.
+    /// Renders across interior ring-buffer map seams while stopping at the window's logical border,
+    /// and tracks global camera coordinates so panning past the border enters the AoE2 fog of war
+    /// instead of wrapping around to the opposite side of the window.
     /// </summary>
     public static class CylinderRender
     {
+        struct PassRect
+        {
+            public int Ox, Oz;
+            public CellRect LocalClip;
+        }
+
+        const float UndiscoveredMarginCells = 200f;
         static float drawOffsetX, drawOffsetZ;
         static readonly AccessTools.FieldRef<CellRect> lastViewRect = AccessTools.StaticFieldRefAccess<CellRect>(AccessTools.Field(typeof(CameraDriver), "lastViewRect"));
+        static readonly AccessTools.FieldRef<CameraDriver, Vector3> camRootPos = AccessTools.FieldRefAccess<CameraDriver, Vector3>("rootPos");
+        static readonly AccessTools.FieldRef<CameraDriver, CameraPanner> camPanner = AccessTools.FieldRefAccess<CameraDriver, CameraPanner>("panner");
+
         static bool inGhost;
+        public static bool CapturingChunk;
         public static int GhostDraws;
         public static int GhostPasses;
 
-        static bool Wanted(Map map) => Cylinder.On(map) && map == Find.CurrentMap && !inGhost;
+        // Global camera state for the currently viewed Window.
+        static Map camMap;
+        static double camGlobalX, camGlobalZ;
+        static int activeBaseX, activeBaseZ;
+        static float expectedLocalX, expectedLocalZ;
+        static int cachedPassFrame = -1;
+        static Map cachedPassMap;
+        static readonly List<PassRect> framePasses = new List<PassRect>();
+        static bool hasZeroPass;
+        static CellRect zeroPassClip;
 
-        static void Ghost(Action draw)
+        public static void ResetCameraState()
+        {
+            camMap = null;
+            cachedPassFrame = -1;
+            cachedPassMap = null;
+            framePasses.Clear();
+        }
+
+        static Window ActiveWindow(Map map) => map != null && !map.Disposed && map.components != null && map.GetComponent<Window>() is { Initialized: true } w ? w : null;
+        static bool TorusOnly(Map map) => Cylinder.On(map) && ActiveWindow(map) == null;
+        static bool WantedTorus(Map map) => TorusOnly(map) && map == Find.CurrentMap && !inGhost && !CapturingChunk;
+
+        static (int baseX, int baseZ) ComputeBase(Window w, double gx, double gz)
+        {
+            if (w.Fixed) return (w.OriginX * 50, w.OriginZ * 50);
+            int minX = w.OriginX * 50, maxX = (w.OriginX + w.Slots) * 50;
+            int minZ = w.OriginZ * 50, maxZ = (w.OriginZ + w.Slots) * 50;
+            double cx = Math.Clamp(gx, minX, maxX - 0.0001);
+            double cz = Math.Clamp(gz, minZ, maxZ - 0.0001);
+            return (GlobalGrid.FloorDiv((int)Math.Floor(cx), w.Size) * w.Size,
+                    GlobalGrid.FloorDiv((int)Math.Floor(cz), w.Size) * w.Size);
+        }
+
+        static void SyncFromLocal(Window w, Vector3 localPos)
+        {
+            camMap = w.map;
+            int lx = GlobalGrid.Mod(Mathf.FloorToInt(localPos.x), w.Size);
+            int lz = GlobalGrid.Mod(Mathf.FloorToInt(localPos.z), w.Size);
+            var g = w.GlobalCell(new IntVec3(lx, 0, lz));
+            float fx = localPos.x - Mathf.Floor(localPos.x);
+            float fz = localPos.z - Mathf.Floor(localPos.z);
+            camGlobalX = g.x + fx;
+            camGlobalZ = g.z + fz;
+            (activeBaseX, activeBaseZ) = ComputeBase(w, camGlobalX, camGlobalZ);
+            expectedLocalX = (float)(camGlobalX - activeBaseX);
+            expectedLocalZ = (float)(camGlobalZ - activeBaseZ);
+        }
+
+        public static void SnapCameraToPawn(Pawn pawn, ref Vector3 rootPos)
+        {
+            var w = ActiveWindow(pawn?.Map);
+            if (w == null)
+            {
+                var pos = pawn.DrawPos;
+                rootPos.x = ClampCameraX(pos.x, 0, 0);
+                rootPos.z = ClampCameraZ(pos.z, 0, 0);
+                return;
+            }
+            var cell = pawn.Position;
+            var g = w.GlobalCell(cell);
+            var delta = pawn.DrawPos - cell.ToVector3Shifted();
+            camMap = w.map;
+            camGlobalX = g.x + 0.5 + delta.x;
+            camGlobalZ = g.z + 0.5 + delta.z;
+            (activeBaseX, activeBaseZ) = ComputeBase(w, camGlobalX, camGlobalZ);
+            rootPos.x = expectedLocalX = (float)(camGlobalX - activeBaseX);
+            rootPos.z = expectedLocalZ = (float)(camGlobalZ - activeBaseZ);
+        }
+
+        public static void JumpCameraGlobal(Window w, double gx, double gz)
+        {
+            if (w == null) return;
+            camMap = w.map;
+            camGlobalX = gx;
+            camGlobalZ = gz;
+            (activeBaseX, activeBaseZ) = ComputeBase(w, camGlobalX, camGlobalZ);
+            var driver = Find.CameraDriver;
+            if (driver != null)
+            {
+                ref var rp = ref camRootPos(driver);
+                rp.x = expectedLocalX = (float)(camGlobalX - activeBaseX);
+                rp.z = expectedLocalZ = (float)(camGlobalZ - activeBaseZ);
+                AccessTools.Method(typeof(CameraDriver), "ApplyPositionToGameObject").Invoke(driver, null);
+            }
+        }
+
+        public static void GetGlobalViewCenter(Window w, out float gx, out float gz)
+        {
+            if (camMap != w.map) SyncFromLocal(w, Find.Camera.transform.position);
+            gx = (float)camGlobalX;
+            gz = (float)camGlobalZ;
+        }
+
+        public static void GetActiveBase(Window w, out int baseX, out int baseZ)
+        {
+            if (camMap != w.map) SyncFromLocal(w, Find.Camera.transform.position);
+            baseX = activeBaseX;
+            baseZ = activeBaseZ;
+        }
+
+        static void ComputeCameraBounds(Window w, out double minX, out double maxX, out double minZ, out double maxZ)
+        {
+            int winMinX = w.OriginX * 50, winMaxX = (w.OriginX + w.Slots) * 50;
+            int winMinZ = w.OriginZ * 50, winMaxZ = (w.OriginZ + w.Slots) * 50;
+            minX = winMinX; maxX = winMaxX;
+            minZ = winMinZ; maxZ = winMaxZ;
+
+            var grid = GlobalGrid.Current;
+            if (grid != null)
+            {
+                int circ = grid.CircumferenceChunks;
+                int centerX = w.Center.x;
+                foreach (var s in ChunkStore.Current.Snapshots)
+                {
+                    int ux = centerX + GlobalGrid.Mod(s.X - centerX + circ / 2, circ) - circ / 2;
+                    minX = Math.Min(minX, ux * 50.0);
+                    maxX = Math.Max(maxX, (ux + 1) * 50.0);
+                    minZ = Math.Min(minZ, s.Z * 50.0);
+                    maxZ = Math.Max(maxZ, (s.Z + 1) * 50.0);
+                }
+                foreach (var other in Windows.All)
+                {
+                    if (other == w) continue;
+                    for (int i = 0; i < other.ChunkX.Count; i++)
+                    {
+                        if (other.Owned.Count > 0 && !other.Owned[i]) continue;
+                        int ux = centerX + GlobalGrid.Mod(other.ChunkX[i] - centerX + circ / 2, circ) - circ / 2;
+                        minX = Math.Min(minX, ux * 50.0);
+                        maxX = Math.Max(maxX, (ux + 1) * 50.0);
+                        minZ = Math.Min(minZ, other.ChunkZ[i] * 50.0);
+                        maxZ = Math.Max(maxZ, (other.ChunkZ[i] + 1) * 50.0);
+                    }
+                }
+                double poleMinZ = grid.SouthPoleRow * 50.0 - UndiscoveredMarginCells;
+                double poleMaxZ = (grid.NorthPoleRow + 1) * 50.0 + UndiscoveredMarginCells;
+                minZ = Math.Max(poleMinZ, minZ - UndiscoveredMarginCells);
+                maxZ = Math.Min(poleMaxZ, maxZ + UndiscoveredMarginCells);
+                if (maxX - minX >= grid.CircumferenceCells - 100)
+                {
+                    minX = double.NegativeInfinity;
+                    maxX = double.PositiveInfinity;
+                    return;
+                }
+            }
+            else
+            {
+                minZ -= UndiscoveredMarginCells;
+                maxZ += UndiscoveredMarginCells;
+            }
+            minX -= UndiscoveredMarginCells;
+            maxX += UndiscoveredMarginCells;
+        }
+
+        static void EnsureFramePasses(Window w)
+        {
+            int frame = Time.frameCount;
+            if (cachedPassFrame == frame && cachedPassMap == w.map) return;
+            cachedPassFrame = frame;
+            cachedPassMap = w.map;
+            framePasses.Clear();
+            hasZeroPass = false;
+            zeroPassClip = CellRect.Empty;
+
+            if (camMap != w.map) SyncFromLocal(w, Find.Camera.transform.position);
+            var view = Find.CameraDriver.CurrentViewRect;
+            var globalView = new CellRect(view.minX + activeBaseX, view.minZ + activeBaseZ, view.Width, view.Height).ExpandedBy(2);
+
+            for (int i = 0; i < w.ChunkX.Count; i++)
+            {
+                if ((w.Owned.Count > 0 && !w.Owned[i]) || w.Pending.Contains(i)) continue;
+                int cx = w.ChunkX[i], cz = w.ChunkZ[i];
+                var g = new CellRect(cx * 50, cz * 50, 50, 50);
+                if (!g.Overlaps(globalView)) continue;
+                var l = new CellRect((i % w.Slots) * 50, (i / w.Slots) * 50, 50, 50);
+                int ox = (g.minX - activeBaseX) - l.minX;
+                int oz = (g.minZ - activeBaseZ) - l.minZ;
+                int idx = -1;
+                for (int p = 0; p < framePasses.Count; p++)
+                    if (framePasses[p].Ox == ox && framePasses[p].Oz == oz) { idx = p; break; }
+                if (idx < 0)
+                    framePasses.Add(new PassRect { Ox = ox, Oz = oz, LocalClip = l });
+                else
+                {
+                    var pr = framePasses[idx];
+                    pr.LocalClip = pr.LocalClip.Encapsulate(l);
+                    framePasses[idx] = pr;
+                }
+            }
+            for (int p = 0; p < framePasses.Count; p++)
+            {
+                if (framePasses[p].Ox == 0 && framePasses[p].Oz == 0)
+                {
+                    hasZeroPass = true;
+                    zeroPassClip = framePasses[p].LocalClip;
+                    break;
+                }
+            }
+        }
+
+        // ---- Legacy torus ghost drawing (SelfTest.Mode == "seam", where Window == null)
+
+        static void GhostTorus(Action draw)
         {
             var view = Find.CameraDriver.CurrentViewRect;
             int w = Cylinder.Width, h = Cylinder.Height;
             int x = view.maxX >= w - 1 ? w : view.minX <= 0 ? -w : 0;
             int z = view.maxZ >= h - 1 ? h : view.minZ <= 0 ? -h : 0;
-            if (x != 0) Pass(x, 0, draw);
-            if (z != 0) Pass(0, z, draw);
-            if (x != 0 && z != 0) Pass(x, z, draw);
+            if (x != 0) Pass(x, 0, null, draw);
+            if (z != 0) Pass(0, z, null, draw);
+            if (x != 0 && z != 0) Pass(x, z, null, draw);
         }
 
-        static void Pass(int offsetX, int offsetZ, Action draw)
+        static void Pass(int offsetX, int offsetZ, CellRect? localClip, Action draw)
         {
-            // Shift the camera's per-frame cached view rect, so vanilla culling picks the far side of the seam.
-            // (Patching the CurrentViewRect getter does not work: the JIT inlines it.)
             var cam = Find.CameraDriver;
             var real = cam.CurrentViewRect;
             var shifted = real;
@@ -44,6 +255,11 @@ namespace OpenWorld
             shifted.maxX -= offsetX;
             shifted.minZ -= offsetZ;
             shifted.maxZ -= offsetZ;
+            if (localClip.HasValue)
+            {
+                if (!shifted.Overlaps(localClip.Value)) return;
+                shifted.ClipInsideRect(localClip.Value);
+            }
             inGhost = true;
             drawOffsetX = offsetX;
             drawOffsetZ = offsetZ;
@@ -54,6 +270,16 @@ namespace OpenWorld
                 lastViewRect() = real;
                 inGhost = false;
                 drawOffsetX = drawOffsetZ = 0;
+            }
+        }
+
+        static void DrawNonZeroWindowPasses(Action draw)
+        {
+            for (int p = 0; p < framePasses.Count; p++)
+            {
+                var pr = framePasses[p];
+                if (pr.Ox == 0 && pr.Oz == 0) continue;
+                Pass(pr.Ox, pr.Oz, pr.LocalClip, draw);
             }
         }
 
@@ -68,15 +294,56 @@ namespace OpenWorld
         static class Patch_GhostSections
         {
             static readonly AccessTools.FieldRef<MapDrawer, Map> map = AccessTools.FieldRefAccess<MapDrawer, Map>("map");
-            static void Postfix(MapDrawer __instance)
+            static bool Prefix(MapDrawer __instance, out (bool clipped, CellRect real) __state)
             {
-                if (Wanted(map(__instance)))
+                __state = default;
+                var m = map(__instance);
+                if (inGhost || CapturingChunk || m != Find.CurrentMap) return true;
+                var w = ActiveWindow(m);
+                if (w == null) return true;
+                EnsureFramePasses(w);
+                if (!hasZeroPass)
+                {
+                    DrawNonZeroWindowPasses(__instance.DrawMapMesh);
+                    BorderFogDrawer.Draw(w);
+                    return false;
+                }
+                var real = Find.CameraDriver.CurrentViewRect;
+                var clipped = real;
+                clipped.ClipInsideRect(zeroPassClip);
+                if (clipped.IsEmpty)
+                {
+                    DrawNonZeroWindowPasses(__instance.DrawMapMesh);
+                    BorderFogDrawer.Draw(w);
+                    return false;
+                }
+                __state = (true, real);
+                lastViewRect() = clipped;
+                return true;
+            }
+            static void Postfix(MapDrawer __instance, (bool clipped, CellRect real) __state)
+            {
+                var m = map(__instance);
+                if (__state.clipped) lastViewRect() = __state.real;
+                if (inGhost || CapturingChunk || m != Find.CurrentMap) return;
+                var w = ActiveWindow(m);
+                if (w != null)
+                {
+                    if (framePasses.Count > (hasZeroPass ? 1 : 0))
+                    {
+                        GhostPasses += framePasses.Count - (hasZeroPass ? 1 : 0);
+                        DrawNonZeroWindowPasses(__instance.DrawMapMesh);
+                    }
+                    BorderFogDrawer.Draw(w);
+                    return;
+                }
+                if (WantedTorus(m))
                 {
                     var view = Find.CameraDriver.CurrentViewRect;
                     int axes = (view.maxX >= Cylinder.Width - 1 || view.minX <= 0 ? 1 : 0)
                         + (view.maxZ >= Cylinder.Height - 1 || view.minZ <= 0 ? 1 : 0);
                     GhostPasses += axes == 2 ? 3 : axes;
-                    Ghost(__instance.DrawMapMesh);
+                    GhostTorus(__instance.DrawMapMesh);
                 }
             }
         }
@@ -85,9 +352,82 @@ namespace OpenWorld
         static class Patch_GhostThings
         {
             static readonly AccessTools.FieldRef<DynamicDrawManager, Map> map = AccessTools.FieldRefAccess<DynamicDrawManager, Map>("map");
-            static void Postfix(DynamicDrawManager __instance)
+            static bool Prefix(DynamicDrawManager __instance, out (bool clipped, CellRect real) __state)
             {
-                if (Wanted(map(__instance))) Ghost(__instance.DrawDynamicThings);
+                __state = default;
+                var m = map(__instance);
+                if (inGhost || CapturingChunk || m != Find.CurrentMap) return true;
+                var w = ActiveWindow(m);
+                if (w == null) return true;
+                EnsureFramePasses(w);
+                if (!hasZeroPass)
+                {
+                    DrawNonZeroWindowPasses(__instance.DrawDynamicThings);
+                    return false;
+                }
+                var real = Find.CameraDriver.CurrentViewRect;
+                var clipped = real;
+                clipped.ClipInsideRect(zeroPassClip);
+                if (clipped.IsEmpty)
+                {
+                    DrawNonZeroWindowPasses(__instance.DrawDynamicThings);
+                    return false;
+                }
+                __state = (true, real);
+                lastViewRect() = clipped;
+                return true;
+            }
+            static void Postfix(DynamicDrawManager __instance, (bool clipped, CellRect real) __state)
+            {
+                var m = map(__instance);
+                if (__state.clipped) lastViewRect() = __state.real;
+                if (inGhost || CapturingChunk || m != Find.CurrentMap) return;
+                var w = ActiveWindow(m);
+                if (w != null)
+                {
+                    DrawNonZeroWindowPasses(__instance.DrawDynamicThings);
+                    return;
+                }
+                if (WantedTorus(m)) GhostTorus(__instance.DrawDynamicThings);
+            }
+        }
+
+        [HarmonyPatch(typeof(DesignationManager), nameof(DesignationManager.DrawDesignations))]
+        static class Patch_ClipDesignations
+        {
+            static bool Prefix(Map ___map, out (bool clipped, CellRect real) __state)
+            {
+                __state = default;
+                if (inGhost || CapturingChunk || ___map != Find.CurrentMap) return true;
+                var w = ActiveWindow(___map);
+                if (w == null) return true;
+                EnsureFramePasses(w);
+                if (!hasZeroPass) return false;
+                var real = Find.CameraDriver.CurrentViewRect;
+                var clipped = real;
+                clipped.ClipInsideRect(zeroPassClip);
+                if (clipped.IsEmpty) return false;
+                __state = (true, real);
+                lastViewRect() = clipped;
+                return true;
+            }
+            static void Postfix((bool clipped, CellRect real) __state)
+            {
+                if (__state.clipped) lastViewRect() = __state.real;
+            }
+        }
+
+        [HarmonyPatch(typeof(OverlayDrawer), nameof(OverlayDrawer.DrawAllOverlays))]
+        static class Patch_ClipOverlays
+        {
+            static bool Prefix(OverlayDrawer __instance)
+            {
+                var m = Find.CurrentMap;
+                if (inGhost || CapturingChunk || m == null || m.overlayDrawer != __instance) return true;
+                var w = ActiveWindow(m);
+                if (w == null) return true;
+                EnsureFramePasses(w);
+                return hasZeroPass;
             }
         }
 
@@ -116,10 +456,28 @@ namespace OpenWorld
             }
         }
 
-        /// <summary>Vanilla clamps the camera to the map; on the torus both axes wrap instead.</summary>
+        /// <summary>
+        /// On a Window map, sync global camera coordinates before Update runs (so recycles don't jump the view),
+        /// clamp inside discovered bounds + opaque grey margin, and re-project into local coordinates after.
+        /// On a Window-less torus (seam test), wrap both axes as before.
+        /// </summary>
         [HarmonyPatch(typeof(CameraDriver), nameof(CameraDriver.Update))]
         static class Patch_CameraWrap
         {
+            static void Prefix(CameraDriver __instance, ref Vector3 ___rootPos)
+            {
+                var w = ActiveWindow(Find.CurrentMap);
+                if (w == null) { camMap = null; return; }
+                if (camMap != w.map) { SyncFromLocal(w, ___rootPos); return; }
+                var (newBaseX, newBaseZ) = ComputeBase(w, camGlobalX, camGlobalZ);
+                if (newBaseX != activeBaseX || newBaseZ != activeBaseZ)
+                {
+                    activeBaseX = newBaseX; activeBaseZ = newBaseZ;
+                    ___rootPos.x = expectedLocalX = (float)(camGlobalX - activeBaseX);
+                    ___rootPos.z = expectedLocalZ = (float)(camGlobalZ - activeBaseZ);
+                }
+            }
+
             static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
             {
                 var clamp = AccessTools.Method(typeof(UnityEngine.Mathf), nameof(UnityEngine.Mathf.Clamp), new[] { typeof(float), typeof(float), typeof(float) });
@@ -138,8 +496,83 @@ namespace OpenWorld
             }
         }
 
-        public static float ClampCameraX(float x, float min, float max) => ClampCamera(x, min, max, Cylinder.Width);
-        public static float ClampCameraZ(float z, float min, float max) => ClampCamera(z, min, max, Cylinder.Height);
+        [HarmonyPatch(typeof(CameraDriver), "ApplyPositionToGameObject")]
+        static class Patch_ApplyCameraPos
+        {
+            static void Prefix(CameraDriver __instance, ref Vector3 ___rootPos)
+            {
+                var w = ActiveWindow(Find.CurrentMap);
+                if (w == null) return;
+                if (camMap != w.map) SyncFromLocal(w, ___rootPos);
+                else if (camPanner(__instance).Moving)
+                {
+                    // PanToMapLoc targets local coordinates; keep global camera aligned with it.
+                    SyncFromLocal(w, ___rootPos);
+                }
+                else
+                {
+                    camGlobalX += ___rootPos.x - expectedLocalX;
+                    camGlobalZ += ___rootPos.z - expectedLocalZ;
+                }
+                // Wrap planetary east-west only if we walked completely around the circumference.
+                var grid = GlobalGrid.Current;
+                if (grid != null && !w.Fixed)
+                {
+                    double centerX = w.Center.x * 50.0 + 25.0;
+                    double circ = grid.CircumferenceCells;
+                    if (camGlobalX - centerX > circ * 0.5) camGlobalX -= circ;
+                    else if (centerX - camGlobalX > circ * 0.5) camGlobalX += circ;
+                }
+                (activeBaseX, activeBaseZ) = ComputeBase(w, camGlobalX, camGlobalZ);
+                ___rootPos.x = expectedLocalX = (float)(camGlobalX - activeBaseX);
+                ___rootPos.z = expectedLocalZ = (float)(camGlobalZ - activeBaseZ);
+            }
+        }
+
+        [HarmonyPatch(typeof(CameraDriver), nameof(CameraDriver.JumpToCurrentMapLoc), typeof(Vector3))]
+        static class Patch_JumpToLoc
+        {
+            static void Postfix(Vector3 ___rootPos)
+            {
+                var w = ActiveWindow(Find.CurrentMap);
+                if (w != null) SyncFromLocal(w, ___rootPos);
+            }
+        }
+
+        [HarmonyPatch(typeof(CameraDriver), nameof(CameraDriver.SetRootPosAndSize))]
+        static class Patch_SetRootPosAndSize
+        {
+            static void Postfix(Vector3 ___rootPos)
+            {
+                var w = ActiveWindow(Find.CurrentMap);
+                if (w != null) SyncFromLocal(w, ___rootPos);
+            }
+        }
+
+        public static float ClampCameraX(float x, float min, float max)
+        {
+            var w = ActiveWindow(Find.CurrentMap);
+            if (w != null)
+            {
+                if (camMap != w.map) SyncFromLocal(w, new Vector3(x, 0, 0));
+                ComputeCameraBounds(w, out double minX, out double maxX, out _, out _);
+                if (double.IsInfinity(minX)) return x;
+                return Mathf.Clamp(x, (float)(minX - activeBaseX), (float)(maxX - activeBaseX));
+            }
+            return ClampCamera(x, min, max, Cylinder.Width);
+        }
+
+        public static float ClampCameraZ(float z, float min, float max)
+        {
+            var w = ActiveWindow(Find.CurrentMap);
+            if (w != null)
+            {
+                if (camMap != w.map) SyncFromLocal(w, new Vector3(0, 0, z));
+                ComputeCameraBounds(w, out _, out _, out double minZ, out double maxZ);
+                return Mathf.Clamp(z, (float)(minZ - activeBaseZ), (float)(maxZ - activeBaseZ));
+            }
+            return ClampCamera(z, min, max, Cylinder.Height);
+        }
 
         static float ClampCamera(float value, float min, float max, int size)
         {
@@ -147,20 +580,37 @@ namespace OpenWorld
             return (value % size + size) % size;
         }
 
-        /// <summary>No edge clippers on a torus: all four edges have visible neighbours.</summary>
+        /// <summary>No vanilla edge clippers on any OpenWorld window or torus: AoE2 fog of war handles the border.</summary>
         [HarmonyPatch(typeof(MapEdgeClipDrawer), nameof(MapEdgeClipDrawer.DrawClippers))]
         static class Patch_DrawClippers
         {
-            static bool Prefix(Map map) => !Cylinder.On(map);
+            static bool Prefix(Map map) => !Cylinder.On(map) && ActiveWindow(map) == null;
         }
 
-        /// <summary>Clicking on the drawn copy past the seam hits the real cell.</summary>
+        /// <summary>Clicking on the drawn copy past an interior seam hits the real cell; clicking on AoE2 fog returns Invalid.</summary>
         [HarmonyPatch(typeof(UI), nameof(UI.MouseCell))]
         static class Patch_MouseCell
         {
             static void Postfix(ref IntVec3 __result)
             {
-                if (Cylinder.On(Find.CurrentMap)) __result = Cylinder.Wrap(__result);
+                var map = Find.CurrentMap;
+                var w = ActiveWindow(map);
+                if (w != null)
+                {
+                    if (camMap != w.map) SyncFromLocal(w, Find.Camera.transform.position);
+                    var pos = UI.MouseMapPosition();
+                    int gx = Mathf.FloorToInt(pos.x) + activeBaseX;
+                    int gz = Mathf.FloorToInt(pos.z) + activeBaseZ;
+                    int cx = GlobalGrid.FloorDiv(gx, 50), cz = GlobalGrid.FloorDiv(gz, 50);
+                    if (!w.Owns(cx, cz) || w.Pending.Contains(w.SlotIndex(cx, cz)))
+                    {
+                        __result = IntVec3.Invalid;
+                        return;
+                    }
+                    __result = w.LocalCell(new IntVec3(gx, 0, gz));
+                    return;
+                }
+                if (Cylinder.On(map)) __result = Cylinder.Wrap(__result);
             }
         }
     }

@@ -184,6 +184,13 @@ namespace OpenWorld
             yield return Frames(5);
             SelfTest.Check(pawn.Position == offTarget && Distance(held, Camera, map) < 0.1 && Distance(Camera, pawn.DrawPos, map) > 10,
                 "player: follow disabled keeps camera still while selected pawn walks");
+
+            // Panning past the border must NOT wrap around the window; it enters the AoE2 fog of war.
+            CylinderRender.JumpCameraGlobal(window, (window.OriginX + window.Slots) * 50 + 40, (window.OriginZ + window.Slots / 2) * 50 + 25);
+            yield return Frames(5);
+            CylinderRender.GetGlobalViewCenter(window, out float gx, out float gz);
+            SelfTest.Check(gx > (window.OriginX + window.Slots) * 50 + 10 && BorderFogDrawer.LastOpaqueQuads > 0,
+                $"player: camera pans past border into opaque grey fog without wrapping (gx={gx:F1}, opaqueQuads={BorderFogDrawer.LastOpaqueQuads})");
             SelfTest.Check(SelfTest.Errors == 0, $"player: zero errors ({SelfTest.Errors})");
         }
     }

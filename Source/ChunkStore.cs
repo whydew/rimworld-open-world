@@ -10,15 +10,66 @@ using Unity.Collections;
 
 namespace OpenWorld
 {
+    public sealed class FrozenTile : IExposable
+    {
+        public int X, Z;
+        public byte[] Jpg;
+        public void ExposeData()
+        {
+            Scribe_Values.Look(ref X, "x");
+            Scribe_Values.Look(ref Z, "z");
+            DataExposeUtility.LookByteArray(ref Jpg, "jpg");
+        }
+    }
+
     // Only unloaded chunks live here. Loaded things are owned and saved by the map, exactly once.
     public sealed class ChunkStore : GameComponent
     {
         public HashSet<int> BuiltLandmarks = new HashSet<int>();
         public List<ChunkSnapshot> Snapshots = new List<ChunkSnapshot>();
+        public List<FrozenTile> FrozenTiles = new List<FrozenTile>();
+        Dictionary<(int x, int z), int> frozenLookup;
         public ChunkStore(Game game) { }
         public static ChunkStore Current => CurrentGame.GetComponent<ChunkStore>();
         static Game CurrentGame => Verse.Current.Game;
         int CanonicalX(int x) => GlobalGrid.Mod(x, GlobalGrid.Current.CircumferenceChunks);
+        void EnsureFrozenLookup()
+        {
+            if (frozenLookup != null) return;
+            frozenLookup = new Dictionary<(int x, int z), int>(FrozenTiles.Count);
+            for (int i = 0; i < FrozenTiles.Count; i++) frozenLookup[(FrozenTiles[i].X, FrozenTiles[i].Z)] = i;
+        }
+        public void PutFrozen(int x, int z, byte[] jpg)
+        {
+            if (jpg == null || jpg.Length == 0) return;
+            int cx = CanonicalX(x);
+            EnsureFrozenLookup();
+            if (frozenLookup.TryGetValue((cx, z), out int idx))
+                FrozenTiles[idx].Jpg = jpg;
+            else
+            {
+                frozenLookup[(cx, z)] = FrozenTiles.Count;
+                FrozenTiles.Add(new FrozenTile { X = cx, Z = z, Jpg = jpg });
+            }
+        }
+        public bool TryGetFrozen(int x, int z, out byte[] jpg)
+        {
+            int cx = CanonicalX(x);
+            EnsureFrozenLookup();
+            if (frozenLookup.TryGetValue((cx, z), out int idx)) { jpg = FrozenTiles[idx].Jpg; return jpg != null && jpg.Length > 0; }
+            jpg = null;
+            return false;
+        }
+        public bool HasSnapshot(int x, int z)
+        {
+            int cx = CanonicalX(x);
+            return Snapshots.Any(s => s.X == cx && s.Z == z);
+        }
+        public ChunkSnapshot Peek(int x, int z)
+        {
+            int cx = CanonicalX(x);
+            return Snapshots.FirstOrDefault(s => s.X == cx && s.Z == z);
+        }
         public ChunkSnapshot Take(int x, int z)
         {
             var snapshot = Snapshots.FirstOrDefault(s => s.X == CanonicalX(x) && s.Z == z);
@@ -34,7 +85,13 @@ namespace OpenWorld
         {
             Scribe_Collections.Look(ref Snapshots, "openWorldChunks", LookMode.Deep);
             Scribe_Collections.Look(ref BuiltLandmarks, "builtLandmarks", LookMode.Value);
-            if (Scribe.mode == LoadSaveMode.PostLoadInit) BuiltLandmarks ??= new HashSet<int>();
+            Scribe_Collections.Look(ref FrozenTiles, "frozenTiles", LookMode.Deep);
+            if (Scribe.mode == LoadSaveMode.PostLoadInit)
+            {
+                BuiltLandmarks ??= new HashSet<int>();
+                FrozenTiles ??= new List<FrozenTile>();
+                frozenLookup = null;
+            }
         }
     }
 

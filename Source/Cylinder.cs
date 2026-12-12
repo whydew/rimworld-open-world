@@ -20,8 +20,79 @@ namespace OpenWorld
         public static int Height => maps.Length == 0 ? 0 : maps[0].Size.z;
 
         public static bool On(Map map) => map != null && Array.IndexOf(maps, map) >= 0;
+        static Window ActiveWindow(Map map) => map != null && !map.Disposed && map.components != null && map.GetComponent<Window>() is { Initialized: true, Fixed: false } w ? w : null;
         static int Mod(int n, int size) => size > 0 ? (n % size + size) % size : n;
         public static IntVec3 Wrap(IntVec3 c) => new IntVec3(Mod(c.x, Width), c.y, Mod(c.z, Height));
+
+        static bool CrossesAxis(int origin, int delta, int highEdge, int size)
+        {
+            if (delta == 0 || size <= 0 || Math.Abs(delta) >= size / 2) return false;
+            if (highEdge == size - 1) return origin + delta < 0 || origin + delta >= size;
+            int lowEdge = highEdge + 1;
+            return (origin <= highEdge && origin + delta >= lowEdge) || (origin >= lowEdge && origin + delta <= highEdge);
+        }
+
+        public static bool CrossesWrapEdge(Map map, IntVec3 origin, IntVec3 delta)
+        {
+            var w = ActiveWindow(map);
+            if (w == null) return false;
+            return CrossesAxis(origin.x, delta.x, w.EastEdge, w.Size) || CrossesAxis(origin.z, delta.z, w.NorthEdge, w.Size);
+        }
+
+        public static IntVec3 Step(IntVec3 origin, IntVec3 delta, Map map)
+        {
+            if (!On(map)) return origin + delta;
+            if (CrossesWrapEdge(map, origin, delta)) return IntVec3.Invalid;
+            return Wrap(origin + delta);
+        }
+
+        public static void RefreshWrapEdge(Window w, int oldEast, int oldNorth)
+        {
+            if (w == null || w.Fixed || !On(w.map)) return;
+            var map = w.map;
+            var conn = AccessTools.FieldRefAccess<PathFinderMapData, ConnectivitySource>("connectivity")(map.pathFinder.MapData);
+            var setDirty = AccessTools.Method(typeof(RegionDirtyer), "SetRegionDirty");
+            void TouchX(int x)
+            {
+                if (x < 0 || x >= w.Size) return;
+                for (int z = 0; z < w.Size; z++) Patches.SetConnectivity(conn, new IntVec3(x, 0, z));
+            }
+            void TouchZ(int z)
+            {
+                if (z < 0 || z >= w.Size) return;
+                for (int x = 0; x < w.Size; x++) Patches.SetConnectivity(conn, new IntVec3(x, 0, z));
+            }
+            void DirtyOldX(int x)
+            {
+                if (x < 0 || x >= w.Size) return;
+                for (int z = 0; z < w.Size; z += 12)
+                {
+                    var reg = map.regionGrid.GetRegionAt_NoRebuild_InvalidAllowed(new IntVec3(x, 0, z));
+                    if (reg != null && reg.valid) setDirty.Invoke(map.regionDirtyer, new object[] { reg, true });
+                }
+            }
+            void DirtyOldZ(int z)
+            {
+                if (z < 0 || z >= w.Size) return;
+                for (int x = 0; x < w.Size; x += 12)
+                {
+                    var reg = map.regionGrid.GetRegionAt_NoRebuild_InvalidAllowed(new IntVec3(x, 0, z));
+                    if (reg != null && reg.valid) setDirty.Invoke(map.regionDirtyer, new object[] { reg, true });
+                }
+            }
+            if (oldEast != w.EastEdge)
+            {
+                TouchX(oldEast); TouchX((oldEast + 1) % w.Size);
+                TouchX(w.EastEdge); TouchX((w.EastEdge + 1) % w.Size);
+                DirtyOldX(oldEast); DirtyOldX((oldEast + 1) % w.Size);
+            }
+            if (oldNorth != w.NorthEdge)
+            {
+                TouchZ(oldNorth); TouchZ((oldNorth + 1) % w.Size);
+                TouchZ(w.NorthEdge); TouchZ((w.NorthEdge + 1) % w.Size);
+                DirtyOldZ(oldNorth); DirtyOldZ((oldNorth + 1) % w.Size);
+            }
+        }
 
         static int Delta(int a, int b, int size)
         {
@@ -63,7 +134,7 @@ namespace OpenWorld
         [HarmonyPatch(typeof(Verse.Profile.MemoryUtility), nameof(Verse.Profile.MemoryUtility.ClearAllMapsAndWorld))]
         static class Patch_ForgetMaps
         {
-            static void Postfix() { Loading.Clear(); maps = Array.Empty<Map>(); }
+            static void Postfix() { Loading.Clear(); maps = Array.Empty<Map>(); CylinderRender.ResetCameraState(); FrozenChunks.ClearCache(); BorderFogDrawer.ClearCache(); }
         }
 
         static class Patches
@@ -78,11 +149,25 @@ namespace OpenWorld
             /// <summary>Same rule as vanilla ComputeCellConnectivity, with neighbours wrapped in both axes.</summary>
             public static CellConnection Compute(Map map, IntVec3 cell)
             {
+                var w = ActiveWindow(map);
+                if (w != null)
+                {
+                    int selfSlot = cell.z / 50 * w.Slots + cell.x / 50;
+                    if (w.Pending.Contains(selfSlot) || (w.Owned.Count > 0 && !w.Owned[selfSlot]))
+                        return CellConnection.Self;
+                }
                 var result = CellConnection.Self;
                 for (int i = 0; i < 8; i++)
                 {
-                    var c = Wrap(cell + CellConnectionExtensions.OffsetFromBitIndex[i]);
+                    var delta = CellConnectionExtensions.OffsetFromBitIndex[i];
+                    if (CrossesWrapEdge(map, cell, delta)) continue;
+                    var c = Wrap(cell + delta);
                     if (!c.InBounds(map)) continue;
+                    if (w != null)
+                    {
+                        int slot = c.z / 50 * w.Slots + c.x / 50;
+                        if (w.Pending.Contains(slot) || (w.Owned.Count > 0 && !w.Owned[slot])) continue;
+                    }
                     var b = map.edificeGrid.InnerArray[map.cellIndices.CellToIndex(c)];
                     if (b != null && b.def.passability == Traversability.Impassable)
                     {
@@ -113,7 +198,7 @@ namespace OpenWorld
                 }
             }
 
-            /// <summary>Vanilla strips the outward connections of edge cells; restore both seams, including diagonal corner connections.</summary>
+            /// <summary>Vanilla strips the outward connections of edge cells; restore both seams, and strip the wrap edge.</summary>
             [HarmonyPatch(typeof(ConnectivitySource), nameof(ConnectivitySource.ComputeAll))]
             static class Patch_ComputeAll
             {
@@ -131,6 +216,23 @@ namespace OpenWorld
                         SetConnectivity(__instance, new IntVec3(x, 0, 0));
                         SetConnectivity(__instance, new IntVec3(x, 0, Height - 1));
                     }
+                    var w = ActiveWindow(map);
+                    if (w != null)
+                    {
+                        int west = (w.EastEdge + 1) % w.Size, south = (w.NorthEdge + 1) % w.Size;
+                        if (w.EastEdge != Width - 1)
+                            for (int z = 0; z < Height; z++)
+                            {
+                                SetConnectivity(__instance, new IntVec3(w.EastEdge, 0, z));
+                                SetConnectivity(__instance, new IntVec3(west, 0, z));
+                            }
+                        if (w.NorthEdge != Height - 1)
+                            for (int x = 0; x < Width; x++)
+                            {
+                                SetConnectivity(__instance, new IntVec3(x, 0, w.NorthEdge));
+                                SetConnectivity(__instance, new IntVec3(x, 0, south));
+                            }
+                    }
                 }
             }
 
@@ -142,12 +244,18 @@ namespace OpenWorld
                 {
                     var map = srcMap(__instance);
                     if (!On(map)) return;
+                    var w = ActiveWindow(map);
                     foreach (var d in cellDeltas)
                     {
-                        if (d.x > 0 && d.x < Width - 1 && d.z > 0 && d.z < Height - 1) continue;
+                        bool onPhysicalSeam = d.x <= 0 || d.x >= Width - 1 || d.z <= 0 || d.z >= Height - 1;
+                        bool onWrapEdge = w != null && (d.x == w.EastEdge || d.x == (w.EastEdge + 1) % w.Size || d.z == w.NorthEdge || d.z == (w.NorthEdge + 1) % w.Size);
+                        if (!onPhysicalSeam && !onWrapEdge) continue;
                         for (int dx = -1; dx <= 1; dx++)
                             for (int dz = -1; dz <= 1; dz++)
-                                SetConnectivity(__instance, Wrap(new IntVec3(d.x + dx, 0, d.z + dz)));
+                            {
+                                var target = Step(d, new IntVec3(dx, 0, dz), map);
+                                if (target.InBounds(map)) SetConnectivity(__instance, target);
+                            }
                     }
                 }
             }
@@ -192,6 +300,38 @@ namespace OpenWorld
             static readonly AccessTools.FieldRef<RegionMaker, Region> rmNewReg = AccessTools.FieldRefAccess<RegionMaker, Region>("newReg");
             static readonly AccessTools.FieldRef<RegionMaker, List<IntVec3>> rmCells = AccessTools.FieldRefAccess<RegionMaker, List<IntVec3>>("newRegCells");
 
+            /// <summary>Split 12x12 region extents at an interior wrap edge so regions never cross EastEdge|WestEdge or NorthEdge|SouthEdge.</summary>
+            [HarmonyPatch(typeof(Region), nameof(Region.MakeNewUnfilled))]
+            static class Patch_MakeNewUnfilled
+            {
+                static void Postfix(IntVec3 root, Map map, Region __result)
+                {
+                    var w = ActiveWindow(map);
+                    if (w == null || __result == null) return;
+                    if (w.EastEdge < w.Size - 1 && __result.extentsLimit.minX <= w.EastEdge && __result.extentsLimit.maxX >= w.EastEdge + 1)
+                    {
+                        if (root.x <= w.EastEdge) __result.extentsLimit.maxX = w.EastEdge;
+                        else __result.extentsLimit.minX = w.EastEdge + 1;
+                    }
+                    if (w.NorthEdge < w.Size - 1 && __result.extentsLimit.minZ <= w.NorthEdge && __result.extentsLimit.maxZ >= w.NorthEdge + 1)
+                    {
+                        if (root.z <= w.NorthEdge) __result.extentsLimit.maxZ = w.NorthEdge;
+                        else __result.extentsLimit.minZ = w.NorthEdge + 1;
+                    }
+                }
+            }
+
+            [HarmonyPatch(typeof(RegionMaker), "SweepInTwoDirectionsAndTryToCreateLink")]
+            static class Patch_SweepWrapEdge
+            {
+                static bool Prefix(RegionMaker __instance, Rot4 potentialOtherRegionDir, IntVec3 c)
+                {
+                    if (!potentialOtherRegionDir.IsValid) return true;
+                    var map = rmMap(__instance);
+                    return !On(map) || !CrossesWrapEdge(map, c, potentialOtherRegionDir.FacingCell);
+                }
+            }
+
             /// <summary>
             /// Links a new region to the regions across the seam. Both sides emit the same span (root x = 0, running
             /// north; or root z = 0, running east), so RegionLinkDatabase shares one link, as at an interior border.
@@ -204,10 +344,12 @@ namespace OpenWorld
                 {
                     var map = rmMap(__instance);
                     if (!On(map)) return;
+                    var w = ActiveWindow(map);
                     var reg = rmNewReg(__instance);
                     var grid = map.regionGrid;
                     foreach (bool xSeam in new[] { true, false })
                     {
+                        if (w != null && (xSeam ? w.EastEdge == Width - 1 : w.NorthEdge == Height - 1)) continue;
                         int size = xSeam ? Width : Height, alongSize = xSeam ? Height : Width;
                         int Across(IntVec3 c) => xSeam ? c.x : c.z;
                         int Along(IntVec3 c) => xSeam ? c.z : c.x;
@@ -241,14 +383,20 @@ namespace OpenWorld
                 }
             }
 
-            /// <summary>A torus has no map edges.</summary>
+            /// <summary>Interior seams don't touch a map edge; wrap edges of a Window do.</summary>
             [HarmonyPatch(typeof(RegionMaker), nameof(RegionMaker.TryGenerateRegionFrom))]
             static class Patch_TouchesMapEdge
             {
                 static void Postfix(RegionMaker __instance, Region __result)
                 {
-                    if (__result == null || !On(rmMap(__instance))) return;
-                    __result.touchesMapEdge = false;
+                    var map = rmMap(__instance);
+                    if (__result == null || !On(map)) return;
+                    var w = ActiveWindow(map);
+                    if (w == null) { __result.touchesMapEdge = false; return; }
+                    var e = __result.extentsClose;
+                    int west = (w.EastEdge + 1) % w.Size, south = (w.NorthEdge + 1) % w.Size;
+                    __result.touchesMapEdge = e.minX == west || e.maxX == w.EastEdge || e.minX == w.EastEdge || e.maxX == west
+                        || e.minZ == south || e.maxZ == w.NorthEdge || e.minZ == w.NorthEdge || e.maxZ == south;
                 }
             }
 
@@ -258,9 +406,15 @@ namespace OpenWorld
             static void DirtyAcrossSeam(RegionDirtyer dirtyer, Map map, CellRect rect)
             {
                 if (rect.minX > 0 && rect.maxX < Width - 1 && rect.minZ > 0 && rect.maxZ < Height - 1) return;
+                var w = ActiveWindow(map);
                 foreach (var raw in rect.ExpandedBy(1))
                 {
                     if (raw.InBounds(map)) continue; // vanilla already dirties these cells
+                    if (w != null)
+                    {
+                        if ((raw.x < 0 || raw.x >= Width) && w.EastEdge == Width - 1) continue;
+                        if ((raw.z < 0 || raw.z >= Height) && w.NorthEdge == Height - 1) continue;
+                    }
                     var reg = map.regionGrid.GetRegionAt_NoRebuild_InvalidAllowed(Wrap(raw));
                     if (reg != null && reg.valid) setRegionDirty.Invoke(dirtyer, new object[] { reg, true });
                 }

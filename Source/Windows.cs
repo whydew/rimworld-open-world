@@ -59,17 +59,18 @@ namespace OpenWorld
                 }
                 try
                 {
-                    List<int> liftFrom = null, liftTo = null;
-                    Run("liftFrom", () => liftFrom = from.LiftEdge(new[] { from.SlotIndex(c.x, c.z) })); yield return true;
-                    Run("liftTo", () => liftTo = to.LiftEdge(new[] { to.SlotIndex(c.x, c.z) })); yield return true;
                     ChunkSnapshot snapshot = null;
-                    Run("capture", () => { beforeSwap?.Invoke(c); snapshot = ChunkSnapshot.Capture(from.map, rect.Cells); }); yield return true;
+                    Run("capture", () =>
+                    {
+                        FrozenChunks.Capture(from, c.x, c.z, rect);
+                        beforeSwap?.Invoke(c);
+                        snapshot = ChunkSnapshot.Capture(from.map, rect.Cells);
+                    }); yield return true;
                     Run("unload", () => ChunkSnapshot.UnloadMany(from.map, new[] { snapshot })); yield return true;
                     Run("rebase", () =>
                     {
                         from.MakeForeign(c.x, c.z);
                         snapshot.Rebase(to.SlotRect(c.x, c.z));
-                        liftTo.AddRange(to.LiftEdgeForRestore(snapshot));
                     }); yield return true;
                     using (var restore = snapshot.RestoreSteps(to.map).GetEnumerator())
                         while (true)
@@ -84,9 +85,8 @@ namespace OpenWorld
                         Settlements.Defend(to.map, c);
                         to.SetOwned(c.x, c.z, true); to.Pending.Remove(to.SlotIndex(c.x, c.z));
                         afterSwap?.Invoke(c);
-                    }); yield return true;
-                    Run("sealFrom", () => from.SealEdge(liftFrom)); from.Transferring = oldFrom; yield return true;
-                    Run("sealTo", () => to.SealEdge(liftTo)); to.Transferring = oldTo; yield return true;
+                    });
+                    from.Transferring = oldFrom; to.Transferring = oldTo; yield return true;
                     Run("regionsFrom", from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms); yield return true;
                     Run("regionsTo", to.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms); yield return true;
                     foreach (var step in FogReveal.Steps(to.map, to.Group.Where(p => to.SlotRect(c.x, c.z).Contains(p.Position)).Select(p => p.Position))) yield return step;

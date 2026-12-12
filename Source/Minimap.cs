@@ -32,7 +32,7 @@ namespace OpenWorld
         internal static bool Enabled = true;
         internal static double BuildMilliseconds { get; private set; }
 
-        static Color TerrainColor(TerrainDef terrain)
+        internal static Color TerrainColor(TerrainDef terrain)
         {
             if (terrainColors.TryGetValue(terrain, out var color)) return color;
 
@@ -172,9 +172,11 @@ namespace OpenWorld
             float scale = image.width / w.Size;
             var color = GUI.color;
             var view = Find.CameraDriver.CurrentViewRect;
-            var center = Offset(w, view.CenterCell);
-            float minX = image.x + (center.x - view.Width * .5f) * scale;
-            float minY = image.yMax - (center.z + view.Height * .5f) * scale;
+            CylinderRender.GetGlobalViewCenter(w, out float gx, out float gz);
+            float centerX = gx - w.OriginX * GlobalGrid.ChunkSize;
+            float centerZ = gz - w.OriginZ * GlobalGrid.ChunkSize;
+            float minX = image.x + (centerX - view.Width * .5f) * scale;
+            float minY = image.yMax - (centerZ + view.Height * .5f) * scale;
             float maxX = minX + view.Width * scale, maxY = minY + view.Height * scale;
             GUI.color = new Color(.94f, .89f, .73f);
             Widgets.DrawBox(Rect.MinMaxRect(Mathf.Max(image.xMin, minX), Mathf.Max(image.yMin, minY),

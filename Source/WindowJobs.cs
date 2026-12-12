@@ -53,8 +53,7 @@ namespace OpenWorld
             bool foreign = All.Any(other => other != w && other.Owns(c.x, c.z));
             if (foreign)
             {
-                w.Pending.Remove(slot); w.SealEdge(new[] { slot });
-                yield return "foreignSeal";
+                w.Pending.Remove(slot);
                 w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return "foreignRegions"; yield break;
             }
             var timer = Stopwatch.StartNew();
@@ -63,23 +62,15 @@ namespace OpenWorld
             bool settlement = snapshot == null && !GlobalGrid.Current.IsPolar(c.z) && Settlements.Clearing(c.x, c.z, rect).HasValue;
             bool transferring = w.Transferring;
             // Terrain and things become real over several frames. Suspend simulation and map updates
-            // until ownership, the wrap edge and regions are complete; pending also blocks pawn entry.
+            // until ownership and regions are complete; pending also blocks pawn entry.
             w.Transferring = true; w.Pending.Add(slot);
             try
             {
-                var sealSlots = new List<int> { slot };
                 if (snapshot != null)
                 {
                     snapshot.Rebase(rect);
                     if (info != null) info.LoadMs += timer.Elapsed.TotalMilliseconds;
                     yield return "rebase";
-                    // A restored building can extend into a neighboring sealed slot. Lift
-                    // its walls before spawning the building, then stash it when resealing.
-                    timer.Restart();
-                    var lifted = w.LiftEdgeForRestore(snapshot);
-                    sealSlots.AddRange(lifted);
-                    if (info != null) info.EdgeRemoveMs += timer.Elapsed.TotalMilliseconds;
-                    if (lifted.Count > 0) yield return "restoreEdgeLift";
                     using (var restore = snapshot.RestoreSteps(w.map).GetEnumerator())
                         while (true)
                         {
@@ -99,7 +90,7 @@ namespace OpenWorld
                     timer.Restart(); CatchUp.Apply(w.map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick);
                     if (info != null) info.CatchUpMs += timer.Elapsed.TotalMilliseconds;
                     yield return "catchup";
-                    // Exact round-trip checks run before sealing stashes any edge contents.
+                    // Exact round-trip checks run while the slot is fully restored.
                     Restored?.Invoke(w, c);
                     yield return "restoredHook";
                 }
@@ -110,14 +101,6 @@ namespace OpenWorld
                     yield return "generate";
                 }
                 w.SetOwned(c.x, c.z, true); w.Pending.Remove(slot);
-                using (var seal = w.SealEdgeSteps(sealSlots).GetEnumerator())
-                    while (true)
-                    {
-                        timer.Restart(); bool more = seal.MoveNext();
-                        if (info != null) info.EdgePlaceMs += timer.Elapsed.TotalMilliseconds;
-                        if (!more) break;
-                        yield return seal.Current;
-                    }
                 if (settlement) w.Pending.Add(slot);
                 timer.Restart(); w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                 if (info != null) info.RegionsMs += timer.Elapsed.TotalMilliseconds;
@@ -174,8 +157,7 @@ namespace OpenWorld
             if ((!shrink && clusters.Count < 2) || !clusters.Any(c => (c.Count == anchors.Count && c.All(anchors.Contains) || to.Fixed && c.All(a => !(a is Pawn)) && anchors.All(c.Contains)))) return false;
             var chunks = anchors.Select(a => Chunk(from, a)).Distinct().ToList();
             return chunks.All(c => to.InRange(c.x, c.z)) &&
-                !from.Group.Except(anchors.OfType<Pawn>()).Any(p => chunks.Contains(Chunk(from, p))) &&
-                anchors.All(a => { var cell = to.LocalCell(from.GlobalCell(a.Position)); return cell.x != to.EastEdge && cell.z != to.NorthEdge; });
+                !from.Group.Except(anchors.OfType<Pawn>()).Any(p => chunks.Contains(Chunk(from, p)));
         }
         static IEnumerable<bool> SplitSteps(Window from, List<Thing> anchors, bool shrink)
         {
@@ -245,12 +227,11 @@ namespace OpenWorld
             {
                 var timer = Stopwatch.StartNew();
                 void Slow(string phase) { if (timer.Elapsed.TotalMilliseconds > 75) Log.Message($"[OWTEST] perf evacuateStep chunk={c} phase={phase} ms={timer.Elapsed.TotalMilliseconds:F1}"); }
-                var lifted = from.LiftEdge(new[] { from.SlotIndex(c.x, c.z) }); Slow("lift"); yield return true;
+                FrozenChunks.Capture(from, c.x, c.z, from.SlotRect(c.x, c.z));
                 timer.Restart(); var snapshot = ChunkSnapshot.Capture(from.map, from.SlotRect(c.x, c.z).Cells); Slow("capture");
                 timer.Restart(); var phases = (double[])ChunkSnapshot.UnloadPhaseMs.Clone(); ChunkSnapshot.UnloadMany(from.map, new[] { snapshot }); ChunkStore.Current.Put(c.x, c.z, snapshot);
                 Slow($"unload meta={ChunkSnapshot.UnloadPhaseMs[0] - phases[0]:F0} jobs={ChunkSnapshot.UnloadPhaseMs[1] - phases[1]:F0} despawn={ChunkSnapshot.UnloadPhaseMs[2] - phases[2]:F0} clear={ChunkSnapshot.UnloadPhaseMs[3] - phases[3]:F0} things={snapshot.Things.Count}");
                 timer.Restart(); from.MakeForeign(c.x, c.z); from.Pending.Add(from.SlotIndex(c.x, c.z)); Slow("foreign"); yield return true;
-                timer.Restart(); from.SealEdge(lifted); Slow("seal"); yield return true;
                 timer.Restart(); from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Slow("regions"); yield return true;
             }
             finally { from.Transferring = transferring; }
@@ -271,7 +252,7 @@ namespace OpenWorld
                 { foreach (var step in EvacuateOne(from, c, to)) yield return step; }
             }
             if (!Live(from) || !Live(to) || (automatic && !CanMerge(from, to)) ||
-                Anchors(from).Any(a => !Interior(to, Chunk(from, a)) || to.LocalCell(from.GlobalCell(a.Position)).x == to.EastEdge || to.LocalCell(from.GlobalCell(a.Position)).z == to.NorthEdge) ||
+                Anchors(from).Any(a => !Interior(to, Chunk(from, a))) ||
                 from.Group.Concat(to.Group).Any(p => p.carryTracker?.CarriedThing is Pawn))
             {
                 Log.Message($"[OWTEST] mergeCancelled from={from.map.uniqueID} to={to.map.uniqueID} canMerge={CanMerge(from, to)} anchors=" +
@@ -313,8 +294,6 @@ namespace OpenWorld
                     foreach (var step in FillSlot(w, c)) yield return step;
                 w.Building = false; yield break;
             }
-            // Foreign slots can still have wrap walls; remove these in bounded batches before disposal.
-            foreach (int slot in w.EdgeSlots.ToList()) { Perf.PerfProbe.Hitch("close"); w.LiftEdge(new[] { slot }); w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return true; }
             var next = All.FirstOrDefault(other => other != w && !other.Building);
             if (next != null)
             { Perf.PerfProbe.Hitch("close"); ChunkSnapshot.RewriteStore(w.map, next.map); yield return true; }
@@ -383,9 +362,6 @@ namespace OpenWorld
                 Messages.Message(refusal ?? "A traveller is carrying a pawn.", MessageTypeDefOf.RejectInput, false);
                 foreach (var step in CloseSteps(to)) yield return step; yield break;
             }
-            var lifted = new List<int>();
-            foreach (var slot in from.EdgeSlots.Where((slot, i) => from.EdgeStashes[i].Things.OfType<Pawn>().Any(p => p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony)).ToList())
-            { lifted.AddRange(from.LiftEdge(new[] { slot })); yield return true; }
             var pawns = Travellers(from).Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
             cells = cells.Where(c => c.Standable(to.map) && c.GetEdifice(to.map) == null).ToList();
             if (cells.Count == 0) cells.Add(ClearArrival(to, arrivalChunk));
@@ -393,7 +369,6 @@ namespace OpenWorld
             if (SelfTest.Enabled) SelfTest.Check(LastArrivalBuilt, "travel: destination fully built before swap");
             foreach (var p in pawns) Despawn(p.pawn);
             for (int i = 0; i < pawns.Count; i++) { var p = pawns[i]; pawns[i] = (p.pawn, cells[i % cells.Count], p.drafted, p.area); }
-            foreach (var slot in lifted) { from.SealEdge(new[] { slot }); yield return true; }
             from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return true;
             foreach (var pawn in pawns) { Spawn(new List<(Pawn pawn, IntVec3 cell, bool drafted, Area area)> { pawn }, to); yield return true; }
             // Spawning dirties Things layers; warm those before making the destination visible.
