@@ -112,21 +112,27 @@ namespace OpenWorld
             GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), wallCell, old.map);
             var zone = new Zone_Stockpile(StorageSettingsPreset.DefaultStockpile, old.map.zoneManager) { label = "OW windows marked" };
             old.map.zoneManager.RegisterZone(zone); zone.AddCell(steelCell); int zoneId = zone.ID;
+            var modCell = steelCell + new IntVec3(0, 0, 2); var modZone = new SelfTestZone(old.map.zoneManager);
+            old.map.zoneManager.RegisterZone(modZone); modZone.AddCell(modCell);
             old.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); var hash = MarkedLines(old.map, steelCell);
             SelfTest.Check(steel.Spawned && zone.ContainsCell(steelCell) && wallCell.GetEdifice(old.map) != null, "windows: marked steel, stockpile and wall placed");
             foreach (var wait in Screenshot("windows_marked", steelCell, 35)) yield return wait;
+            // A render-distance change mid-game must not resize the next window: all torus windows share one size.
+            int setting = Window.SettingSlots; Window.SettingSlots = setting == Window.MinRingSlots ? setting + 2 : Window.MinRingSlots;
             WindowTeleport(b, anchor + new IntVec3(Windows.LinkDistance + 1, 0, 0));
             // The split queues behind any running recycle; wait for the finished split, not a fixed tick count.
             yield return WindowTicks(90);
             var splitWait = Stopwatch.StartNew();
             yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return (Windows.All.Count == 2 && !Loading.Busy) || splitWait.Elapsed.TotalSeconds >= 120; });
-            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; Window.SettingSlots = setting;
             if (!SelfTest.Check(Windows.All.Count == 2 && b.Map != old.map && group.Where(p => p != b).All(p => p.Map == old.map), "windows: manager split B into a second map")) yield break;
             var newer = b.Map.GetComponent<Window>(); int newId = newer.map.uniqueID, parentId = newer.map.Parent.ID;
             SelfTest.Check(Windows.All.All(w => Cylinder.On(w.map)) && Find.CurrentMap == old.map, "windows: both maps are toruses and current map unchanged");
             WindowsInvariant("split");
             QueuedSlotEntry(newer, b);
             SelfTest.Check(newer.Owns(marked.x, marked.z) && SameMarked(hash, newer.map, steelCell), "windows: nearer window owns marked chunk with identical content hash");
+            SelfTest.Check(newer.Slots == old.Slots, $"windows: split window kept the game's {old.Slots}-chunk size after the setting changed");
+            SelfTest.Check(newer.map.zoneManager.AllZones.Any(z => z is SelfTestZone && z.ContainsCell(modCell)), "windows: modded zone type twin holds its cell");
             SelfTest.Check(newer.map.zoneManager.AllZones.Any(z => z.ID != zoneId && z.RenamableLabel == zone.RenamableLabel && z.ContainsCell(steelCell)), "windows: labelled stockpile twin holds the steel cell");
             int ticks = Find.TickManager.TicksGame; var perf = Stopwatch.StartNew();
             yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return perf.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 10); });
@@ -232,5 +238,12 @@ namespace OpenWorld
 
             SelfTest.Check(SelfTest.Errors == 0, $"windows: zero red errors ({SelfTest.Errors})"); CatchUp.Enabled = true;
         }
+    }
+    // Stands in for a modded zone type: Open World only knows the vanilla (ZoneManager) constructor convention.
+    public sealed class SelfTestZone : Zone
+    {
+        public SelfTestZone() { }
+        public SelfTestZone(ZoneManager zoneManager) : base("OW modded zone", zoneManager) { }
+        protected override UnityEngine.Color NextZoneColor => UnityEngine.Color.magenta;
     }
 }
