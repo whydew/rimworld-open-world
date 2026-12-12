@@ -4,6 +4,8 @@
 
 Open World is a RimWorld 1.7 mod that turns the whole planet into one continuous world you can walk across. There are no world-map caravan hops: your colonists and caravans walk to the horizon, and the land loads around them as they go.
 
+Subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3855041091).
+
 **Status:** this is an early prototype. It was built and tested largely unattended, by automated agents, against scripted in-game tests. Expect rough edges. Save compatibility between versions is not guaranteed.
 
 ## What it does
@@ -12,13 +14,15 @@ Open World is a RimWorld 1.7 mod that turns the whole planet into one continuous
 - **A cylinder world.** East and west wrap around: keep walking east and you come back from the west. North and south end at impassable polar ice.
 - **Land is made when you first see it.** A chunk is generated the first time it loads, from the world tile under it: biome, terrain, rock, plants, rivers, roads and animals.
 - **Windows follow your colonists.** The loaded area around a group of colonists is a "window": a real map of 11x11 chunks (550x550 cells) by default; the Render distance setting adjusts it from 7 to 19 chunks across. As the group walks, chunks behind it are saved and new chunks ahead of it load. The window recentres when the group is 2 or more chunks off centre.
+- **Fog of war and frozen views.** Past the edge of a window, land you have never seen is under fog of war. Chunks you have seen before show a greyed-out snapshot of how they last looked.
 - **Places you leave are kept.** A chunk that leaves every window is saved exactly as you left it. When it loads again, time catches up: food rots, plants grow and age, buildings deteriorate, fuel burns, batteries charge or drain, snow builds up or melts, wild plants regrow, and penned animals eat (or starve).
 - **Several groups at once.** A group that walks far enough from the rest gets its own window (4 or more chunks with the default 11-chunk window, 6 with a 15-chunk window). Groups that come back close together merge into one window. Each chunk belongs to exactly one window at a time.
+- **Overlays across chunks.** Map overlays such as rooms, zones, beauty and power draw across chunk borders.
 - **Settlements, landmarks and quest sites are in the world.** Faction settlements are built into the chunk that holds their tile, the first time that chunk loads. Landmarks (lakes, ruins and other landmark features) and surface quest sites are built into a 5x5-chunk area around their tile.
 - **Caravans and settlement trade.** Vanilla's Form caravan dialog starts on-map auto-walking caravans with pack animals, needs/night pauses, and live-map ambushes, demands and meetings. Colonists visiting a discovered settlement on foot can also right-click the marked settlement trader to trade or offer gifts.
 - **Discovery and optional fast travel.** Settlements and landmarks become destinations when a colonist comes within 1 chunk of them. Instant fast travel to discovered destinations can be enabled in mod settings (off by default).
 - **World map.** The world screen tints explored tiles and each window's range, rings discovered destinations, and shows a dot for every colonist at its exact position, plus a house marker for your base. Click a colonist or the base to jump straight to it.
-- **Minimap.** A small map of the current window in the top-right corner shows terrain, your buildings, colonists and visible hostiles. Click or drag it to move the camera.
+- **Minimap.** A small map of the current window in the top-right corner shows terrain, your buildings, colonists and visible hostiles. Click or drag it to move the camera; buttons under it cycle colonists, follow a pawn, or enlarge the map.
 - **Chunk loaders.** A small building that keeps the area around it running while your colonists are far away.
 - **Raids while you are away.** Outposts you left behind can be raided. You find out when you come back.
 - **Climate follows the group.** Each window takes its temperature, weather, growing season and biome from the world tile under its centre.
@@ -32,7 +36,7 @@ Enable Harmony and Open World, then start a new colony as usual. While the mod i
 
 ### Walking
 
-Order colonists to move as usual. The map keeps loading around them in the direction they walk. Loading work is spread over many frames, so there should be no long pauses.
+Order colonists to move as usual. The map keeps loading around them in the direction they walk. Drafted colonists can also be ordered into greyed-out areas you have seen before. Loading work is spread over many frames, so there should be no long pauses.
 
 Keep a group together. A window can only stretch so far. If one colonist walks too far from the others, you see the message "Too far apart: the window can't stretch further". A colonist far enough from the rest (4 or more chunks with the default window size) splits off into a new window after a few seconds.
 
@@ -82,7 +86,7 @@ Open the world screen to see:
 
 ### Minimap
 
-Toggle **Show window minimap** in the play-settings buttons at the bottom right. Click or drag on the minimap to move the camera.
+Toggle **Show window minimap** in the play-settings buttons at the bottom right. Click or drag on the minimap to move the camera. A gold marker on its edge points toward the camera when the camera is outside the minimap's view. The buttons under it are **Next** (jump to the next colonist), **Follow** / **Stop** (follow the selected pawn) and **Expand** / **Shrink**.
 
 ### Raids while away
 
@@ -145,5 +149,6 @@ Other biomes and machines have not been measured.
 - Build, test tools and rules for agents: [AGENTS.md](AGENTS.md)
 - Summary of the work: [docs/final-summary.md](docs/final-summary.md)
 - Decisions made without review: [docs/assumptions-to-review.md](docs/assumptions-to-review.md)
+- Steam Workshop page text and publishing steps: [docs/steam-workshop.bbcode](docs/steam-workshop.bbcode), [docs/steam-workshop.md](docs/steam-workshop.md)
 
 Build with `dotnet build -c Release` in `Source/`. Run the in-game self-tests with `Tools/selftest.ps1 -Mode <mode>` (close RimWorld first). Per-milestone results, including the latest performance numbers, are in `docs/milestone-*-results.md`.

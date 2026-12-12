@@ -1,0 +1,94 @@
+[h1]Open World — Walk to the Horizon[/h1]
+
+[b]Open World[/b] turns the entire RimWorld 1.7 planet into one continuous, walkable world. There are no world-map hops: your colonists and caravans walk toward the horizon, and the land loads seamlessly around them as they go.
+
+[quote][b]Early Prototype (v0.1.0):[/b] Expect rough edges. This mod was built and verified primarily through automated in-game tests, and save compatibility between versions is not guaranteed.[/quote]
+
+[hr][/hr]
+
+[h2]Key Features[/h2]
+[list]
+[*][b]One walkable planet:[/b] The planet is split into 50×50-cell chunks, each with a fixed address on a global grid.
+[*][b]A cylinder world:[/b] East and west wrap all the way around—keep walking east and you return from the west. North and south end at impassable polar ice.
+[*][b]Land generates as you explore:[/b] Chunks are created on your first visit from the world tile underneath: biome, terrain, rock, plants, rivers, roads, and wildlife.
+[*][b]Moving windows:[/b] A live map ("window") follows each group of colonists: 11×11 chunks (550×550 cells) by default, adjustable from 7 to 19 chunks across. New chunks stream in ahead as you walk while chunks behind are saved.
+[*][b]Fog of war & frozen views:[/b] Beyond your active window, undiscovered territory stays hidden under fog of war, while chunks you previously visited show a desaturated last-seen snapshot of how you left them.
+[*][b]Persistent world & catch-up:[/b] Chunks outside every window are saved as you left them. When you return, time catches up: food rots, plants grow, buildings deteriorate, fuel burns, snow builds or melts, and penned animals eat (or starve).
+[*][b]Multiple groups at once:[/b] Split your colony and send expeditions anywhere. A group that walks far enough away (4+ chunks at the default window size) gets its own window; walk back together and the windows merge seamlessly.
+[*][b]Continuous overlays:[/b] Room, zone, beauty, power, and other map overlays render smoothly across active chunk borders.
+[*][b]Settlements, landmarks & quest sites in the world:[/b] Faction settlements generate directly into their chunk on first visit, and world landmarks (lakes, ruins, and other features) and surface quest sites generate into a 5×5-chunk area around their tile.
+[*][b]Walking caravans & settlement trade:[/b] Vanilla's Form caravan dialog sends out caravans that walk the live map with pack animals, stop for food and sleep, and meet ambushes, demands and meetings on the spot. Colonists who walk up to a discovered settlement can trade or offer gifts with its marked trader.
+[*][b]Discovery & optional fast travel:[/b] Come within 1 chunk of a settlement or landmark to discover it. Instant fast travel between discovered destinations can be turned on in mod settings (off by default).
+[*][b]Dynamic climate:[/b] Each window pulls its temperature, weather, growing season, and biome from the world tile under its centre.
+[/list]
+
+[hr][/hr]
+
+[h2]How to Play[/h2]
+
+[h3]Starting & Walking[/h3]
+Enable [b]Harmony[/b] and [b]Open World[/b], then start a new colony as usual. Every new game starts inside an Open World window. Order colonists to move or draft them across the map—new terrain streams in automatically as they travel. Drafted colonists can also be sent into greyed-out areas you have seen before.
+
+Keep each group together: a window can only stretch so far. A colonist 4+ chunks from the rest (default window size) splits off into a window of their own.
+
+[h3]Caravans & Settlement Trade[/h3]
+Form a caravan from the world map or a colonist marker's [b]Form caravan...[/b] menu. Pawns pack on the spot and the caravan auto-walks to its target tile or settlement, pausing for meals, sleep, drafts, manual orders, threats and caravan events on the live map. Colonists visiting a discovered settlement on foot can right-click its marked trader ([b]?[/b]) to trade or offer gifts.
+
+[h3]Fast Travel (Opt-in)[/h3]
+Turn on [b]Enable fast travel[/b] in mod settings (off by default). Then open the [b]World[/b] screen, click a colonist dot, choose [b]Fast travel...[/b] and click a discovered destination. The whole group in that window travels: colonists, animals and prisoners. Fast travel is refused when a hostile threat is within 100 cells, a traveller is carrying a pawn, or a colonist is inside a building such as a cryptosleep casket.
+
+[h3]World Screen, Minimap & Follow Camera[/h3]
+[list]
+[*][b]World screen:[/b] Hover colonist dots for names; click to zoom to them. Hover your base's house marker for its size, wealth, colonists there and weather.
+[*][b]Minimap:[/b] Toggle [b]Show window minimap[/b] in the bottom-right play-settings bar. Click or drag to move the camera. Buttons underneath: [b]Next[/b] colonist, [b]Follow / Stop[/b], [b]Expand / Shrink[/b].
+[*][b]Follow camera:[/b] Toggle [b]Follow selected pawn[/b] in the play-settings bar.
+[/list]
+
+[h3]Chunk Loaders[/h3]
+Build a [b]chunk loader[/b] from the [b]Misc[/b] architect tab (100 steel, 4 components; no power or research). When every colonist is far away, it keeps a small 3×3-chunk window running around itself; it merges back when colonists return. Each far-off loader runs an extra map, which costs memory and speed.
+
+[h3]Raids While Away[/h3]
+A saved chunk with your buildings is an outpost. When you return, it may have been raided: some buildings damaged or destroyed and some items stolen. Pawns are never harmed. You get one [b]Raided while away[/b] letter per load.
+
+[hr][/hr]
+
+[h2]Mod Settings[/h2]
+Configure under [b]Options → Mod settings → Open World[/b]:
+
+[list]
+[*][b]Render distance:[/b] 350–950 cells across, in steps of 50 (default 550×550, 11×11 chunks)
+[*][b]Enable fast travel:[/b] on / off (default off)
+[*][b]Raids on outposts while away:[/b] on / off (default on)
+[*][b]Raid chance per day:[/b] 0–25% (default 4%)
+[*][b]Building hit chance:[/b] 0–100% (default 50%)
+[*][b]Damage multiplier:[/b] 0–2x (default 1x)
+[*][b]Item steal chance:[/b] 0–100% (default 50%)
+[/list]
+
+[i]Render distance applies to newly created windows; existing windows keep their size. Larger windows load more of the world around each group at higher CPU and memory cost.[/i]
+
+[hr][/hr]
+
+[h2]Requirements & Load Order[/h2]
+[list]
+[*][b]RimWorld 1.7[/b]
+[*][b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=2009463077]Harmony[/url][/b] (load Open World [i]after[/i] Harmony)
+[*][b]DLCs:[/b] None required. Includes specific handling for [b]Biotech[/b] and [b]Odyssey[/b] when active, and is tested with all official DLCs enabled.
+[/list]
+
+[hr][/hr]
+
+[h2]Compatibility & Known Limits[/h2]
+[list]
+[*][b]New saves recommended:[/b] Open World replaces standard colony map generation; enable it before starting a new colony. Save compatibility between early prototype versions is not guaranteed.
+[*][b]Other mods:[/b] Mods that cache cell positions, keep per-map caches, or assume a map has a fixed edge may misbehave or leak memory.
+[*][b]Map-edge events & quests:[/b] Hostile walk-in raids enter from loaded offscreen cells, while visitors and other non-hostile arrivals still use vanilla edge logic. Quest sites only generate into chunks when their 5×5 area is fresh; ancient complexes and multi-part objectives are only partly covered.
+[*][b]Partial catch-up:[/b] Away weather is an average (no storms, fires or cold snaps). Only your animals get hungry while away. Pregnancy does not progress.
+[*][b]Settlements:[/b] Destroying a faction base in its chunk does not yet remove it from the world map.
+[/list]
+
+[hr][/hr]
+
+[h2]Source & Feedback[/h2]
+Bug reports, logs (`Player.log`), and feedback are welcome!
+Source code and design notes: [url=https://github.com/whydew/rimworld-open-world]GitHub — whydew/rimworld-open-world[/url]
