@@ -90,3 +90,4 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | Catch-up scope | Add wild plant regrowth, snow and weather, power grids, and player animal hunger. |
 | Landmarks | Run the vanilla tile mutators when a landmark's chunk first generates. |
 | Performance target | Performance must match vanilla RimWorld with no mods: the same TPS, frame time, memory and save/load time. Every self-test's `[OWTEST] perf` lines are compared against a vanilla baseline. |
+| Raid entry | Hostile single and grouped walk-ins target 120-140 cells from the colonist nearest the group center, plus vanilla scatter. Rotate blocked rays before falling back. Visitors stay vanilla. |

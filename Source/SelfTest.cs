@@ -134,6 +134,7 @@ namespace OpenWorld
                     "recycle" => SelfTestScripts.RecyclePerf(),
                     "catchup" => SelfTestScripts.Catchup(),
                     "away" => SelfTestScripts.Away(),
+                    "raid" => SelfTestScripts.Raid(),
                     "droppods" => SelfTestScripts.DropPods(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
