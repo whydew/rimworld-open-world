@@ -17,7 +17,8 @@
 #        catchup (ten-day stored-chunk growth, rot, deterioration, fuel, batteries, age and temperature),
 #        away (stored outpost raids, reports, controls and deterministic outcomes),
 #        droppods (real non-quick start: colonists fall in pods; the start window must stay open),
-#        recycle (six forced recycles in place: fast perf check of the 1 s recycle budget),
+#        recycle (12 forced recycles, timing through clean meshes and replaying mesh work on fresh strips),
+#        stream (walk east at ultrafast, checking six strips against the original two-chunk trigger),
 #        gen (our 750x750 start window: tile lookup, biomes, determinism, continuity, poles, wrap walls, idle perf).
 # -Modes defaults to -NoPerf (skips PerfProbe.Summary and baseline comparison); pass -Perf to run perf sequentially (-Parallel 1).
 # -Parallel defaults to min(modes, floor(freeRAM_GB / 8)), at least 1.

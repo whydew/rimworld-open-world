@@ -15,6 +15,9 @@ namespace OpenWorld
         static readonly AccessTools.FieldRef<Section, List<SectionLayer>> sectionLayers = AccessTools.FieldRefAccess<Section, List<SectionLayer>>("layers");
         static readonly AccessTools.FieldRef<Section, List<SectionLayer_Dynamic>> sectionDynamic = AccessTools.FieldRefAccess<Section, List<SectionLayer_Dynamic>>("dynamic");
         static readonly Queue<Mesh> pendingMeshes = new Queue<Mesh>();
+        // During a strip's visual pass retain invalidations even if the camera
+        // draws the changed section and clears its dirty flags before unload.
+        internal static Dictionary<Section, bool> PreparedImages;
         static int nextMap;
         static int budgetFrame = -1, regenerated, deferred;
         static double frameMs, worstFrameMs, worstSectionMs;
@@ -24,12 +27,13 @@ namespace OpenWorld
             worstFrameMs = Math.Max(worstFrameMs, frameMs);
             budgetFrame = Time.frameCount; frameMs = 0;
         }
-        static bool Available() { Frame(); return Loading.Flushing || CylinderRender.CapturingChunk || frameMs < 6; }
+        internal static bool Available() { Frame(); return Loading.Flushing || CylinderRender.CapturingChunk || frameMs < 6; }
         static bool Begin(Section section, out long started)
         {
             started = 0;
             if (Loading.Flushing || Current.ProgramState != ProgramState.Playing || !Windows.IsWindow(section.map)) return true;
             if (!Available()) { deferred++; return false; }
+            if (PreparedImages?.ContainsKey(section) == true) PreparedImages[section] = false;
             started = Stopwatch.GetTimestamp(); return true;
         }
         static void End(long started)
@@ -65,13 +69,35 @@ namespace OpenWorld
             static bool Prefix(Section __instance, out long __state) => Begin(__instance, out __state);
             static void Postfix(long __state) => End(__state);
         }
-        static bool Dirty(Section section) => section.dirtyFlags != 0 || anyDirty(section);
+        internal static bool Dirty(Section section) => section.dirtyFlags != 0 || anyDirty(section);
+        internal static IEnumerable<Section> InSlot(Map map, CellRect rect)
+        {
+            var grid = sections(map.mapDrawer);
+            if (grid == null) yield break;
+            for (int x = rect.minX / Section.Size; x <= rect.maxX / Section.Size; x++)
+                for (int z = rect.minZ / Section.Size; z <= rect.maxZ / Section.Size; z++)
+                    if (grid[x, z] is Section s) yield return s;
+        }
+        // Work on finished slots while the strip is still loading. Shared sections wait
+        // for the next slot so we don't build them twice, first with a band of void.
+        public static void WarmSlot(Map map, CellRect rect, CellRect next, HashSet<Section> completed)
+        {
+            if (Loading.Flushing) return;
+            completed.UnionWith(InSlot(map, rect));
+            // Revisit sections that missed the last frame's budget or were dirtied
+            // again by a neighbouring fog reveal. Background takes any remainder.
+            foreach (var section in completed)
+            {
+                if (!Available()) break;
+                if (Dirty(section) && !section.CellRect.Overlaps(next)) Regenerate(section);
+            }
+        }
         static void Regenerate(Section section)
         {
-            // RegenerateAllLayers/RegenerateDirtyLayers leave layer.Dirty set in 1.7. TryUpdate with
-            // an overlapping view clears layer.Dirty, anyLayerDirty AND dirtyFlags. Lazy sections may
-            // already have consumed their flags outside the view; give those a full update explicitly.
-            if (anyDirty(section)) section.dirtyFlags = ulong.MaxValue;
+            // In 1.7 an offscreen TryUpdate consumes the flags but retains each
+            // affected layer's Dirty bit. A nonzero flag gets past the early return
+            // so TryUpdate can consume those bits without rebuilding every layer.
+            if (section.dirtyFlags == 0) section.dirtyFlags = (ulong)RimWorld.MapMeshFlagDefOf.FogOfWar;
             section.TryUpdate(section.CellRect);
         }
         static IEnumerable<Section> Ordered(Map map, IntVec3 center)
@@ -106,6 +132,14 @@ namespace OpenWorld
             if (SelfTest.Enabled) SelfTest.Check(warmed.All(s => !Dirty(s)), "loading: warmed arrival sections have clean mesh flags");
             Log.Message($"[OWTEST] perf meshWarm sections={count} ms={total:F1} worstStepMs={worst:F1}");
         }
+        internal static void FinishStrip(Window w, Stopwatch timer, double budgetMs)
+        {
+            while (w.RecycledSections.Count > 0 && timer.Elapsed.TotalMilliseconds < budgetMs && Available())
+            {
+                var section = w.RecycledSections.Dequeue();
+                if (Dirty(section)) Regenerate(section);
+            }
+        }
         /// <summary>Regenerates dirty sections for up to 3 ms; returns whether a backlog (a new window's worth, not the
         /// few sections normal play dirties) remains.</summary>
         public static bool Background()
@@ -114,8 +148,10 @@ namespace OpenWorld
             if (maps.Count == 0) return false;
             nextMap %= maps.Count;
             var w = maps[nextMap++];
-            var center = w.Group.FirstOrDefault()?.Position ?? Windows.Loaders(w).FirstOrDefault()?.Position ?? w.StartCell;
             var timer = Stopwatch.StartNew();
+            FinishStrip(w, timer, 3);
+            if (w.RecycledSections.Count > 0 || timer.Elapsed.TotalMilliseconds >= 3) return true;
+            var center = w.Group.FirstOrDefault()?.Position ?? Windows.Loaders(w).FirstOrDefault()?.Position ?? w.StartCell;
             var dirty = Ordered(w.map, center).ToList();
             foreach (var section in dirty)
             {

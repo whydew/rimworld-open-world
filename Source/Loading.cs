@@ -90,9 +90,13 @@ namespace OpenWorld
                 if (WindowMeshes.Background() && Time.frameCount < backlogUntil) backlogUntil = Time.frameCount + 10;
                 return;
             }
-            double budgetMs = jobs.Peek().Op == "recycle" ? 6 : 12;
+            var job = jobs.Peek();
+            double budgetMs = job.Op == "recycle" ? 6 : 12;
             var timer = Stopwatch.StartNew();
             do { if (!Step()) break; } while (jobs.Count > 0 && timer.Elapsed.TotalMilliseconds < budgetMs);
+            // A recycle can finish early in its final frame. Use the unspent time
+            // immediately instead of waiting another frame to start Background.
+            if (jobs.Count == 0 && job.Op == "recycle") WindowMeshes.FinishStrip(job.Owner, timer, budgetMs);
         }
         public static void Flush()
         {
