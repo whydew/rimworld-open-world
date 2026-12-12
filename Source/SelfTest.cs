@@ -119,6 +119,7 @@ namespace OpenWorld
             if (script == null)
             {
                 SelfTest.Info($"starting mode '{SelfTest.Mode}' size={SelfTest.Size}");
+                PatchBindings.Check(GenCommandLine.TryGetCommandLineArg("openWorldLog", out _));
                 script = (SelfTest.Mode switch
                 {
                     "seam" => SelfTestScripts.Seam(),
