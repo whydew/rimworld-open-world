@@ -90,3 +90,4 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | Catch-up scope | Add wild plant regrowth, snow and weather, power grids, and player animal hunger. |
 | Landmarks | Run the vanilla tile mutators when a landmark's chunk first generates. |
 | Performance target | Performance must match vanilla RimWorld with no mods: the same TPS, frame time, memory and save/load time. Every self-test's `[OWTEST] perf` lines are compared against a vanilla baseline. |
+| Settlement trade | Right-click the marked defender from the discovered town chunk. Free non-slave colonists there pool inventories. Deliver purchases to the negotiator or nearby. No replacement trader or retrofit for previously generated towns. |

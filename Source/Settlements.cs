@@ -83,6 +83,8 @@ namespace OpenWorld
             settings.landingPadsGenerated = settings.basePart_landingPadsResolved; settings.Clear();
             map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); map.powerNetManager.UpdatePowerNetsAndConnections_First();
             Defend(map, new IntVec3(x, 0, z));
+            destination.TraderId = map.mapPawns.AllPawnsSpawned.FirstOrDefault(p => p.Faction == faction &&
+                p.RaceProps.Humanlike && !p.Downed && chunk.Contains(p.Position))?.thingIDNumber ?? -1;
             double finishMs = finish.Elapsed.TotalMilliseconds; total += finishMs; worst = Math.Max(worst, finishMs); count++;
             Log.Message($"[OWTEST] perf settlement ms={total:F1} chunk=({x},{z}) faction={faction.Name} steps={count} worstStepMs={worst:F1}");
             yield return true;
