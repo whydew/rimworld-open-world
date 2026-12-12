@@ -52,9 +52,9 @@ namespace OpenWorld
             framePasses.Clear();
         }
 
-        static Window ActiveWindow(Map map) => map != null && !map.Disposed && map.components != null && map.GetComponent<Window>() is { Initialized: true } w ? w : null;
+        internal static Window ActiveWindow(Map map) => map != null && !map.Disposed && map.components != null && map.GetComponent<Window>() is { Initialized: true } w ? w : null;
         static bool TorusOnly(Map map) => Cylinder.On(map) && ActiveWindow(map) == null;
-        static bool WantedTorus(Map map) => TorusOnly(map) && map == Find.CurrentMap && !inGhost && !CapturingChunk;
+        internal static bool WantedTorus(Map map) => TorusOnly(map) && map == Find.CurrentMap && !inGhost && !CapturingChunk;
 
         static (int baseX, int baseZ) ComputeBase(Window w, double gx, double gz)
         {
@@ -132,6 +132,36 @@ namespace OpenWorld
             if (camMap != w.map) SyncFromLocal(w, Find.Camera.transform.position);
             baseX = activeBaseX;
             baseZ = activeBaseZ;
+        }
+
+        internal static CellRect GetGlobalViewRect(Window w)
+        {
+            GetActiveBase(w, out int baseX, out int baseZ);
+            var view = Find.CameraDriver.CurrentViewRect;
+            return new CellRect(view.minX + baseX, view.minZ + baseZ, view.Width, view.Height).ExpandedBy(2);
+        }
+
+        internal static bool TryGetSlotOffset(Window w, IntVec3 localCell, out int ox, out int oz)
+        {
+            if (w == null || !localCell.InBounds(w.map)) { ox = oz = 0; return false; }
+            int slot = (localCell.z / 50) * w.Slots + (localCell.x / 50);
+            if (slot < 0 || slot >= w.ChunkX.Count) { ox = oz = 0; return false; }
+            if ((w.Owned.Count > 0 && !w.Owned[slot]) || w.Pending.Contains(slot)) { ox = oz = 0; return false; }
+            GetActiveBase(w, out int baseX, out int baseZ);
+            ox = (w.ChunkX[slot] * 50 - baseX) - (slot % w.Slots) * 50;
+            oz = (w.ChunkZ[slot] * 50 - baseZ) - (slot / w.Slots) * 50;
+            return true;
+        }
+
+        internal static void ForEachTorusShift(Action<int, int> draw)
+        {
+            var view = Find.CameraDriver.CurrentViewRect;
+            int w = Cylinder.Width, h = Cylinder.Height;
+            int x = view.maxX >= w - 1 ? w : view.minX <= 0 ? -w : 0;
+            int z = view.maxZ >= h - 1 ? h : view.minZ <= 0 ? -h : 0;
+            if (x != 0) draw(x, 0);
+            if (z != 0) draw(0, z);
+            if (x != 0 && z != 0) draw(x, z);
         }
 
         static void ComputeCameraBounds(Window w, out double minX, out double maxX, out double minZ, out double maxZ)

@@ -146,6 +146,93 @@ namespace OpenWorld
             SelfTest.Check(group.All(p => p.CanReach(group[0], PathEndMode.Touch, Danger.Deadly)), "ui: returned colonists can path to one another");
             ui = WorldMapUi.Current; ui.Refresh(true);
             SelfTest.Check(ui.Base?.Loaded == w && ui.Base.Arrival == baseChunk && Math.Abs(ui.Base.Wealth - wealth) < .1f, "ui: returned base retains its wealth");
+
+            // Overlay toggles across an interior ring-buffer wrap seam.
+            if (w.OriginZ % w.Slots == 0)
+            {
+                w.Recycle(0, 1);
+                yield return () => !Loading.Busy;
+            }
+            int seamZ = GlobalGrid.FloorDiv((w.OriginZ + w.Slots - 1) * 50, w.Size) * w.Size;
+            int seamGx = (w.OriginX + w.Slots / 2) * 50 + 25;
+            if (!SelfTest.Check(seamZ > w.OriginZ * 50 && seamZ < (w.OriginZ + w.Slots) * 50,
+                $"ui: interior wrap seam z={seamZ} inside window [{w.OriginZ * 50},{(w.OriginZ + w.Slots) * 50})")) yield break;
+            for (int dz = -2; dz <= 2; dz++)
+                for (int dx = -2; dx <= 2; dx++)
+                {
+                    var c = w.LocalCell(new IntVec3(seamGx + dx, 0, seamZ + dz));
+                    w.map.fogGrid.Unfog(c);
+                    if (c.GetEdifice(w.map) != null) c.GetEdifice(w.map).Destroy(DestroyMode.Vanish);
+                    w.map.terrainGrid.SetTerrain(c, TerrainDefOf.SoilRich);
+                }
+            var mudTerrain = TerrainDef.Named("Mud");
+            var roofSouth = w.LocalCell(new IntVec3(seamGx - 4, 0, seamZ - 2));
+            var roofNorth = w.LocalCell(new IntVec3(seamGx - 4, 0, seamZ + 2));
+            foreach (var c in new[] { roofSouth, roofNorth })
+            {
+                w.map.fogGrid.Unfog(c);
+                if (c.GetEdifice(w.map) != null) c.GetEdifice(w.map).Destroy(DestroyMode.Vanish);
+                w.map.roofGrid.SetRoof(c, RoofDefOf.RoofConstructed);
+                w.map.terrainGrid.SetTerrain(c, mudTerrain);
+            }
+            w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+
+            Traverse.Create(Find.CameraDriver).Field("rootSize").SetValue(45f);
+            CylinderRender.JumpCameraGlobal(w, seamGx, seamZ);
+            Find.PlaySettings.showFertilityOverlay = true;
+            yield return Frames(2);
+            int slotsBefore = OverlayRender.LastCellBoolSlotsDrawn;
+            int nonZeroBefore = OverlayRender.LastCellBoolNonZeroSlotsDrawn;
+            yield return Frames(3);
+            int slotsDrawn = OverlayRender.LastCellBoolSlotsDrawn - slotsBefore;
+            int nonZeroDrawn = OverlayRender.LastCellBoolNonZeroSlotsDrawn - nonZeroBefore;
+            SelfTest.Check(slotsDrawn > 0 && nonZeroDrawn > 0 && slotsDrawn > nonZeroDrawn,
+                $"ui: fertility overlay draws both zero-pass and wrapped-pass chunks across seam (slots={slotsDrawn}, nonZero={nonZeroDrawn})");
+            yield return Seconds(1.0f);
+            ScreenshotTaker.TakeNonSteamShot("owtest_ui_overlay_seam");
+            SelfTest.Info($"screenshot owtest_ui_overlay_seam.png at global=({seamGx},{seamZ})");
+            yield return Frames(5);
+            Find.PlaySettings.showFertilityOverlay = false;
+
+            foreach (var (label, set) in new (string, Action<bool>)[]
+            {
+                ("roof", v => Find.PlaySettings.showRoofOverlay = v),
+                ("terrainAffordance", v => Find.PlaySettings.showTerrainAffordanceOverlay = v),
+                ("temperature", v => Find.PlaySettings.showTemperatureOverlay = v),
+            })
+            {
+                set(true);
+                yield return Frames(2);
+                int b = OverlayRender.LastCellBoolNonZeroSlotsDrawn;
+                yield return Frames(2);
+                int d = OverlayRender.LastCellBoolNonZeroSlotsDrawn - b;
+                SelfTest.Check(d > 0, $"ui: {label} overlay toggle draws across wrapped seam ({d})");
+                set(false);
+            }
+
+            var southCell = w.LocalCell(new IntVec3(seamGx, 0, seamZ - 1));
+            var northCell = w.LocalCell(new IntVec3(seamGx, 0, seamZ));
+            BeautyUtility.FillBeautyRelevantCells(southCell, w.map);
+            bool beautyCrosses = BeautyUtility.beautyRelevantCells.Contains(northCell);
+            var southUi = GenMapUI.LabelDrawPosFor(southCell);
+            var northUi = GenMapUI.LabelDrawPosFor(northCell);
+            bool bothOnScreen = southUi.x >= 0 && southUi.x <= UI.screenWidth && southUi.y >= 0 && southUi.y <= UI.screenHeight
+                && northUi.x >= 0 && northUi.x <= UI.screenWidth && northUi.y >= 0 && northUi.y <= UI.screenHeight
+                && UnityEngine.Vector2.Distance(southUi, northUi) < 120f;
+            SelfTest.Check(beautyCrosses && bothOnScreen,
+                $"ui: beauty overlay crosses wrap seam on screen (crosses={beautyCrosses}, south={southUi}, north={northUi})");
+
+            var seamZone = new Zone_Stockpile(StorageSettingsPreset.DefaultStockpile, w.map.zoneManager);
+            w.map.zoneManager.RegisterZone(seamZone);
+            seamZone.AddCell(southCell);
+            seamZone.AddCell(northCell);
+            Find.Selector.ClearSelection();
+            Find.Selector.Select(seamZone, playSound: false);
+            yield return Frames(2);
+            Find.Selector.ClearSelection();
+            seamZone.Delete();
+            SelfTest.Check(SelfTest.Errors == 0, $"ui: field edges across wrap seam draw without errors ({SelfTest.Errors})");
+
             CatchUp.Enabled = true;
         }
     }
