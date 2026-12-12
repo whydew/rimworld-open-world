@@ -1052,7 +1052,26 @@ namespace OpenWorld
             finally { AwayEvents.Enabled = savedAway; }
         }
 
-        // Fast perf check: six forced recycles in place (no walking): three onto new ground, three back onto snapshots.
+        static void CheckSlotMeshes(Map map, CellRect slot)
+        {
+            // Terrain blends and fog also depend on the cells just outside a changed slot.
+            var expected = new HashSet<Section>();
+            foreach (var c in slot.ExpandedBy(1))
+            {
+                // The physical seam can coincide with the window's closed wrap edge.
+                var origin = new IntVec3(Math.Clamp(c.x, slot.minX, slot.maxX), 0, Math.Clamp(c.z, slot.minZ, slot.maxZ));
+                var neighbour = Cylinder.Step(origin, c - origin, map);
+                if (neighbour.InBounds(map)) expected.Add(map.mapDrawer.SectionAt(neighbour));
+            }
+            ulong flags = (ulong)MapMeshFlagDefOf.Terrain | (ulong)MapMeshFlagDefOf.FogOfWar | (ulong)MapMeshFlagDefOf.Things;
+            foreach (var section in expected) section.dirtyFlags &= ~flags;
+            ChunkSnapshot.DirtySections(map, slot);
+            int missed = expected.Count(s => (s.dirtyFlags & flags) != flags);
+            SelfTest.Check(missed == 0, $"recycle: slot {slot} missed {missed}/{expected.Count} terrain, fog or thing sections");
+            foreach (var section in expected) section.dirtyFlags |= flags;
+        }
+
+        // Force three recycles onto new ground and three back onto snapshots on each axis.
         public static IEnumerable<Func<bool>> RecyclePerf()
         {
             foreach (var wait in WaitForGame()) yield return wait;
@@ -1064,6 +1083,8 @@ namespace OpenWorld
             SelfTest.Info($"recycle: biome={map.Biome.defName} thingsPerChunk={map.listerThings.AllThings.Count / (float)(window.Slots * window.Slots):F1}");
             var all = new List<Window.RecycleInfo>();
             SelfTest.Check(FogFrontier(map) == 0, $"recycle: start window has no fog frontier ({FogFrontier(map)})");
+            CheckSlotMeshes(map, window.SlotRect(1, 1));
+            CheckSlotMeshes(map, window.SlotRect(0, 0));
             foreach (var (dx, dz) in new[] { (1, 0), (1, 0), (1, 0), (-1, 0), (-1, 0), (-1, 0), (0, 1), (0, 1), (0, 1), (0, -1), (0, -1), (0, -1) })
             {
                 Array.Clear(BatchRemoval.PhaseMs, 0, BatchRemoval.PhaseMs.Length); Array.Clear(BatchRemoval.ListMs, 0, 5); Array.Clear(BatchRemoval.ListEntries, 0, 5); BatchRemoval.Passes = 0;
