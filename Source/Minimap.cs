@@ -20,7 +20,11 @@ namespace OpenWorld
         static readonly Color Vegetation = new Color32(68, 78, 36, 255);
         static readonly Color MarkerOutline = new(.09f, .08f, .07f);
         static readonly Color Shadow = new(0, 0, 0, .35f);
-        static readonly TipSignal Tooltip = new("Minimap: click to move camera");
+        static readonly TipSignal Tooltip = new("Click or drag to move the camera. A gold edge marker points toward an out-of-view camera.");
+        static readonly TipSignal NextTip = new("Select and center on the next colonist in this window.");
+        static readonly TipSignal FollowTip = new("Follow the selected pawn. If none is selected, start with the first colonist.");
+        static readonly TipSignal SizeTip = new("Switch between compact and expanded minimap.");
+        internal static bool Expanded;
         static readonly Dictionary<TerrainDef, Color> terrainColors = new();
         static readonly System.WeakReference<Map> lastMap = new(null), pawnMap = new(null);
         static readonly List<(IntVec3 Cell, Color Color, float Size)> pawns = new();
@@ -146,6 +150,15 @@ namespace OpenWorld
             return result;
         }
 
+        internal static Rect CameraBox(Rect image, Rect view)
+        {
+            // DrawBox reverses inverted edges, so reject disjoint views before drawing.
+            float left = Mathf.Max(image.xMin, view.xMin), top = Mathf.Max(image.yMin, view.yMin);
+            float right = Mathf.Min(image.xMax, view.xMax), bottom = Mathf.Min(image.yMax, view.yMax);
+            return right - left >= 1 && bottom - top >= 1
+                ? Rect.MinMaxRect(left, top, right, bottom) : default;
+        }
+
         static void Draw(Window w, Rect panel, Rect image)
         {
             var mapImage = Refresh(w);
@@ -177,10 +190,18 @@ namespace OpenWorld
             float centerZ = gz - w.OriginZ * GlobalGrid.ChunkSize;
             float minX = image.x + (centerX - view.Width * .5f) * scale;
             float minY = image.yMax - (centerZ + view.Height * .5f) * scale;
-            float maxX = minX + view.Width * scale, maxY = minY + view.Height * scale;
+            var projected = new Rect(minX, minY, view.Width * scale, view.Height * scale);
+            var box = CameraBox(image, projected);
             GUI.color = new Color(.94f, .89f, .73f);
-            Widgets.DrawBox(Rect.MinMaxRect(Mathf.Max(image.xMin, minX), Mathf.Max(image.yMin, minY),
-                Mathf.Min(image.xMax, maxX), Mathf.Min(image.yMax, maxY)));
+            if (box.width > 0) Widgets.DrawBox(box);
+            else
+            {
+                var delta = projected.center - image.center;
+                float distance = Mathf.Max(Mathf.Abs(delta.x), Mathf.Abs(delta.y));
+                var edge = image.center + delta * ((image.width / 2 - 4) / Mathf.Max(1, distance));
+                Widgets.DrawBoxSolid(new Rect(edge.x - 4, edge.y - 4, 8, 8), MarkerOutline);
+                Widgets.DrawBoxSolid(new Rect(edge.x - 3, edge.y - 3, 6, 6), new Color(1f, .8f, .36f));
+            }
             if (dot == null) dot = CreateDot();
             foreach (var pawn in pawns)
             {
@@ -195,19 +216,61 @@ namespace OpenWorld
             GUI.color = color;
         }
 
+        internal static void NextColonist(Window w)
+        {
+            var crew = w.map.mapPawns.FreeColonistsSpawned;
+            if (crew.Count == 0) return;
+            int current = Find.Selector.SingleSelectedThing is Pawn pawn ? crew.IndexOf(pawn) : -1;
+            var next = crew[(current + 1) % crew.Count];
+            Find.Selector.ClearSelection();
+            Find.Selector.Select(next, false);
+            Find.CameraDriver.JumpToCurrentMapLoc(next.Position);
+        }
+
+        internal static void ToggleFollow(Window w)
+        {
+            if (!FollowCam.Enabled && !Find.Selector.SelectedObjects.Exists(o => o is Pawn p && p.Spawned && p.Map == w.map))
+            {
+                if (w.map.mapPawns.FreeColonistsSpawned.Count == 0) return;
+                NextColonist(w);
+            }
+            FollowCam.Toggle();
+        }
+
+        static void Toolbar(Window w, Rect image)
+        {
+            float width = (image.width - 6) / 3;
+            var button = new Rect(image.x, image.yMax + 4, width, 28);
+            var font = Text.Font;
+            Text.Font = GameFont.Small;
+            TooltipHandler.TipRegion(button, NextTip);
+            if (Widgets.ButtonText(button, "Next", active: w.map.mapPawns.FreeColonistsSpawned.Count > 0)) NextColonist(w);
+            button.x += width + 3;
+            TooltipHandler.TipRegion(button, FollowTip);
+            if (Widgets.ButtonText(button, FollowCam.Enabled ? "Stop" : "Follow", active: Cylinder.On(w.map))) ToggleFollow(w);
+            button.x += width + 3;
+            TooltipHandler.TipRegion(button, SizeTip);
+            if (Widgets.ButtonText(button, Expanded ? "Shrink" : "Expand")) Expanded = !Expanded;
+            Text.Font = font;
+        }
+
         public static void OnGUI(Window w)
         {
             if (!Enabled || !w.Initialized || w.Building || !WorldRendererUtility.DrawingMap || Find.UIRoot.screenshotMode.FiltersCurrentEvent) return;
-            var panel = new Rect(UI.screenWidth - PanelSize - 12, 132, PanelSize, PanelSize);
-            var image = panel.ContractedBy(5);
+            const int toolbarHeight = 32, bottomMargin = 68;
+            float top = Mathf.Clamp(UI.screenHeight - bottomMargin - toolbarHeight - PanelSize, 0, 132);
+            float size = Mathf.Min(Expanded ? 330 : PanelSize, UI.screenHeight - top - bottomMargin - toolbarHeight);
+            var panel = new Rect(UI.screenWidth - size - 12, top, size, size + toolbarHeight);
+            var image = new Rect(panel.x + 5, panel.y + 5, size - 10, size - 10);
             var e = Event.current;
             int id = GUIUtility.GetControlID(controlHint, FocusType.Passive, panel);
             if (e.type == EventType.Repaint)
             {
                 Draw(w, panel, image);
-                TooltipHandler.TipRegion(panel, Tooltip);
+                TooltipHandler.TipRegion(image, Tooltip);
             }
-            if (e.type == EventType.MouseDown && e.button == 0 && panel.Contains(e.mousePosition) && !Mouse.IsInputBlockedNow)
+            Toolbar(w, image);
+            if (e.type == EventType.MouseDown && e.button == 0 && image.Contains(e.mousePosition) && !Mouse.IsInputBlockedNow)
                 GUIUtility.hotControl = id;
             if (GUIUtility.hotControl != id) return;
             if ((e.type == EventType.MouseDown && e.button == 0) || e.type == EventType.MouseDrag)
