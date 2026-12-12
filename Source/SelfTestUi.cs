@@ -11,8 +11,8 @@ namespace OpenWorld
 {
     public static partial class SelfTestScripts
     {
-        static Command_Action WorldTravelCommand(Window w) => w.map.Parent.GetGizmos().OfType<Command_Action>()
-            .FirstOrDefault(g => g.defaultLabel == "Fast travel");
+        static FloatMenuOption MarkerTravel(Window w) => WorldMapUi.MarkerOptions(w.map.mapPawns.FreeColonistsSpawned.ToList())
+            .FirstOrDefault(o => o.Label.StartsWith("Fast travel"));
 
         public static IEnumerable<Func<bool>> Ui()
         {
@@ -25,7 +25,9 @@ namespace OpenWorld
             Destinations.Current.Ensure();
             var home = Destinations.Current.Entries.Single(d => d.Landing);
             SelfTest.Check(group.All(p => !p.GetGizmos().OfType<Command>().Any(g => g.defaultLabel == "Fast travel")), "ui: colonists have no fast travel gizmo");
-            SelfTest.Check(WorldTravelCommand(w) != null, "ui: start window parent offers fast travel");
+            SelfTest.Check(MarkerTravel(w) != null, "ui: start group's colonist marker offers fast travel");
+            SelfTest.Check(WorldMapUi.HiddenParent(w.map.Parent) && !w.map.Parent.SelectableNow && ExpandableWorldObjectsUtility.HiddenByRules(w.map.Parent),
+                "ui: start window's colony settlement is hidden and unselectable on the world map");
             SelfTest.Check(FastTravel.GroupOptions(home).Any(o => o.Disabled && o.Label.Contains(FastTravel.Refusal(w, home))),
                 "ui: destination menu explains why the nearby group cannot travel");
 
@@ -90,7 +92,7 @@ namespace OpenWorld
                 Find.WorldCameraDriver.JumpTo(tile);
             }
             OpenWorld(home.Tile);
-            Find.WorldSelector.ClearSelection(); Find.WorldSelector.Select(w.map.Parent, false);
+            Find.WorldSelector.ClearSelection();
             ui.ShowBaseForTest = true;
             foreach (var wait in Screenshot("ui_world", center, 40)) yield return wait;
             ui.ShowBaseForTest = false;
@@ -123,8 +125,9 @@ namespace OpenWorld
             SelfTest.Check(FastTravel.GroupOptions(home).Any(o => !o.Disabled), "ui: destination menu offers travel for the group away from home");
             OpenWorld(w.map.Tile);
             yield return Frames(5);
-            var command = WorldTravelCommand(w);
-            if (!SelfTest.Check(w.map.Parent.def.defName == "OpenWorld_Window" && command != null, "ui: travelling group parent offers world command")) yield break;
+            var command = MarkerTravel(w);
+            if (!SelfTest.Check(w.map.Parent.def.defName == "OpenWorld_Window" && !w.map.Parent.SelectableNow && command != null,
+                "ui: travelling group's camp is hidden and its colonist marker offers fast travel")) yield break;
             command.action();
             var targeter = Find.WorldTargeter;
             if (!SelfTest.Check(targeter.IsTargeting, "ui: world command starts tile targeting")) yield break;

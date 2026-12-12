@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using System.Text;
 using HarmonyLib;
 using RimWorld;
@@ -195,25 +197,52 @@ namespace OpenWorld
             for (int i = 0; i < clusters.Count; i++)
             {
                 if (!clusters[i].Hit.Contains(e.mousePosition)) continue;
-                if (clusters[i].Count == 1)
-                {
-                    var pawn = colonists[membership.IndexOf(i)].Pawn;
-                    if (pawn.Spawned) CameraJumper.TryJumpAndSelect(pawn);
-                }
-                else
-                {
-                    var options = new List<FloatMenuOption>();
-                    for (int p = 0; p < membership.Count; p++)
-                    {
-                        if (membership[p] != i) continue;
-                        var marker = colonists[p];
-                        if (marker.Pawn.Spawned)
-                            options.Add(new FloatMenuOption(marker.Name, () => { if (marker.Pawn.Spawned) CameraJumper.TryJumpAndSelect(marker.Pawn); }));
-                    }
-                    if (options.Count > 0) Find.WindowStack.Add(new FloatMenu(options));
-                }
+                var pawns = new List<Pawn>();
+                for (int p = 0; p < membership.Count; p++)
+                    if (membership[p] == i && colonists[p].Pawn.Spawned) pawns.Add(colonists[p].Pawn);
+                if (pawns.Count > 0) Find.WindowStack.Add(new FloatMenu(MarkerOptions(pawns)));
                 e.Use(); return;
             }
+        }
+
+        /// <summary>Clicking a colonist marker: fast travel with its group, or zoom to a colonist.</summary>
+        internal static List<FloatMenuOption> MarkerOptions(List<Pawn> pawns)
+        {
+            var options = new List<FloatMenuOption>();
+            var windows = pawns.Select(p => p.Map?.GetComponent<Window>()).Where(FastTravel.CanStart).Distinct().ToList();
+            foreach (var w in windows)
+                options.Add(new FloatMenuOption(windows.Count == 1 ? "Fast travel..."
+                    : "Fast travel with " + string.Join(", ", w.Group.Select(p => p.LabelShortCap)) + "...", () => FastTravel.TargetFrom(w)));
+            foreach (var pawn in pawns)
+                options.Add(new FloatMenuOption("Zoom to " + pawn.LabelShortCap, () => { if (pawn.Spawned) CameraJumper.TryJumpAndSelect(pawn); }));
+            return options;
+        }
+
+        // The window maps' world objects (the colony settlement, travelling-group camps) follow their group's
+        // window; the colonist markers stand in for them, so they are neither drawn nor selectable.
+        internal static bool HiddenParent(WorldObject o) => o is MapParent p && Windows.IsWindow(p.Map);
+
+        [HarmonyPatch(typeof(ExpandableWorldObjectsUtility), nameof(ExpandableWorldObjectsUtility.HiddenByRules))]
+        static class HideExpandingIcon
+        {
+            static void Postfix(WorldObject wo, ref bool __result) => __result |= HiddenParent(wo);
+        }
+
+        [HarmonyPatch]
+        static class HideStaticIcon
+        {
+            static IEnumerable<MethodBase> TargetMethods()
+            {
+                yield return AccessTools.Method(typeof(WorldDrawLayer_WorldObjects_Expandable), "ShouldSkip");
+                yield return AccessTools.Method(typeof(WorldDrawLayer_WorldObjects_NonExpandable), "ShouldSkip");
+            }
+            static void Postfix(WorldObject worldObject, ref bool __result) => __result |= HiddenParent(worldObject);
+        }
+
+        [HarmonyPatch(typeof(WorldObject), nameof(WorldObject.SelectableNow), MethodType.Getter)]
+        static class Unselectable
+        {
+            static void Postfix(WorldObject __instance, ref bool __result) => __result &= !HiddenParent(__instance);
         }
 
         static bool Visible => Verse.Current.ProgramState == ProgramState.Playing && WorldRendererUtility.WorldSelected

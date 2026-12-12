@@ -49,6 +49,16 @@ namespace OpenWorld
             }
             return first;
         }
+        /// <summary>Whether the world map offers this window's group fast travel.</summary>
+        public static bool CanStart(Window w)
+        {
+            if (w?.Initialized != true || w.Idle || w.Building) return false;
+            var pawns = w.map.mapPawns;
+            if (pawns.PrisonersOfColonySpawnedCount > 0) return true;
+            foreach (var p in pawns.SpawnedPawnsInFaction(Faction.OfPlayer))
+                if (p.RaceProps.Humanlike) return true;
+            return false;
+        }
         public static void TargetFrom(Window w)
         {
             Destinations.Current.Ensure();
@@ -97,26 +107,6 @@ namespace OpenWorld
         {
             var w = Find.CurrentMap.GetComponent<Window>(); Destinations.Current.Ensure();
             Find.WindowStack.Add(new FloatMenu(Destinations.Current.Entries.Select(d => new FloatMenuOption(d.Name, () => Windows.Relocate(w, d.Arrival))).ToList()));
-        }
-    }
-    [HarmonyPatch(typeof(MapParent), nameof(MapParent.GetGizmos))]
-    static class Patch_FastTravelGizmo
-    {
-        static IEnumerable<Gizmo> Postfix(IEnumerable<Gizmo> values, MapParent __instance)
-        {
-            foreach (var value in values) yield return value;
-            var w = __instance.Map?.GetComponent<Window>();
-            if (w?.Initialized == true && !w.Idle && !w.Building && HasGroup(w))
-                yield return new Command_Action { defaultLabel = "Fast travel", defaultDesc = "Move this window's whole group to a discovered destination. Choose a destination on the globe.", icon = TexButton.ShowWorldFeatures, action = () => FastTravel.TargetFrom(w) };
-        }
-
-        static bool HasGroup(Window w)
-        {
-            var pawns = w.map.mapPawns;
-            if (pawns.PrisonersOfColonySpawnedCount > 0) return true;
-            foreach (var p in pawns.SpawnedPawnsInFaction(Faction.OfPlayer))
-                if (p.RaceProps.Humanlike) return true;
-            return false;
         }
     }
 }

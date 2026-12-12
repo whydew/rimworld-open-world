@@ -39,8 +39,8 @@ Keep a group together. A window can only stretch so far. If one colonist walks t
 
 Fast travel starts from the world screen:
 
-1. Open the world screen and select your travelling group (its camp marker).
-2. Click the **Fast travel** button.
+1. Open the world screen and click one of your colonist dots.
+2. Pick **Fast travel...**.
 3. Click a discovered destination.
 
 You can also right-click a discovered destination and pick which group travels there. If your base is saved away, clicking its house marker offers fast travel back to it.
@@ -72,7 +72,7 @@ Open the world screen to see:
 
 - explored tiles and each window's range,
 - a ring for each discovered destination,
-- a dot for each colonist; colonists close together show as one dot with a count. Hover for names, click to jump to the colonist,
+- a dot for each colonist; colonists close together show as one dot with a count. Hover for names. Click for a menu: fast travel with that group, or zoom to a colonist,
 - a house marker for your base: the largest cluster of chunks with your buildings. Hover for its size, wealth, colonists there, and weather (or when you last saw it). Click to jump to it, or fast travel there if it is saved away.
 
 ### Minimap
