@@ -109,6 +109,7 @@ namespace OpenWorld
         static Func<bool> waiting;
         static float waitStart;
         static bool finished, summarizing;
+        static IntVec3[] savedCells;
         const float TimeoutSeconds = 2400f; // a dense-forest window walks ~1 chunk per 90 s of real time
 
         public static void Postfix()
@@ -163,8 +164,16 @@ namespace OpenWorld
                             Finish();
                             return;
                         }
+                        if (SelfTest.Mode == "recycle") savedCells = ChunkStore.Current.Snapshots.SelectMany(s => s.Cells).ToArray();
                         script = PerfProbe.Summary(SelfTest.Mode).GetEnumerator();
                         return;
+                    }
+                    if (SelfTest.Mode == "recycle")
+                    {
+                        var w = Find.CurrentMap.GetComponent<Window>();
+                        SelfTest.Check(w.Size == SelfTest.Size && savedCells.Length > 0 &&
+                            savedCells.SequenceEqual(ChunkStore.Current.Snapshots.SelectMany(s => s.Cells)),
+                            "recycle: window width and stored cell coordinates survive reload");
                     }
                     Finish();
                     return;
@@ -195,7 +204,7 @@ namespace OpenWorld
             var map = Find.CurrentMap;
             var window = map.GetComponent<Window>();
             if (!SelfTest.Check(window.Initialized && map.Size.x == SelfTest.Size && map.Size.z == SelfTest.Size,
-                "gen: quicktest used the 750x750 OpenWorld start generator")) yield break;
+                $"gen: quicktest used the {SelfTest.Size}x{SelfTest.Size} OpenWorld start generator")) yield break;
             var grid = GlobalGrid.Current;
             var generator = window.Generator;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
@@ -649,7 +658,7 @@ namespace OpenWorld
             CatchUp.Enabled = false;
             foreach (var wait in WaitForGame()) yield return wait;
             var map = Find.CurrentMap; var window = map.GetComponent<Window>();
-            if (!SelfTest.Check(window.Initialized && Cylinder.On(map) && map.Size.x == SelfTest.Size, "chunks: normal 750x750 start window")) yield break;
+            if (!SelfTest.Check(window.Initialized && Cylinder.On(map) && map.Size.x == SelfTest.Size, $"chunks: normal {SelfTest.Size}x{SelfTest.Size} start window")) yield break;
             window.AutoMove = false;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             var group = window.Group.Where(p => p.IsColonistPlayerControlled).ToList();
@@ -768,7 +777,7 @@ namespace OpenWorld
             var straggler = group.Last();
             var anchor = window.GlobalCell(group[0].Position);
             anchor = new IntVec3(GlobalGrid.FloorDiv(anchor.x, 50) * 50 + 25, 0, GlobalGrid.FloorDiv(anchor.z, 50) * 50 + 25);
-            int spread = (window.Slots - 1) / 2 - 1; // 6 chunks in a 15-chunk window; the walk makes the span exceed Windows.SpreadLimit
+            int spread = (window.Slots - 1) / 2 - 1; // 6 chunks in a 15-chunk window; the walk makes the span exceed the spread limit
             Teleport(straggler, window.LocalCell(anchor + new IntVec3(-spread * 50, 0, 0)));
             var stragglerChunk = window.GlobalCell(straggler.Position);
             foreach (var pawn in group.Where(p => p != straggler)) Teleport(pawn, window.LocalCell(anchor));
@@ -811,7 +820,7 @@ namespace OpenWorld
             yield return () => Current.Game != oldGame && Current.ProgramState == ProgramState.Playing && Find.CurrentMap != null && Find.CurrentMap != map && Find.CurrentMap.GetComponent<Window>().Initialized;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             map = Find.CurrentMap; window = map.GetComponent<Window>(); window.AutoMove = false;
-            SelfTest.Check(loadedHashes.SequenceEqual(LoadedHashes(map)), "chunks: all 225 loaded chunk hashes survive save/load");
+            SelfTest.Check(loadedHashes.SequenceEqual(LoadedHashes(map)), $"chunks: all {loadedHashes.Count} loaded chunk hashes survive save/load");
             SelfTest.Check(storedHashes.SequenceEqual(StoreHashes()), "chunks: snapshot count and every stored hash survive save/load");
             SelfTest.Check(ownership == window.DumpOwnership(), "chunks: origin and ownership table survive save/load");
             SelfTest.Check(Cylinder.On(map) && window.EdgeWalls.Count == 0 && window.EdgeStashes.Count == 0 && ChunkStore.Current.FrozenTiles.Count == frozenCount, "chunks: torus, invisible wrap edge and frozen tiles survive save/load");
@@ -1051,6 +1060,7 @@ namespace OpenWorld
             if (!SelfTest.Check(window.Initialized, "recycle: start window")) yield break;
             window.AutoMove = false;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            SelfTest.Check(window.Size == SelfTest.Size && window.Size == map.Size.x, $"recycle: requested width {SelfTest.Size} loaded as {window.Size}");
             SelfTest.Info($"recycle: biome={map.Biome.defName} thingsPerChunk={map.listerThings.AllThings.Count / (float)(window.Slots * window.Slots):F1}");
             var all = new List<Window.RecycleInfo>();
             SelfTest.Check(FogFrontier(map) == 0, $"recycle: start window has no fog frontier ({FogFrontier(map)})");
@@ -1073,6 +1083,11 @@ namespace OpenWorld
                 all.Add(info);
                 yield return Frames(5);
             }
+            int generated = all.Sum(r => r.GeneratedCells), steps = all.Sum(r => r.GenerationSteps);
+            const int area = GlobalGrid.ChunkSize * GlobalGrid.ChunkSize;
+            const int stepsPerChunk = (area + Loading.CellsPerStep - 1) / Loading.CellsPerStep;
+            SelfTest.Check(generated > 0 && generated % area == 0 && steps == generated / area * stepsPerChunk &&
+                all.Max(r => r.MaxGenerationCells) <= Loading.CellsPerStep, $"recycle: {generated} cells in {steps} generation steps, max {all.Max(r => r.MaxGenerationCells)}");
             double average = all.Average(r => r.TotalMs);
             SelfTest.Info($"perf recyclePerf meanMs={average:F1} meanUnloadMs={all.Average(r => r.UnloadMs):F1} meanUnloaded={all.Average(r => r.Unloaded.Count):F0} maxMs={all.Max(r => r.TotalMs):F0}");
             SelfTest.Info($"recycle: average recycle work {average:F1} ms, spread over frames");

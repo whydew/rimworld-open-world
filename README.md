@@ -11,7 +11,7 @@ Open World is a RimWorld 1.7 mod that turns the whole planet into one continuous
 - **One walkable planet.** The planet is split into square chunks of 50x50 cells. Every chunk has a fixed place on a global grid.
 - **A cylinder world.** East and west wrap around: keep walking east and you come back from the west. North and south end at impassable polar ice.
 - **Land is made when you first see it.** A chunk is generated the first time it loads, from the world tile under it: biome, terrain, rock, plants, rivers, roads and animals.
-- **Windows follow your colonists.** The loaded area around a group of colonists is a "window": a real map of 11x11 chunks (550x550 cells) by default; the size is a mod setting (9 to 15 chunks). As the group walks, chunks behind it are saved and new chunks ahead of it load. The window recentres when the group is 2 or more chunks off centre.
+- **Windows follow your colonists.** The loaded area around a group of colonists is a "window": a real map of 11x11 chunks (550x550 cells) by default; the Render distance setting adjusts it from 7 to 19 chunks across. As the group walks, chunks behind it are saved and new chunks ahead of it load. The window recentres when the group is 2 or more chunks off centre.
 - **Places you leave are kept.** A chunk that leaves every window is saved exactly as you left it. When it loads again, time catches up: food rots, plants grow and age, buildings deteriorate, fuel burns, batteries charge or drain, snow builds up or melts, wild plants regrow, and penned animals eat (or starve).
 - **Several groups at once.** A group that walks far enough from the rest gets its own window (4 or more chunks with the default 11-chunk window, 6 with a 15-chunk window). Groups that come back close together merge into one window. Each chunk belongs to exactly one window at a time.
 - **Settlements and landmarks are in the world.** Faction settlements are built into the chunk that holds their tile, the first time that chunk loads. Landmarks (lakes, ruins and other landmark features) are built into a 5x5-chunk area around their tile.
@@ -91,14 +91,14 @@ Open **Options > Mod settings > Open World**.
 
 | Setting | Range | Default |
 |---|---|---|
-| Window size | 9-15 chunks | 11 chunks (550x550 cells) |
+| Render distance | 350-950 cells across in steps of 50 | 550x550 cells |
 | Raids on outposts while away | on / off | on |
 | Raid chance per day | 0-25% | 4% |
 | Building hit chance | 0-100% | 50% |
 | Damage multiplier | 0-2x | 1x |
 | Item steal chance | 0-100% | 50% |
 
-Smaller windows are faster: loading as you walk, game speed and memory all improve. A new size applies to windows created after the change; existing windows keep theirs.
+Render distance controls the area loaded and simulated around each group. Larger windows use more memory and take longer to update. The setting applies to new windows. Existing windows keep their size. As you walk, terrain generation and snapshot grid restoration run in batches of up to 150 cells within each 50x50 chunk.
 
 The damage multiplier scales the damage a hit building takes (20-120% of its max hit points at 1x).
 

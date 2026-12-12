@@ -13,11 +13,11 @@ namespace OpenWorld
     // The slot table is the authority for global positions; no pawn lap state is needed.
     public sealed class Window : MapComponent
     {
-        // A moving window's width in chunks: the "Window size" setting, or -openWorldSize in self-tests (750 by default).
+        // A moving window's width in chunks: the "Render distance" setting, or -openWorldSize in self-tests (750 by default).
         // Recycle work grows with the cube of this (things per list pass × passes per recycle), tick work with its square.
-        public const int DefaultRingSlots = 11, MaxRingSlots = 15;
+        public const int MinRingSlots = 7, DefaultRingSlots = 11, MaxRingSlots = 19;
         public static int SettingSlots = DefaultRingSlots;
-        public static int RingSlots => SelfTest.Enabled ? Math.Clamp(SelfTest.Size / GlobalGrid.ChunkSize, 9, MaxRingSlots) : SettingSlots;
+        public static int RingSlots => SelfTest.Enabled ? Math.Clamp(SelfTest.Size / GlobalGrid.ChunkSize, MinRingSlots, MaxRingSlots) : SettingSlots;
         public int Slots = MaxRingSlots;
         public bool Fixed;
         public int Size => Slots * GlobalGrid.ChunkSize;
@@ -46,6 +46,7 @@ namespace OpenWorld
         public sealed class RecycleInfo
         {
             public int Dx, Dz, ThingsMoved, Leftovers, Steps;
+            public int GenerationSteps, GeneratedCells, MaxGenerationCells;
             public double WorstStepMs;
             public double TotalMs, UnloadMs, LoadMs, GenerateMs, EdgeRemoveMs, CaptureMs, EdgePlaceMs, RegionsMs, FogMs, CatchUpMs;
             public List<CellRect> Slots = new List<CellRect>();
@@ -63,11 +64,22 @@ namespace OpenWorld
         public int SlotIndex(int x, int z) { var slot = SlotOf(x, z); return slot.z * Slots + slot.x; }
         public bool Owns(int x, int z) => InRange(x, z) && (Owned.Count == 0 || Owned[SlotIndex(x, z)]);
         public void SetOwned(int x, int z, bool value) { if (Owned.Count == 0) Owned = Enumerable.Repeat(true, Slots * Slots).ToList(); Owned[SlotIndex(x, z)] = value; }
+        // The caller has already unloaded the slot, including clearing its cell grids.
         public void MakeForeign(int x, int z)
+        {
+            foreach (var step in MakeForeignSteps(x, z)) { }
+        }
+        IEnumerable<bool> MakeForeignSteps(int x, int z)
         {
             SetOwned(x, z, false);
             var rect = SlotRect(x, z);
-            foreach (var c in rect) { ChunkSnapshot.ClearCell(map, c); map.terrainGrid.SetTerrain(c, DefDatabase<TerrainDef>.GetNamed("OpenWorld_Void")); }
+            var empty = DefDatabase<TerrainDef>.GetNamed("OpenWorld_Void");
+            int count = 0;
+            foreach (var cell in rect)
+            {
+                map.terrainGrid.SetTerrain(cell, empty);
+                if (++count % Loading.CellsPerStep == 0) yield return true;
+            }
             map.fogGrid.Refog(rect);
         }
         // Vanilla validates terrain when it queues nextCell, then pays the movement cost over
@@ -119,13 +131,29 @@ namespace OpenWorld
             int centerX = start + (width - 1) / 2;
             centerX += (int)Math.Round((Center.x - centerX) / (double)circumference) * circumference;
             int minZ = cells.Min(c => GlobalGrid.FloorDiv(c.z, 50)), maxZ = cells.Max(c => GlobalGrid.FloorDiv(c.z, 50));
-            bool wide = width > Windows.SpreadLimit, tall = maxZ - minZ + 1 > Windows.SpreadLimit;
+            int spreadLimit = Slots - 4;
+            bool wide = width > spreadLimit, tall = maxZ - minZ + 1 > spreadLimit;
             if (wide || tall) WarnSpread();
             // Hysteresis: recentre only when the group is 2+ chunks off centre, so walking along a chunk border
             // doesn't recycle a whole row back and forth.
             int offX = centerX - Center.x, offZ = GlobalGrid.FloorDiv(minZ + maxZ, 2) - Center.z;
             int dx = wide || Math.Abs(offX) < 2 ? 0 : Math.Sign(offX);
             int dz = tall || Math.Abs(offZ) < 2 ? 0 : Math.Sign(offZ);
+            // A fixed loader can own the adjacent chunk. At the two-chunk approach
+            // distance it must be inside the wrap margin before a merge can start.
+            if (Slots < 9 && Windows.AutoMerge && dx == 0 && dz == 0 && !wide && !tall)
+            {
+                foreach (var other in Windows.All.Where(w => w.Fixed && !w.Building))
+                {
+                    foreach (var loader in Windows.Loaders(other))
+                    {
+                        var c = Windows.Chunk(other, loader);
+                        if (!InRange(c.x, c.z) || Windows.Near(this, c) > 2) continue;
+                        if (c.x == OriginX || c.x == OriginX + Slots - 1) dx = Math.Sign(offX);
+                        if (c.z == OriginZ || c.z == OriginZ + Slots - 1) dz = Math.Sign(offZ);
+                    }
+                }
+            }
             if (dx != 0) Recycle(dx, 0);
             else if (dz != 0) Recycle(0, dz);
         }
@@ -195,23 +223,31 @@ namespace OpenWorld
                     { FinishStep(); yield return step; timer.Restart(); }
                     continue;
                 }
-                Pending.Add(SlotIndex(address.x, address.z));
-                if (Owns(address.x, address.z))
+                // Keep ticks out while the outgoing slot is only partly cleared.
+                Transferring = true;
+                try
                 {
-                    double phase = timer.Elapsed.TotalMilliseconds;
-                    FrozenChunks.Capture(this, address.x, address.z, rect);
-                    var snapshot = ChunkSnapshot.Capture(map, rect.Cells);
-                    info.CaptureMs += timer.Elapsed.TotalMilliseconds - phase;
-                    ChunkSnapshot.UnloadMany(map, new[] { snapshot });
-                    info.Leftovers += rect.Cells.SelectMany(c => c.GetThingList(map)).Distinct().Count(t => rect.Contains(t.Position));
-                    ChunkStore.Current.Put(address.x, address.z, snapshot);
-                    info.Unloaded.AddRange(snapshot.Things); info.ThingsMoved += snapshot.Things.Count;
-                    info.UnloadMs += timer.Elapsed.TotalMilliseconds - phase;
+                    Pending.Add(SlotIndex(address.x, address.z));
+                    if (Owns(address.x, address.z))
+                    {
+                        double phase = timer.Elapsed.TotalMilliseconds;
+                        FrozenChunks.Capture(this, address.x, address.z, rect);
+                        var snapshot = ChunkSnapshot.Capture(map, rect.Cells);
+                        info.CaptureMs += timer.Elapsed.TotalMilliseconds - phase;
+                        ChunkSnapshot.UnloadMany(map, new[] { snapshot });
+                        info.Leftovers += rect.Cells.SelectMany(c => c.GetThingList(map)).Distinct().Count(t => rect.Contains(t.Position));
+                        ChunkStore.Current.Put(address.x, address.z, snapshot);
+                        info.Unloaded.AddRange(snapshot.Things); info.ThingsMoved += snapshot.Things.Count;
+                        info.UnloadMs += timer.Elapsed.TotalMilliseconds - phase;
+                    }
+                    FinishStep(); yield return true; timer.Restart();
+                    foreach (var step in MakeForeignSteps(address.x, address.z))
+                    { FinishStep(); yield return step; timer.Restart(); }
+                    double regStart = timer.Elapsed.TotalMilliseconds;
+                    map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                    info.RegionsMs += timer.Elapsed.TotalMilliseconds - regStart;
                 }
-                MakeForeign(address.x, address.z);
-                double regStart = timer.Elapsed.TotalMilliseconds;
-                map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-                info.RegionsMs += timer.Elapsed.TotalMilliseconds - regStart;
+                finally { Transferring = false; }
                 FinishStep(); yield return true;
             }
             // The next edge can acquire a pawn after the last leaving step. Restore the old strip if so.
@@ -421,7 +457,7 @@ namespace OpenWorld
         }
         public override void ExposeData()
         {
-            Scribe_Values.Look(ref Slots, "slots", MaxRingSlots);
+            Scribe_Values.Look(ref Slots, "slots", 15); // Older saves omitted the original maximum.
             Scribe_Values.Look(ref Fixed, "fixedWindow");
             Scribe_Values.Look(ref Initialized, "openWorldWindow");
             Scribe_Values.Look(ref Idle, "idleShell");
@@ -461,8 +497,10 @@ namespace OpenWorld
         public override void DoSettingsWindowContents(UnityEngine.Rect inRect)
         {
             var listing = new Listing_Standard(); listing.Begin(inRect);
-            listing.Label($"Window size: {Window.SettingSlots} chunks ({Window.SettingSlots * GlobalGrid.ChunkSize}x{Window.SettingSlots * GlobalGrid.ChunkSize} cells). Smaller is faster; new windows use it.");
-            Window.SettingSlots = (int)listing.Slider(Window.SettingSlots, 9, Window.MaxRingSlots) | 1;
+            int width = Window.SettingSlots * GlobalGrid.ChunkSize;
+            listing.Label($"Render distance: {width} x {width} cells ({Window.SettingSlots} chunks across)");
+            Window.SettingSlots = UnityEngine.Mathf.RoundToInt(listing.Slider(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots));
+            listing.Label("Sets the area loaded and simulated in new windows. Larger areas cost more memory and CPU time.");
             listing.Gap();
             listing.CheckboxLabeled("Raids on outposts while away", ref AwayEvents.Enabled);
             listing.Label($"Raid chance per day: {AwayEvents.ChancePerDay:P0}");
@@ -481,6 +519,7 @@ namespace OpenWorld
         public override void ExposeData()
         {
             Scribe_Values.Look(ref Window.SettingSlots, "windowSlots", Window.DefaultRingSlots);
+            Window.SettingSlots = Math.Clamp(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots);
             Scribe_Values.Look(ref AwayEvents.Enabled, "awayRaids", true);
             Scribe_Values.Look(ref AwayEvents.ChancePerDay, "raidChancePerDay", .04f);
             Scribe_Values.Look(ref AwayEvents.BuildingHitChance, "buildingHitChance", .5f);

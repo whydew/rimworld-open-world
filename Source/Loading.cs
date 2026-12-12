@@ -12,6 +12,8 @@ namespace OpenWorld
 {
     public sealed class Loading : GameComponent
     {
+        // Three rows per step, preserving the 50x50 snapshot and generation order.
+        internal const int CellsPerStep = 3 * GlobalGrid.ChunkSize;
         sealed class Job
         {
             public string Op;

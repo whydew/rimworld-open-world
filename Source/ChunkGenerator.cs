@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
 using UnityEngine;
@@ -195,23 +196,45 @@ namespace OpenWorld
             return terrain;
         }
 
+        // Preserve the chunk's exact random sequence without exposing it to other frames.
+        static readonly Func<ulong> ReadRandom = AccessTools.MethodDelegate<Func<ulong>>(AccessTools.PropertyGetter(typeof(Rand), "StateCompressed"));
+        static readonly Action<ulong> WriteRandom = AccessTools.MethodDelegate<Action<ulong>>(AccessTools.PropertySetter(typeof(Rand), "StateCompressed"));
+
         // Caller owns removing old contents. Only the landmark terrain pass reads generation buffers.
         public void Generate(Map map, int cx, int cz, CellRect rect, bool landmarkTerrain = false, bool landmarkThings = false)
+        {
+            foreach (var step in GenerateSteps(map, cx, cz, rect, landmarkTerrain, landmarkThings)) { }
+        }
+
+        internal IEnumerable<int> GenerateSteps(Map map, int cx, int cz, CellRect rect, bool landmarkTerrain = false, bool landmarkThings = false)
         {
             if (rect.Width != GlobalGrid.ChunkSize || rect.Height != GlobalGrid.ChunkSize) throw new ArgumentException("Chunk rect must be 50x50");
             var timer = Stopwatch.StartNew();
             int canonicalX = GlobalGrid.Mod(cx, grid.CircumferenceChunks);
-            Rand.PushState(unchecked((int)Hash(canonicalX, cz, grid.Seed)));
+            int seed = unchecked((int)Hash(canonicalX, cz, grid.Seed));
             int countBefore = map.listerThings.AllThings.Count;
             var clearing = Settlements.Clearing(cx, cz, rect);
             var allowed = new HashSet<TerrainDef>();
             var sampledTiles = new HashSet<int>();
+            int processed = 0;
+            Rand.PushState(seed);
             try
             {
                 double lap = 0;
                 double Lap() { double now = timer.Elapsed.TotalMilliseconds, d = now - lap; lap = now; return d; }
                 foreach (var cell in rect)
                 {
+                    if (processed == Loading.CellsPerStep)
+                    {
+                        timer.Stop();
+                        ulong state = ReadRandom();
+                        Rand.PopState();
+                        try { yield return processed; }
+                        finally { Rand.PushState(seed); WriteRandom(state); }
+                        timer.Start();
+                        processed = 0;
+                    }
+                    processed++;
                     PhaseMs[3] += Lap();
                     int x = canonicalX * 50 + cell.x - rect.minX, z = cz * 50 + cell.z - rect.minZ;
                     // Dither the tile selection in a narrow band; all samples are global, including at chunk boundaries.
@@ -281,6 +304,7 @@ namespace OpenWorld
             var address = new IntVec3(cx, 0, cz);
             InitialHashes[address] = ContentHash(map, rect);
             AllowedTerrains[address] = allowed;
+            yield return processed;
         }
 
         void GenerateOre(Map map, CellRect rect, int cx, int cz)

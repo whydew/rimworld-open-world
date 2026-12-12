@@ -133,14 +133,18 @@ namespace OpenWorld
             Scribe_Values.Look(ref X, "x"); Scribe_Values.Look(ref Z, "z"); Scribe_Values.Look(ref UnloadTick, "unloadTick");
             int cellCount = Cells.Count;
             Scribe_Values.Look(ref cellCount, "cellCount");
-            // Saved cell addresses retain the original 750 stride for backwards compatibility.
-            // This encoding also covers every smaller fixed map; Rebase supplies its live coordinates.
-            byte[] indices = Scribe.mode == LoadSaveMode.Saving ? DataSerializeUtility.SerializeInt(cellCount, i => Cells[i].z * 750 + Cells[i].x) : null;
+            // Legacy snapshots have no stride field. Coordinates belong to the source map,
+            // which can be wider than the window that eventually restores this snapshot.
+            int stride = 750;
+            if (Scribe.mode == LoadSaveMode.Saving && Cells.Any(c => c.x >= stride))
+                stride = Cells.Max(c => c.x) + 1;
+            Scribe_Values.Look(ref stride, "cellStride", 750);
+            byte[] indices = Scribe.mode == LoadSaveMode.Saving ? DataSerializeUtility.SerializeInt(cellCount, i => Cells[i].z * stride + Cells[i].x) : null;
             DataExposeUtility.LookByteArray(ref indices, "cellIndices");
             if (Scribe.mode == LoadSaveMode.LoadingVars)
             {
                 Cells = new List<IntVec3>(cellCount);
-                DataSerializeUtility.LoadInt(indices, cellCount, (i, index) => Cells.Add(new IntVec3(index % 750, 0, index / 750)));
+                DataSerializeUtility.LoadInt(indices, cellCount, (i, index) => Cells.Add(new IntVec3(index % stride, 0, index / stride)));
             }
             Scribe_Collections.Look(ref Palette, "palette", LookMode.Value);
             DataExposeUtility.LookByteArray(ref Grids, "grids");
@@ -338,8 +342,9 @@ namespace OpenWorld
         {
             using (new SnapshotScope()) { RemapMembership(map); RemapBills(map); }
             yield return "remap";
-            using (new SnapshotScope()) RestoreGrids(map);
-            yield return "grids";
+            var values = new int[Cells.Count * 8];
+            DataSerializeUtility.LoadInt(Grids, values.Length, (i, v) => values[i] = v);
+            foreach (var step in RestoreGrids(map, values)) yield return "grids";
             bool fixedWindow = map.GetComponent<Window>()?.Fixed == true;
             var things = Things.OrderBy(t => t is Building ? 0 : t.def.category == ThingCategory.Item ? 2 : 1).ToList();
             int next = 0;
@@ -377,8 +382,7 @@ namespace OpenWorld
                 yield return "things";
             }
             // SpawnSetup clears snow beneath edifices; restore the exact saved grid afterwards.
-            using (new SnapshotScope()) RestoreGrids(map);
-            yield return "gridsFinal";
+            foreach (var step in RestoreGrids(map, values)) yield return "gridsFinal";
             using (new SnapshotScope()) RestoreMetadata(map, metadata);
             yield return "metadata";
         }
@@ -513,11 +517,20 @@ namespace OpenWorld
             for (int n = 0; n < Cells.Count; n++) values[n * 8 + 7] = map.fogGrid.IsFogged(Cells[n]) ? 1 : 0;
             Grids = DataSerializeUtility.SerializeInt(values);
         }
-        void RestoreGrids(Map map)
+        IEnumerable<bool> RestoreGrids(Map map, int[] values)
         {
-            var values = new int[Cells.Count * 8]; DataSerializeUtility.LoadInt(Grids, values.Length, (i, v) => values[i] = v);
+            for (int start = 0; start < Cells.Count; start += Loading.CellsPerStep)
+            {
+                using (new SnapshotScope()) RestoreRange(map, values, start, Math.Min(start + Loading.CellsPerStep, Cells.Count));
+                yield return true;
+            }
+            map.terrainGrid.Drawer.SetDirty(); map.fertilityGrid.Drawer.SetDirty(); map.roofGrid.Drawer.SetDirty(); map.mapTemperature.Drawer.SetDirty();
+        }
+
+        void RestoreRange(Map map, int[] values, int start, int end)
+        {
             T DefAt<T>(int index) where T : Def => index == 0 ? null : DefDatabase<T>.GetNamed(Palette[index - 1]);
-            for (int n = 0; n < Cells.Count; n++)
+            for (int n = start; n < end; n++)
             {
                 var c = Cells[n]; int i = map.cellIndices.CellToIndex(c), p = n * 8; var tg = map.terrainGrid;
                 if (tg.topGrid[i]?.glowRadius > 0f) map.glowGrid.DeregisterTerrain(c);
@@ -540,7 +553,6 @@ namespace OpenWorld
                 dirty(map.regionDirtyer, c, c.Walkable(map));
                 map.mapDrawer.MapMeshDirty(c, MapMeshFlagDefOf.Terrain);
             }
-            map.terrainGrid.Drawer.SetDirty(); map.fertilityGrid.Drawer.SetDirty(); map.roofGrid.Drawer.SetDirty(); map.mapTemperature.Drawer.SetDirty();
         }
 
         public ulong ContentHash(Func<Thing, bool> normalizeId = null)
