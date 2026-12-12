@@ -96,9 +96,19 @@ namespace OpenWorld
                 }
                 else
                 {
-                    timer.Restart(); w.map.fogGrid.Refog(rect); w.Generator.Generate(w.map, c.x, c.z, rect);
-                    if (info != null) info.GenerateMs += timer.Elapsed.TotalMilliseconds;
-                    yield return "generate";
+                    timer.Restart(); w.map.fogGrid.Refog(rect);
+                    foreach (int cells in w.Generator.GenerateSteps(w.map, c.x, c.z, rect))
+                    {
+                        if (info != null)
+                        {
+                            info.GenerateMs += timer.Elapsed.TotalMilliseconds;
+                            info.GenerationSteps++;
+                            info.GeneratedCells += cells;
+                            info.MaxGenerationCells = Math.Max(info.MaxGenerationCells, cells);
+                        }
+                        yield return "generate";
+                        timer.Restart();
+                    }
                 }
                 w.SetOwned(c.x, c.z, true); w.Pending.Remove(slot);
                 if (settlement) w.Pending.Add(slot);

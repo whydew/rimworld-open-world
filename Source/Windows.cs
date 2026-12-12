@@ -120,9 +120,10 @@ namespace OpenWorld
         public static bool IsWindow(Map map) => map != null && components.TryGetValue(map, out var w) && w.Initialized;
         public static bool AutoSplit = true, AutoMerge = true;
         // Scaled from the ring size; a 15-chunk window gives the original 5 / 3 / 11.
-        public static int LinkDistance => (Window.RingSlots - 5) / 2;
+        // A loader merges at distance two. Keep it linked after the merge even on the smallest window.
+        static int LinkRange(int slots) => Math.Max(2, (slots - 5) / 2);
+        public static int LinkDistance => LinkRange(Window.RingSlots);
         public static int MergeDistance => Math.Max(1, LinkDistance - 2);
-        public static int SpreadLimit => Window.RingSlots - 4;
         public const int Hysteresis = 2;
         public static IntVec3? SplitCenter;
         public Windows(Game game) { }
@@ -190,7 +191,7 @@ namespace OpenWorld
             {
                 var cluster = new List<Thing> { remaining[0] }; remaining.RemoveAt(0);
                 for (int i = 0; i < cluster.Count; i++)
-                    foreach (var p in remaining.Where(p => Distance(Chunk(w, p), Chunk(w, cluster[i])) <= LinkDistance).ToList()) { cluster.Add(p); remaining.Remove(p); }
+                    foreach (var p in remaining.Where(p => Distance(Chunk(w, p), Chunk(w, cluster[i])) <= LinkRange(w.Slots)).ToList()) { cluster.Add(p); remaining.Remove(p); }
                 result.Add(cluster);
             }
             return result;
@@ -284,10 +285,14 @@ namespace OpenWorld
             c.z >= w.OriginZ + 1 && c.z < w.OriginZ + w.Slots - 1;
         static bool CanMerge(Window from, Window to) => !to.Fixed && !from.Building && !to.Building && Anchors(from).Count > 0 && Anchors(to).Count > 0 &&
             Anchors(from).All(p => Interior(to, Chunk(from, p))) &&
-            Anchors(from).Any(p => Anchors(to).Any(q => Distance(Chunk(from, p), Chunk(to, q)) <= MergeRange(from)));
+            Anchors(from).Any(p => Anchors(to).Any(q => Distance(Chunk(from, p), Chunk(to, q)) <= MergeRange(from, to)));
         // Fixed windows can own the one-chunk margin around their loaders. A colonist
         // approaching over owned ground must be able to trigger a merge from outside it.
-        static int MergeRange(Window from) => from.Fixed ? Math.Max(2, MergeDistance) : MergeDistance;
+        static int MergeRange(Window from, Window to)
+        {
+            int slots = from.Fixed ? to.Slots : Math.Min(from.Slots, to.Slots);
+            return Math.Max(from.Fixed ? 2 : 1, LinkRange(slots) - 2);
+        }
         public static List<Pawn> Travellers(Window w) => w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony).ToList();
         public static string CheckOwnership()
         {

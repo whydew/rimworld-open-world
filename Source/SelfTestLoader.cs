@@ -49,6 +49,12 @@ namespace OpenWorld
                 SelfTest.Check(Windows.All.Count == 1 && Windows.Loaders(main).Count == 1, "loader: nearby loader stays in one window"); LoaderInvariant("nearby");
                 // Leave enough distance for the fixed window to take its east margin by hysteresis.
                 var away = home + new IntVec3(Math.Max(Windows.LinkDistance + 1, Windows.Hysteresis + 2), 0, 0);
+                // At the smallest widths the return lane extends beyond the initial east edge.
+                if (!main.InRange(away.x, away.z))
+                {
+                    if (!SelfTest.Check(main.Recycle(1, 0) != null, "loader: bring the return lane into range")) yield break;
+                    yield return () => !Loading.Busy;
+                }
                 foreach (var p in group) WindowTeleport(p, away);
                 yield return WindowTicks(180);
                 // Recycle completion can precede the manager's next pass, which enqueues the split.
