@@ -126,6 +126,7 @@ namespace OpenWorld
                     "player" => SelfTestPlayer.Run(),
                     "windows" => SelfTestScripts.ManyWindows(),
                     "travel" => SelfTestScripts.Travel(),
+                    "trade" => SelfTestScripts.Trade(),
                     "ui" => SelfTestScripts.Ui(),
                     "fidelity" => SelfTestScripts.Fidelity(),
                     "loader" => SelfTestScripts.Loader(),
