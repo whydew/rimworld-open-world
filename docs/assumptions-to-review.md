@@ -92,3 +92,4 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | Performance target | Performance must match vanilla RimWorld with no mods: the same TPS, frame time, memory and save/load time. Every self-test's `[OWTEST] perf` lines are compared against a vanilla baseline. |
 | Harmony bindings | Count each callback and target pair, including the requested test log hook, in all mod modes. The vanilla baseline runs separately. |
 | Quest sites | Run extra generation steps on fresh 5x5 surface areas only. First visit signals map generation. Taking an original stash stack ends the site. Other temporary Sites with an active NoWorldObject listener end on departure. Persistent parents keep their own lifecycle. |
+| Raid entry | Hostile single and grouped walk-ins target 120-140 cells from the colonist nearest the group center, plus vanilla scatter. Rotate blocked rays before falling back. Visitors stay vanilla. |

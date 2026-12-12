@@ -10,3 +10,9 @@ Checked OpportunitySite_ItemStash, Site.ExtraGenStepDefs and vanilla quest timeo
 Vanilla stash ended with its scripted unspecified outcome. Added save/load before pickup and departure handling for temporary no-world-object encounters.
 
 site -NoPerf passed 20 checks with zero errors, including vanilla item stash, save/load, removal and EndedUnknownOutcome. See siteFinal/site.
+
+## Gap 4 | Raid entry
+
+Inspected both vanilla edge walk-in workers and the raid incident pipeline.
+
+raid -NoPerf passed 3 checks, zero errors. The fixture selects an available hostile combat faction because quickstart had no Pirate faction.
