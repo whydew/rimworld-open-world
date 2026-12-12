@@ -25,6 +25,7 @@ namespace OpenWorld
         public static bool NoPerf => GenCommandLine.CommandLineArgPassed("openWorldNoPerf");
         public static int Size => GenCommandLine.TryGetCommandLineArg("openWorldSize", out var s) && int.TryParse(s, out int n) ? n : 750;
         public static int Passed, Failed, Errors;
+        public static volatile bool PatchesReady;
         public static double MapGenSeconds;
         static StreamWriter logWriter;
         static readonly object logLock = new object();
@@ -115,10 +116,11 @@ namespace OpenWorld
         public static void Postfix()
         {
             PerfProbe.OnFrame();
-            if (!SelfTest.Enabled || finished) return;
+            if (!SelfTest.Enabled || finished || !SelfTest.PatchesReady) return;
             if (script == null)
             {
                 SelfTest.Info($"starting mode '{SelfTest.Mode}' size={SelfTest.Size}");
+                PatchBindings.Check(GenCommandLine.TryGetCommandLineArg("openWorldLog", out _));
                 script = (SelfTest.Mode switch
                 {
                     "seam" => SelfTestScripts.Seam(),
