@@ -346,7 +346,19 @@ namespace OpenWorld
         {
             foreach (var p in pawns)
             {
-                GenSpawn.Spawn(p.pawn, from == null ? p.cell : to.LocalCell(from.GlobalCell(p.cell)), to.map); if (p.pawn.drafter != null) p.pawn.drafter.Drafted = p.drafted;
+                var cell = p.cell;
+                if (from != null)
+                {
+                    var gc = from.GlobalCell(p.cell);
+                    int gcx = GlobalGrid.FloorDiv(gc.x, 50), gcz = GlobalGrid.FloorDiv(gc.z, 50);
+                    if (to.Owns(gcx, gcz)) cell = to.LocalCell(gc);
+                    else
+                    {
+                        var anchor = pawns.Select(x => x.pawn).FirstOrDefault(x => x != p.pawn && x.Spawned && x.Map == to.map);
+                        cell = anchor != null ? CellFinder.RandomClosewalkCellNear(anchor.Position, to.map, 4) : to.LocalCell(gc);
+                    }
+                }
+                GenSpawn.Spawn(p.pawn, cell, to.map); if (p.pawn.drafter != null) p.pawn.drafter.Drafted = p.drafted;
                 if (from != null && from != to && from.TryTakeWalkOrder(p.pawn, out var walkTarget, out bool reqDrafted))
                     to.SetWalkOrder(p.pawn, walkTarget, reqDrafted);
                 if (p.area != null && p.pawn.playerSettings != null) p.pawn.playerSettings.AreaRestrictionInPawnCurrentMap = ChunkSnapshot.Twin(p.area, to.map);

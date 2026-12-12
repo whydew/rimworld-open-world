@@ -27,6 +27,22 @@
     <expandingIcon>false</expandingIcon>
     <useDynamicDrawer>false</useDynamicDrawer>
   </WorldObjectDef>
+  <WorldObjectDef>
+    <defName>OpenWorld_Caravan</defName>
+    <label>caravan</label>
+    <description>A group of travelling people.</description>
+    <worldObjectClass>OpenWorld.OpenWorldCaravan</worldObjectClass>
+    <texture>World/WorldObjects/Caravan</texture>
+    <useDynamicDrawer>true</useDynamicDrawer>
+    <expandingIcon>true</expandingIcon>
+    <expandingIconTexture>World/WorldObjects/Expanding/Caravan</expandingIconTexture>
+    <expandingIconPriority>100</expandingIconPriority>
+    <expandMore>true</expandMore>
+    <selectable>true</selectable>
+    <IncidentTargetTags>
+      <li>Caravan</li>
+    </IncidentTargetTags>
+  </WorldObjectDef>
   <TerrainDef>
     <defName>OpenWorld_Void</defName>
     <label>unloaded</label>

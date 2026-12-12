@@ -24,6 +24,12 @@ namespace OpenWorld
             if (!SelfTest.Check(group.Count >= 2, "ui: start group has colonists")) yield break;
             Destinations.Current.Ensure();
             var home = Destinations.Current.Entries.Single(d => d.Landing);
+            bool savedFastTravel = FastTravel.Enabled;
+            SelfTest.Check(!FastTravel.Enabled && MarkerTravel(w) == null && FastTravel.GroupOptions(home).All(o => o.Disabled),
+                "ui: fast travel disabled by default in marker and destination menus");
+            FastTravel.Enabled = true;
+            try
+            {
             SelfTest.Check(group.All(p => !p.GetGizmos().OfType<Command>().Any(g => g.defaultLabel == "Fast travel")), "ui: colonists have no fast travel gizmo");
             SelfTest.Check(MarkerTravel(w) != null, "ui: start group's colonist marker offers fast travel");
             SelfTest.Check(WorldMapUi.HiddenParent(w.map.Parent) && !w.map.Parent.SelectableNow && ExpandableWorldObjectsUtility.HiddenByRules(w.map.Parent),
@@ -263,6 +269,8 @@ namespace OpenWorld
             SelfTest.Check(SelfTest.Errors == 0, $"ui: field edges across wrap seam draw without errors ({SelfTest.Errors})");
 
             CatchUp.Enabled = true;
+            }
+            finally { FastTravel.Enabled = savedFastTravel; }
         }
     }
 }

@@ -52,7 +52,7 @@ namespace OpenWorld
             foreach (var w in windows)
                 foreach (var p in w.map.mapPawns.SpawnedPawnsInFaction(Faction.OfPlayer))
                 {
-                    if (!p.IsColonist) continue;
+                    if (!p.IsColonist || OpenWorldCaravan.IsMember(p)) continue;
                     var c = w.GlobalCell(p.Position);
                     colonists.Add(new Colonist(p, c, Point(c.x + .5f, c.z + .5f), p.LabelShortCap));
                 }
@@ -170,6 +170,7 @@ namespace OpenWorld
         {
             if (e.button == 1)
             {
+                if (!FastTravel.Enabled || Find.WorldSelector.SelectedObjects.Any(o => o is OpenWorldCaravan || o is Caravan)) return;
                 Destination d = null;
                 foreach (var obj in GenWorldUI.WorldObjectsUnderMouse(UI.MousePositionOnUI))
                 {
@@ -190,7 +191,7 @@ namespace OpenWorld
                 if (Base != null && Base.Arrival == site.Arrival)
                 {
                     if (Base.Loaded != null) CameraJumper.TryJump(Base.ViewCell, Base.Loaded.map);
-                    else FastTravel.GroupMenu(Base.Target());
+                    else if (FastTravel.Enabled) FastTravel.GroupMenu(Base.Target());
                 }
                 e.Use(); return;
             }
@@ -205,14 +206,17 @@ namespace OpenWorld
             }
         }
 
-        /// <summary>Clicking a colonist marker: fast travel with its group, or zoom to a colonist.</summary>
+        /// <summary>Clicking a colonist marker: fast travel (if enabled), form caravan, or zoom to a colonist.</summary>
         internal static List<FloatMenuOption> MarkerOptions(List<Pawn> pawns)
         {
             var options = new List<FloatMenuOption>();
-            var windows = pawns.Select(p => p.Map?.GetComponent<Window>()).Where(FastTravel.CanStart).Distinct().ToList();
-            foreach (var w in windows)
-                options.Add(new FloatMenuOption(windows.Count == 1 ? "Fast travel..."
+            var allWindows = pawns.Select(p => p.Map?.GetComponent<Window>()).Where(w => w?.Initialized == true && !w.Idle && !w.Building).Distinct().ToList();
+            foreach (var w in allWindows.Where(FastTravel.CanStart))
+                options.Add(new FloatMenuOption(allWindows.Count == 1 ? "Fast travel..."
                     : "Fast travel with " + string.Join(", ", w.Group.Select(p => p.LabelShortCap)) + "...", () => FastTravel.TargetFrom(w)));
+            foreach (var w in allWindows)
+                options.Add(new FloatMenuOption(allWindows.Count == 1 ? "Form caravan..."
+                    : "Form caravan from " + string.Join(", ", w.Group.Select(p => p.LabelShortCap)) + "...", () => Find.WindowStack.Add(new Dialog_FormCaravan(w.map))));
             foreach (var pawn in pawns)
                 options.Add(new FloatMenuOption("Zoom to " + pawn.LabelShortCap, () => { if (pawn.Spawned) CameraJumper.TryJumpAndSelect(pawn); }));
             return options;

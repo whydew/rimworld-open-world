@@ -212,8 +212,10 @@ namespace OpenWorld
         bool RecycleBlocked(List<IntVec3> leaving, int dx, int dz)
         {
             int east = GlobalGrid.Mod((OriginX + dx + Slots) * 50 - 1, Size), north = GlobalGrid.Mod((OriginZ + dz + Slots) * 50 - 1, Size);
-            return Windows.Anchors(this).Any(p => leaving.Any(c => SlotRect(c.x, c.z).Contains(p.Position))) ||
-                Group.Any(p => p.Position.x == east || p.Position.z == north);
+            // Caravan pack animals travel with the group, so they pin chunks like colonists do.
+            var caravanMembers = OpenWorldCaravan.All.SelectMany(c => c.Members).Where(p => p != null && p.Spawned && p.Map == map);
+            return Windows.Anchors(this).Concat(caravanMembers).Distinct().Any(p => leaving.Any(c => SlotRect(c.x, c.z).Contains(p.Position))) ||
+                Group.Concat(caravanMembers).Any(p => p.Position.x == east || p.Position.z == north);
         }
         IEnumerable<bool> RecycleSteps(int dx, int dz, List<IntVec3> leaving, RecycleInfo info)
         {
@@ -720,6 +722,8 @@ namespace OpenWorld
             Window.SettingSlots = UnityEngine.Mathf.RoundToInt(listing.Slider(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots));
             listing.Label("Sets the area loaded and simulated in new windows. Larger areas cost more memory and CPU time.");
             listing.Gap();
+            listing.CheckboxLabeled("Enable fast travel", ref FastTravel.Enabled, "Opt-in: allow instant fast travel between discovered destinations on the world map.");
+            listing.Gap();
             listing.CheckboxLabeled("Raids on outposts while away", ref AwayEvents.Enabled);
             listing.Label($"Raid chance per day: {AwayEvents.ChancePerDay:P0}");
             AwayEvents.ChancePerDay = listing.Slider(AwayEvents.ChancePerDay, 0, .25f);
@@ -738,6 +742,7 @@ namespace OpenWorld
         {
             Scribe_Values.Look(ref Window.SettingSlots, "windowSlots", Window.DefaultRingSlots);
             Window.SettingSlots = Math.Clamp(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots);
+            Scribe_Values.Look(ref FastTravel.Enabled, "fastTravel", false);
             Scribe_Values.Look(ref AwayEvents.Enabled, "awayRaids", true);
             Scribe_Values.Look(ref AwayEvents.ChancePerDay, "raidChancePerDay", .04f);
             Scribe_Values.Look(ref AwayEvents.BuildingHitChance, "buildingHitChance", .5f);

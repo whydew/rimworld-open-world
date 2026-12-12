@@ -262,15 +262,49 @@ namespace OpenWorld
             { foreach (var step in CloseSteps(to)) yield return step; yield break; }
 
             var current = Find.CurrentMap;
-            var pawns = anchors.OfType<Pawn>().Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
+            var anchorPawns = anchors.OfType<Pawn>().ToList();
+            var transferPawns = new HashSet<Pawn>(anchorPawns);
+            foreach (var p in anchorPawns)
+            {
+                var owc = OpenWorldCaravan.ForPawn(p);
+                if (owc != null)
+                    foreach (var m in owc.Members)
+                        if (m != null && m.Spawned && m.Map == from.map) transferPawns.Add(m);
+            }
             var anchorChunks = anchors.Select(a => Chunk(from, a)).Distinct().ToList();
+            if (!fixedWindow)
+            {
+                foreach (var t in Travellers(from))
+                {
+                    if (transferPawns.Contains(t)) continue;
+                    if (t.roping?.RopedByPawn is Pawn roper && transferPawns.Contains(roper))
+                    { transferPawns.Add(t); continue; }
+                    var tc = Chunk(from, t);
+                    if (anchorChunks.Any(a => Distance(tc, a) <= LinkRange(from.Slots)))
+                    {
+                        var remain = Anchors(from).Except(anchors).Select(a => Chunk(from, a)).ToList();
+                        if (remain.Count == 0 || anchorChunks.Min(a => Distance(tc, a)) <= remain.Min(a => Distance(tc, a)))
+                            transferPawns.Add(t);
+                    }
+                }
+            }
+            var pawns = transferPawns.Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
+            var ropes = transferPawns.Where(p => p.roping?.RopedByPawn is Pawn r && transferPawns.Contains(r))
+                .Select(p => (roper: p.roping.RopedByPawn, ropee: p)).ToList();
             var moveChunks = new List<IntVec3>(anchorChunks);
+            foreach (var p in transferPawns)
+            {
+                var c = Chunk(from, p);
+                if (!moveChunks.Contains(c) && from.Owns(c.x, c.z) && to.InRange(c.x, c.z) &&
+                    !from.Group.Except(transferPawns).Any(other => Chunk(from, other) == c))
+                    moveChunks.Add(c);
+            }
             if (!fixedWindow)
             {
                 var remainChunks = Anchors(from).Except(anchors).Select(a => Chunk(from, a)).ToList();
                 if (remainChunks.Count > 0)
                     foreach (var c in Addresses(from))
-                        if (from.Owns(c.x, c.z) && to.InRange(c.x, c.z) && !anchorChunks.Contains(c) && Safe(from, c))
+                        if (from.Owns(c.x, c.z) && to.InRange(c.x, c.z) && !moveChunks.Contains(c) && Safe(from, c))
                         {
                             int nearTo = anchorChunks.Min(a => Distance(c, a));
                             int nearFrom = remainChunks.Min(a => Distance(c, a));
@@ -279,7 +313,7 @@ namespace OpenWorld
             }
             foreach (var step in Handover.MoveBatchSteps(from, to, moveChunks,
                 beforeSwap: () => { foreach (var p in pawns) Despawn(p.pawn); },
-                afterSwap: () => Spawn(pawns, to, from))) yield return step;
+                afterSwap: () => { Spawn(pawns, to, from); foreach (var (roper, ropee) in ropes) if (roper.Spawned && ropee.Spawned) roper.roping?.RopePawn(ropee); })) yield return step;
 
             foreach (var c in Addresses(to))
                 if (!to.Owns(c.x, c.z) && All.Any(o => o != to && o.Owns(c.x, c.z)))
@@ -398,7 +432,10 @@ namespace OpenWorld
                 yield break;
             }
             bool viewed = Find.CurrentMap == from.map;
-            var pawns = from.Group.Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
+            var travellers = Travellers(from);
+            var pawns = travellers.Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
+            var ropes = travellers.Where(p => p.roping?.RopedByPawn is Pawn r && travellers.Contains(r))
+                .Select(p => (roper: p.roping.RopedByPawn, ropee: p)).ToList();
             var owned = Addresses(from).Where(c => from.Owns(c.x, c.z)).ToList();
             var toHandover = owned.Where(c => to.InRange(c.x, c.z) && !to.Owns(c.x, c.z)).ToList();
             var otherHandovers = new Dictionary<Window, List<IntVec3>>();
@@ -419,7 +456,7 @@ namespace OpenWorld
                     while (s.MoveNext()) { handoverMs += sw.Elapsed.TotalMilliseconds; yield return s.Current; sw.Restart(); }
             using (var s = Handover.MoveBatchSteps(from, to, toHandover, closingFrom: true, extraStoreOnClose: toStore,
                 beforeSwap: () => { foreach (var p in pawns) Despawn(p.pawn); },
-                afterSwap: () => Spawn(pawns, to, from)).GetEnumerator())
+                afterSwap: () => { Spawn(pawns, to, from); foreach (var (roper, ropee) in ropes) if (roper.Spawned && ropee.Spawned) roper.roping?.RopePawn(ropee); }).GetEnumerator())
                 while (s.MoveNext()) { handoverMs += sw.Elapsed.TotalMilliseconds; yield return s.Current; sw.Restart(); }
             if (viewed) { Current.Game.CurrentMap = to.map; if (pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn, CameraJumper.MovementMode.Cut); }
             handoverMs += sw.Elapsed.TotalMilliseconds; yield return true; sw.Restart();
