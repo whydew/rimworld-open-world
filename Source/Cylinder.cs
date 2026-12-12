@@ -6,6 +6,7 @@ using HarmonyLib;
 using Unity.Collections;
 using UnityEngine;
 using Verse;
+using Verse.AI;
 
 namespace OpenWorld
 {
@@ -56,6 +57,9 @@ namespace OpenWorld
             map.reachability.ClearCache();
             Log.Message($"[OpenWorld] map is now a torus (W={Width}, H={Height})");
         }
+
+        /// <summary>Longest path segment drawn on a torus map since the last reset (self-test probe).</summary>
+        public static float LongestPathLine;
 
         public static void Disable(Map map) => maps = maps.Where(m => m != map).ToArray();
 
@@ -304,6 +308,49 @@ namespace OpenWorld
                     if (dz > 1 || dz < -1)
                         __result.z -= Mathf.Sign(dz) * Height * pawn.pather.MovePercentage;
                 }
+            }
+
+            /// <summary>Vanilla joins path nodes with straight lines; a step across the seam would span the whole map.
+            /// Unwrap the path so it runs on past the edge from the pawn, and draw a copy shifted back onto the map
+            /// for the part beyond the seam.</summary>
+            [HarmonyPatch(typeof(PawnPath), nameof(PawnPath.DrawPath))]
+            static class Patch_DrawPathAcrossSeam
+            {
+                static readonly List<Vector3> points = new();
+
+                static bool Prefix(PawnPath __instance, Pawn pathingPawn)
+                {
+                    if (!__instance.Found || __instance.NodesLeftCount <= 0 || !On(pathingPawn?.Map ?? Find.CurrentMap)) return true;
+                    float y = AltitudeLayer.Item.AltitudeFor();
+                    points.Clear();
+                    if (pathingPawn != null) points.Add(pathingPawn.DrawPos);
+                    for (int i = 0; i < __instance.NodesLeftCount; i++) points.Add(__instance.Peek(i).ToVector3Shifted());
+                    float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+                    for (int i = 0; i < points.Count; i++)
+                    {
+                        var p = points[i]; p.y = y;
+                        if (i > 0) p = points[i - 1] + new Vector3(Shortest(p.x - points[i - 1].x, Width), 0, Shortest(p.z - points[i - 1].z, Height));
+                        points[i] = p;
+                        minX = Mathf.Min(minX, p.x); maxX = Mathf.Max(maxX, p.x); minZ = Mathf.Min(minZ, p.z); maxZ = Mathf.Max(maxZ, p.z);
+                    }
+                    int shiftX = minX < 0 ? Width : maxX > Width ? -Width : 0, shiftZ = minZ < 0 ? Height : maxZ > Height ? -Height : 0;
+                    for (int i = 1; i < points.Count; i++)
+                    {
+                        var a = points[i - 1]; var b = points[i];
+                        if ((b - a).sqrMagnitude <= .01f) continue;
+                        LongestPathLine = Mathf.Max(LongestPathLine, (b - a).magnitude);
+                        for (int sx = 0; sx <= 1; sx++)
+                            for (int sz = 0; sz <= 1; sz++)
+                            {
+                                if ((sx == 1 && shiftX == 0) || (sz == 1 && shiftZ == 0)) continue;
+                                var shift = new Vector3(sx * shiftX, 0, sz * shiftZ);
+                                GenDraw.DrawLineBetween(a + shift, b + shift);
+                            }
+                    }
+                    return false;
+                }
+
+                static float Shortest(float d, int size) => d > size / 2f ? d - size : d < -size / 2f ? d + size : d;
             }
         }
     }

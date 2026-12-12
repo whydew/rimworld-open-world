@@ -136,6 +136,24 @@ namespace OpenWorld
                 FloatMenuOptionProvider_DraftedMove.PawnGotoAction(target, pawn, target);
                 SelfTest.Check(pawn.CurJobDef == JobDefOf.Goto && !pawn.CurJob.exitMapOnArrival,
                     $"player: {(north ? "z" : "x")} drafted move creates a walking job without an exit flag");
+                // Vanilla draws a selected pawn's path only with the dev-mode "draw paths" view on.
+                Find.Selector.Select(pawn, false); DebugViewSettings.drawPaths = true;
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Normal;
+                yield return () => pawn.pather.curPath != null;
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; Cylinder.LongestPathLine = 0;
+                yield return Frames(3);
+                SelfTest.Check(Cylinder.LongestPathLine > 0 && Cylinder.LongestPathLine < 2,
+                    $"player: {(north ? "z" : "x")} seam path drawn as short steps (longest {Cylinder.LongestPathLine:F2} cells)");
+                if (!north)
+                {
+                    FollowCam.Toggle();
+                    Find.CameraDriver.SetRootPosAndSize(C(0, 0).ToVector3Shifted(), 30f);
+                    yield return Frames(60);
+                    ScreenshotTaker.TakeNonSteamShot("owtest_seampath"); SelfTest.Info("screenshot owtest_seampath.png");
+                    yield return Frames(20);
+                    FollowCam.Toggle();
+                }
+                DebugViewSettings.drawPaths = false;
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Ultrafast;
                 var timer = Stopwatch.StartNew();
                 bool crossed = false;
