@@ -25,6 +25,7 @@ namespace OpenWorld
     // Only unloaded chunks live here. Loaded things are owned and saved by the map, exactly once.
     public sealed class ChunkStore : GameComponent
     {
+        public List<SiteRecord> Sites = new List<SiteRecord>();
         public HashSet<int> BuiltLandmarks = new HashSet<int>();
         public List<ChunkSnapshot> Snapshots = new List<ChunkSnapshot>();
         public List<FrozenTile> FrozenTiles = new List<FrozenTile>();
@@ -84,10 +85,12 @@ namespace OpenWorld
         public override void ExposeData()
         {
             Scribe_Collections.Look(ref Snapshots, "openWorldChunks", LookMode.Deep);
+            Scribe_Collections.Look(ref Sites, "chunkSites", LookMode.Deep);
             Scribe_Collections.Look(ref BuiltLandmarks, "builtLandmarks", LookMode.Value);
             Scribe_Collections.Look(ref FrozenTiles, "frozenTiles", LookMode.Deep);
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
+                Sites ??= new List<SiteRecord>();
                 BuiltLandmarks ??= new HashSet<int>();
                 FrozenTiles ??= new List<FrozenTile>();
                 frozenLookup = null;
