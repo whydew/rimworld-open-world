@@ -33,4 +33,5 @@ Prove behavior in the running game. "It compiles" is not done.
 ## Rules
 
 - Put scratch files and log dumps under `maintenance/<date>/<task>/` (git-ignored).
+- The mod is published on the Steam Workshop (item `3855041091`, `About/PublishedFileId.txt`). After a change to the mod lands on `main` (merged PR or direct edit), push it to Steam from `main` with `Tools/WorkshopUpload` and a one-line change note; steps are in [docs/steam-workshop.md](docs/steam-workshop.md). If `docs/steam-workshop.bbcode` changed, the upload updates the page text too.
 - Milestone 0 (the wrap-edge test) is throwaway. Don't build features on it until it passes.
