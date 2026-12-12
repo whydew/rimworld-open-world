@@ -41,6 +41,11 @@ namespace OpenWorld
         {
             foreach (var wait in WaitForGame()) yield return wait;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; CatchUp.Enabled = false;
+            bool savedFastTravel = FastTravel.Enabled;
+            SelfTest.Check(!FastTravel.Enabled, "travel: fast travel starts opt-in (disabled by default)");
+            FastTravel.Enabled = true;
+            try
+            {
             Windows.AutoSplit = Windows.AutoMerge = false;
             var w = Find.CurrentMap.GetComponent<Window>(); w.AutoMove = false;
             var group = w.Group.Where(p => p.IsColonistPlayerControlled).ToList();
@@ -166,6 +171,8 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf travel tps={(Find.TickManager.TicksGame - ticks) / timer.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576}");
             SelfTest.Check(SelfTest.Errors == 0, $"travel: zero red errors ({SelfTest.Errors})"); CatchUp.Enabled = true;
+            }
+            finally { FastTravel.Enabled = savedFastTravel; }
         }
     }
 }

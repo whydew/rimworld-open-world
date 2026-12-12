@@ -42,49 +42,39 @@ namespace OpenWorld
             Find.Selector.Select(pawn, false);
             SelfTest.Check(!FollowCam.Enabled, "player: follow camera starts off");
             SelfTest.Check(!pawn.GetGizmos().Any(Caravans.IsFormCommand) && !CaravanFormingUtility.GetGizmos(pawn).Any(),
-                "player: selected colonist has no caravan-forming gizmos");
-            SelfTest.Check(!WorldGizmoUtility.TryGetCaravanGizmo(out var form) && form == null,
-                "player: world Form/Send Caravan button absent");
-            foreach (var settlement in Find.WorldObjects.Settlements)
-                SelfTest.Check(!settlement.GetGizmos().Any(Caravans.IsFormCommand),
-                    $"player: settlement {settlement.ID} has no Form Caravan button");
-            var comp = map.Parent.GetComponent<FormCaravanComp>();
-            SelfTest.Check(comp != null && !comp.CanFormOrReformCaravanNow && !comp.CanReformNow() && !comp.GetGizmos().Any(),
-                "player: form/reform component has no buttons or permission");
+                "player: selected colonist has no idle caravan-forming gizmos");
+            SelfTest.Check(WorldGizmoUtility.TryGetCaravanGizmo(out var form) && form != null,
+                "player: world Form/Send Caravan button present");
             var dialog = new Dialog_FormCaravan(map);
             Find.WindowStack.Add(dialog);
-            SelfTest.Check(!Find.WindowStack.Windows.Contains(dialog), "player: direct Form Caravan dialog entry blocked");
-            var reform = new Dialog_FormCaravan(map, reform: true);
-            Find.WindowStack.Add(reform);
-            SelfTest.Check(!Find.WindowStack.Windows.Contains(reform), "player: direct Reform Caravan dialog entry blocked");
+            // Vanilla opens the dialog straight into route planning, which takes it off the stack.
+            SelfTest.Check(Find.WorldRoutePlanner.FormingCaravan, "player: Form Caravan dialog opens route planning on Open World window");
+            Find.WorldRoutePlanner.Stop();
+            CameraJumper.TryHideWorld(); // route planning switched to the world view; later checks render the map
             SelfTest.Check(!map.exitMapGrid.MapUsesExitGrid &&
                 !map.exitMapGrid.IsExitCell(new IntVec3(0, 0, pawn.Position.z)) &&
                 !map.exitMapGrid.IsExitCell(new IntVec3(pawn.Position.x, 0, 0)), "player: both map edges have no exit cells");
             var context = new FloatMenuContext(new List<Pawn> { pawn }, pawn.DrawPos, map);
             SelfTest.Check(!new FloatMenuOptionProvider_CarryPawnToExit().GetOptionsFor(pawn, context).Any(),
                 "player: carry-to-exit float-menu provider returns no option");
-            var item = ThingMaker.MakeThing(ThingDefOf.Steel);
-            SelfTest.Check(!new FloatMenuOptionProvider_LoadCaravan().GetOptionsFor(item, context).Any(),
-                "player: load-caravan float-menu provider returns no option");
             pawn.ExitMap(true, Rot4.East);
             SelfTest.Check(pawn.Spawned && pawn.Map == map, "player: direct exit-map job cannot despawn pawn");
             CaravanExitMapUtility.ExitMapAndJoinOrCreateCaravan(pawn, Rot4.East);
             SelfTest.Check(pawn.Spawned && pawn.Map == map && !pawn.IsCaravanMember(),
                 "player: direct join/create exit leaves pawn on map");
-            int caravanCount = Find.WorldObjects.Caravans.Count;
+            int vanillaCount = Find.WorldObjects.Caravans.Count;
+            int owCount = OpenWorldCaravan.All.Count();
             var created = CaravanExitMapUtility.ExitMapAndCreateCaravan(new[] { pawn }, Faction.OfPlayer,
                 map.Tile, map.Tile, PlanetTile.Invalid, false);
-            SelfTest.Check(created == null && pawn.Spawned && Find.WorldObjects.Caravans.Count == caravanCount,
-                "player: direct caravan creation has no world or pawn side effects");
+            var owCreated = OpenWorldCaravan.ForPawn(pawn);
+            SelfTest.Check(created == null && owCreated != null && pawn.Spawned && pawn.Map == map &&
+                Find.WorldObjects.Caravans.Count == vanillaCount && OpenWorldCaravan.All.Count() == owCount + 1,
+                "player: caravan creation spawns an OpenWorldCaravan while keeping pawns on the live window");
+            owCreated?.Disband(silent: true);
             var travel = new Caravan { def = WorldObjectDefOf.Caravan, autoJoinable = true };
             travel.SetFaction(Faction.OfPlayer);
             SelfTest.Check(!travel.pather.StartPath(map.Tile, null) && travel.autoJoinable,
-                "player: world travel is rejected before path-start side effects");
-            int lords = map.lordManager.lords.Count;
-            CaravanFormingUtility.StartFormingCaravan(new List<Pawn> { pawn }, new List<Pawn>(), Faction.OfPlayer,
-                new List<TransferableOneWay>(), pawn.Position, pawn.Position, map.Tile, PlanetTile.Invalid);
-            SelfTest.Check(map.lordManager.lords.Count == lords && !pawn.IsFormingCaravan(),
-                "player: direct form-caravan order creates no lord");
+                "player: legacy world-only caravan travel is rejected before path-start side effects");
 
             // These teleports separate one colonist from the rest. Keep the same window and
             // its terrain throughout the drafted movement and camera checks.
