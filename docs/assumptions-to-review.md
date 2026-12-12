@@ -93,3 +93,4 @@ Decisions made without the user (2026-12-09 onward, work continuing unattended).
 | Harmony bindings | Count each callback and target pair, including the requested test log hook, in all mod modes. The vanilla baseline runs separately. |
 | Quest sites | Run extra generation steps on fresh 5x5 surface areas only. First visit signals map generation. Taking an original stash stack ends the site. Other temporary Sites with an active NoWorldObject listener end on departure. Persistent parents keep their own lifecycle. |
 | Raid entry | Hostile single and grouped walk-ins target 120-140 cells from the colonist nearest the group center, plus vanilla scatter. Rotate blocked rays before falling back. Visitors stay vanilla. |
+| Settlement trade | Right-click the marked defender from the discovered town chunk. Free non-slave colonists there pool inventories. Deliver purchases to the negotiator or nearby. No replacement trader or retrofit for previously generated towns. |

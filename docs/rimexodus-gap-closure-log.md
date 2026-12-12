@@ -16,3 +16,10 @@ site -NoPerf passed 20 checks with zero errors, including vanilla item stash, sa
 Inspected both vanilla edge walk-in workers and the raid incident pipeline.
 
 raid -NoPerf passed 3 checks, zero errors. The fixture selects an available hostile combat faction because quickstart had no Pirate faction.
+
+## Gap 1 | Settlement trade
+
+Inspected settlement commands, arrival actions, inventory transfers and trade validation.
+Vanilla ownership checks required a VisitParty-only override. Live purchase passed, then added the trader marker.
+
+trade -NoPerf passed 10 checks with zero errors. Bought one industrial component for 43 silver.
