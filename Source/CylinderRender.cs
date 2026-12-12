@@ -617,30 +617,71 @@ namespace OpenWorld
             static bool Prefix(Map map) => !Cylinder.On(map) && ActiveWindow(map) == null;
         }
 
+        /// <summary>Resolve a raw camera-space map position to global/chunk/local coordinates on the active window or torus.</summary>
+        public static bool TryResolveMouse(Vector3 rawPos, out Window w, out IntVec3 globalCell, out IntVec3 chunk, out bool owned, out Vector3 localPos)
+        {
+            var map = Find.CurrentMap;
+            w = ActiveWindow(map);
+            if (w != null)
+            {
+                if (camMap != w.map) SyncFromLocal(w, Find.Camera.transform.position);
+                int fxFloor = Mathf.FloorToInt(rawPos.x);
+                int fzFloor = Mathf.FloorToInt(rawPos.z);
+                int gx = fxFloor + activeBaseX;
+                int gz = fzFloor + activeBaseZ;
+                globalCell = new IntVec3(gx, 0, gz);
+                chunk = new IntVec3(GlobalGrid.FloorDiv(gx, 50), 0, GlobalGrid.FloorDiv(gz, 50));
+                owned = w.Owns(chunk.x, chunk.z) && !w.Pending.Contains(w.SlotIndex(chunk.x, chunk.z));
+                if (owned)
+                {
+                    var cell = w.LocalCell(globalCell);
+                    float fx = Mathf.Clamp(rawPos.x - fxFloor, 0f, 0.999f);
+                    float fz = Mathf.Clamp(rawPos.z - fzFloor, 0f, 0.999f);
+                    localPos = new Vector3(cell.x + fx, rawPos.y, cell.z + fz);
+                }
+                else
+                {
+                    localPos = new Vector3(-1f, rawPos.y, -1f);
+                }
+                return true;
+            }
+            if (Cylinder.On(map))
+            {
+                globalCell = IntVec3.Invalid;
+                chunk = IntVec3.Invalid;
+                owned = true;
+                float lx = Mathf.Clamp(((rawPos.x % Cylinder.Width) + Cylinder.Width) % Cylinder.Width, 0f, Cylinder.Width - 0.001f);
+                float lz = Mathf.Clamp(((rawPos.z % Cylinder.Height) + Cylinder.Height) % Cylinder.Height, 0f, Cylinder.Height - 0.001f);
+                localPos = new Vector3(lx, rawPos.y, lz);
+                return true;
+            }
+            globalCell = IntVec3.Invalid;
+            chunk = IntVec3.Invalid;
+            owned = false;
+            localPos = rawPos;
+            return false;
+        }
+
+        public static Vector3 LocalMouseMapPosition()
+        {
+            var raw = UI.MouseMapPosition();
+            return TryResolveMouse(raw, out _, out _, out _, out _, out var localPos) ? localPos : raw;
+        }
+
         /// <summary>Clicking on the drawn copy past an interior seam hits the real cell; clicking on AoE2 fog returns Invalid.</summary>
         [HarmonyPatch(typeof(UI), nameof(UI.MouseCell))]
         static class Patch_MouseCell
         {
             static void Postfix(ref IntVec3 __result)
             {
-                var map = Find.CurrentMap;
-                var w = ActiveWindow(map);
+                if (!TryResolveMouse(UI.MouseMapPosition(), out var w, out var globalCell, out _, out bool owned, out var localPos))
+                    return;
                 if (w != null)
                 {
-                    if (camMap != w.map) SyncFromLocal(w, Find.Camera.transform.position);
-                    var pos = UI.MouseMapPosition();
-                    int gx = Mathf.FloorToInt(pos.x) + activeBaseX;
-                    int gz = Mathf.FloorToInt(pos.z) + activeBaseZ;
-                    int cx = GlobalGrid.FloorDiv(gx, 50), cz = GlobalGrid.FloorDiv(gz, 50);
-                    if (!w.Owns(cx, cz) || w.Pending.Contains(w.SlotIndex(cx, cz)))
-                    {
-                        __result = IntVec3.Invalid;
-                        return;
-                    }
-                    __result = w.LocalCell(new IntVec3(gx, 0, gz));
+                    __result = owned ? w.LocalCell(globalCell) : IntVec3.Invalid;
                     return;
                 }
-                if (Cylinder.On(map)) __result = Cylinder.Wrap(__result);
+                __result = IntVec3.FromVector3(localPos);
             }
         }
     }

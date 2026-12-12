@@ -90,7 +90,11 @@ namespace OpenWorld
             // its terrain throughout the drafted movement and camera checks.
             bool split = Windows.AutoSplit, move = window.AutoMove;
             Windows.AutoSplit = window.AutoMove = false;
-            try { foreach (var wait in WalkSeams(pawn, window)) yield return wait; }
+            try
+            {
+                foreach (var wait in WalkSeams(pawn, window)) yield return wait;
+                foreach (var wait in DraftedClickMoveChecks(pawn, window)) yield return wait;
+            }
             finally { Windows.AutoSplit = split; window.AutoMove = move; }
         }
 
@@ -209,6 +213,136 @@ namespace OpenWorld
             CylinderRender.GetGlobalViewCenter(window, out float gx, out float gz);
             SelfTest.Check(gx > (window.OriginX + window.Slots) * 50 + 10 && BorderFogDrawer.LastOpaqueQuads > 0,
                 $"player: camera pans past border into opaque grey fog without wrapping (gx={gx:F1}, opaqueQuads={BorderFogDrawer.LastOpaqueQuads})");
+        }
+
+        static IEnumerable<Func<bool>> DraftedClickMoveChecks(Pawn pawn, Window window)
+        {
+            var map = window.map;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            FollowCam.Enabled = false;
+
+            // 1. Drafted right-click resolution across the x=0/Size interior seam when raw camera coords exceed map bounds.
+            if (window.EastEdge == window.Size - 1)
+            {
+                window.Recycle(-1, 0);
+                yield return () => !Loading.Busy;
+            }
+            int seamX = GlobalGrid.FloorDiv((window.OriginX + window.Slots - 1) * 50, window.Size) * window.Size;
+            int midZ = window.Center.z * 50 + 25;
+            for (int dx = -6; dx <= 6; dx++)
+                for (int dz = -3; dz <= 3; dz++)
+                {
+                    var c = window.LocalCell(new IntVec3(seamX + dx, 0, midZ + dz));
+                    foreach (var t in c.GetThingList(map).Where(t => !(t is Pawn)).ToList()) t.Destroy(DestroyMode.Vanish);
+                    map.terrainGrid.SetTerrain(c, TerrainDefOf.Soil);
+                    map.roofGrid.SetRoof(c, null);
+                    map.fogGrid.Unfog(c);
+                }
+            map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+
+            pawn.drafter.Drafted = true;
+            pawn.jobs.StopAll();
+            pawn.Position = window.LocalCell(new IntVec3(seamX - 4, 0, midZ));
+            pawn.Notify_Teleported();
+
+            CylinderRender.JumpCameraGlobal(window, seamX - 4.5, midZ + 0.5);
+            yield return Frames(3);
+            CylinderRender.GetActiveBase(window, out int baseX, out int baseZ);
+            var rawAcrossSeam = new Vector3((seamX + 2.5f) - baseX, 0f, (midZ + 0.5f) - baseZ);
+            bool resolved = CylinderRender.TryResolveMouse(rawAcrossSeam, out _, out _, out _, out bool owned, out var localAcrossSeam);
+            var options = FloatMenuMakerMap.GetOptions(new List<Pawn> { pawn }, localAcrossSeam, out var ctx);
+            var expectedCell = window.LocalCell(new IntVec3(seamX + 2, 0, midZ));
+            SelfTest.Check(!rawAcrossSeam.InBounds(map) && resolved && owned && localAcrossSeam.InBounds(map) &&
+                ctx?.ClickedCell == expectedCell && options.Any(o => o.isGoto && !o.Disabled),
+                $"player: drafted right-click resolves across x seam (raw={rawAcrossSeam.x:F1}, local={localAcrossSeam.x:F1})");
+
+            // 2. MultiPawnGotoController interpolates across the seam instead of across the whole map.
+            var crew = map.mapPawns.FreeColonistsSpawned.Take(2).ToList();
+            if (crew.Count >= 2)
+            {
+                var p2 = crew[1];
+                p2.drafter.Drafted = true;
+                p2.jobs.StopAll();
+                p2.Position = window.LocalCell(new IntVec3(seamX - 3, 0, midZ + 1));
+                p2.Notify_Teleported();
+                var mc = Find.Selector.gotoController;
+                mc.StartInteraction(window.LocalCell(new IntVec3(seamX - 2, 0, midZ)));
+                mc.AddPawn(pawn);
+                mc.AddPawn(p2);
+                HarmonyLib.Traverse.Create(mc).Field("end").SetValue(window.LocalCell(new IntVec3(seamX + 2, 0, midZ)));
+                mc.RecomputeDestinations();
+                var dests = HarmonyLib.Traverse.Create(mc).Field<List<IntVec3>>("dests").Value;
+                int localSeamX = window.LocalCell(new IntVec3(seamX, 0, midZ)).x;
+                SelfTest.Check(dests.Count == 2 && dests.All(d => d.IsValid && Math.Abs(Cylinder.DeltaX(localSeamX, d.x)) <= 10),
+                    $"player: multi-pawn goto wraps across seam ({string.Join(",", dests)})");
+                mc.Deactivate();
+            }
+
+            // 3. Click-move into a previously discovered (frozen) chunk vs undiscovered chunk.
+            var group = window.Group.Where(p => p.IsColonistPlayerControlled).ToList();
+            int oldWestCx = window.OriginX;
+            var frozenTarget = new IntVec3(oldWestCx * 50 + 25, 0, window.Center.z * 50 + 25);
+            for (int dx = -2; dx <= 2; dx++)
+                for (int dz = -2; dz <= 2; dz++)
+                {
+                    var c = window.LocalCell(frozenTarget + new IntVec3(dx, 0, dz));
+                    foreach (var t in c.GetThingList(map).Where(t => !(t is Pawn)).ToList()) t.Destroy(DestroyMode.Vanish);
+                    map.terrainGrid.SetTerrain(c, TerrainDefOf.Soil);
+                    map.roofGrid.SetRoof(c, null);
+                    map.fogGrid.Unfog(c);
+                }
+            map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            int startCellX = (window.OriginX + 3) * 50 + 25;
+            foreach (var p in group)
+            {
+                p.jobs.StopAll();
+                p.drafter.Drafted = true;
+                p.Position = window.LocalCell(new IntVec3(startCellX, 0, midZ));
+                p.Notify_Teleported();
+            }
+            window.Recycle(1, 0);
+            yield return () => !Loading.Busy;
+
+            int frozenCx = window.OriginX - 1;
+            int frozenCz = window.Center.z;
+            int undiscCx = window.OriginX + window.Slots + 1;
+            SelfTest.Check(!window.Owns(frozenCx, frozenCz) && FrozenChunks.IsDiscovered(window, frozenCx, frozenCz, out _) &&
+                !window.Owns(undiscCx, frozenCz) && !FrozenChunks.IsDiscovered(window, undiscCx, frozenCz, out _),
+                "player: frozen west chunk is discovered and east chunk beyond window is undiscovered");
+            // Undrafting or taking an ordered Goto cancels an active discovered-area walk.
+            SelfTest.Check(window.WalkToGlobal(new[] { pawn }, frozenTarget) && window.Walking && pawn.CurJobDef == JobDefOf.Goto,
+                "player: WalkToGlobal orders drafted pawn toward previously discovered area");
+            pawn.drafter.Drafted = false;
+            SelfTest.Check(!window.Walking, "player: undrafting cancels discovered-area walk");
+            pawn.drafter.Drafted = true;
+            window.WalkToGlobal(new[] { pawn }, frozenTarget);
+            var localStep = window.LocalCell(window.GlobalCell(pawn.Position) + new IntVec3(2, 0, 0));
+            FloatMenuOptionProvider_DraftedMove.PawnGotoAction(localStep, pawn, localStep);
+            SelfTest.Check(!window.Walking, "player: local ordered Goto cancels previous discovered-area walk");
+
+            // Now walk the drafted group into the previously discovered chunk and verify the window recycles to include it.
+            foreach (var p in group) p.drafter.Drafted = true;
+            window.AutoMove = true;
+            window.WalkToGlobal(group, frozenTarget);
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Ultrafast;
+            var walkTimer = Stopwatch.StartNew();
+            yield return () =>
+            {
+                if (Loading.Busy) return false;
+                if (window.Owns(frozenCx, frozenCz) && !window.Walking && group.All(p => !p.pather.Moving)) return true;
+                if (walkTimer.Elapsed.TotalSeconds > 60) return true;
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Ultrafast;
+                return false;
+            };
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            yield return Frames(5);
+            var arrivedDist = group.Min(p =>
+            {
+                var g = window.GlobalCell(p.Position);
+                return Math.Abs(g.x - frozenTarget.x) + Math.Abs(g.z - frozenTarget.z);
+            });
+            SelfTest.Check(window.Owns(frozenCx, frozenCz) && !window.Walking && arrivedDist <= 20,
+                $"player: drafted group walked into previously discovered chunk (owned={window.Owns(frozenCx, frozenCz)}, dist={arrivedDist})");
             SelfTest.Check(SelfTest.Errors == 0, $"player: zero errors ({SelfTest.Errors})");
         }
     }
