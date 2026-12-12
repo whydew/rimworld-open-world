@@ -13,9 +13,11 @@ namespace OpenWorld
     public static class FastTravel
     {
         public const int ThreatRadius = 100;
-        public static List<Destination> Offered { get { Destinations.Current.Ensure(); return Destinations.Current.Entries.Where(d => d.Discovered).ToList(); } }
+        public static bool Enabled;
+        public static List<Destination> Offered { get { if (!Enabled) return new List<Destination>(); Destinations.Current.Ensure(); return Destinations.Current.Entries.Where(d => d.Discovered).ToList(); } }
         public static string Refusal(Window w, Destination d, bool preparing = false)
         {
+            if (!Enabled && !preparing) return "Fast travel is disabled in mod settings.";
             if (Loading.Busy && !preparing) return "A window operation is already in progress.";
             if (w.Idle || !Find.Maps.Contains(w.map) || w.Group.Count == 0) return "This group is no longer available.";
             if (!d.Discovered) return "This destination has not been discovered.";
@@ -52,7 +54,7 @@ namespace OpenWorld
         /// <summary>Whether the world map offers this window's group fast travel.</summary>
         public static bool CanStart(Window w)
         {
-            if (w?.Initialized != true || w.Idle || w.Building) return false;
+            if (!Enabled || w?.Initialized != true || w.Idle || w.Building) return false;
             var pawns = w.map.mapPawns;
             if (pawns.PrisonersOfColonySpawnedCount > 0) return true;
             foreach (var p in pawns.SpawnedPawnsInFaction(Faction.OfPlayer))

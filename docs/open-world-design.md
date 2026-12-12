@@ -6,7 +6,7 @@ A RimWorld 1.7 mod that turns the planet into one continuous, walkable world, li
 
 ## Pillars
 
-1. **The walk is the game.** You can see the horizon and walk to it. There are no caravans and no world-map hops.
+1. **The walk is the game.** You can see the horizon and walk to it. Caravans walk the map too; there are no world-map hops.
 2. **Build without seams.** Walls, rooms, power and fights cross chunk borders like they aren't there.
 3. **The world keeps its shape.** Places you leave are saved as you left them. When you come back, time has passed.
 
@@ -14,7 +14,7 @@ A RimWorld 1.7 mod that turns the planet into one continuous, walkable world, li
 
 - **Requires:** RimWorld 1.7 and Harmony.
 - **Optional:** none planned for v1.
-- **Disabled:** caravans and world-map travel between tiles.
+- **Disabled:** vanilla world-map caravan travel between tiles (caravans walk on the map instead).
 
 ## Glossary
 
@@ -81,9 +81,9 @@ A RimWorld 1.7 mod that turns the planet into one continuous, walkable world, li
 
 ## Player-facing features (v1)
 
-- **Walking only.** Caravans are disabled, and pawns cross chunk borders with no transition.
+- **Walking only.** Pawns cross chunk borders with no transition. Caravans formed with vanilla's Form Caravan dialog stay on the map and auto-walk to their destination, pausing to eat, rest and for caravan events (ambush, demand, meeting), which play out on the live window (2026-12-11).
 - **Follow-cam:** a toggle that keeps the camera on a chosen pawn while travelling.
-- **Fast travel** to discovered settlements and landmarks. This is needed at launch, because walking the whole planet takes hours of real time. Cost and rules are still open (see below).
+- **Fast travel** to discovered settlements and landmarks. Opt-in mod setting, off by default (2026-12-11).
 - **World screen:** the globe, showing explored area, windows, groups and discovered locations.
 
 ## Risks

@@ -135,6 +135,7 @@ namespace OpenWorld
                     "catchup" => SelfTestScripts.Catchup(),
                     "away" => SelfTestScripts.Away(),
                     "droppods" => SelfTestScripts.DropPods(),
+                    "caravan" => SelfTestScripts.Caravan(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
