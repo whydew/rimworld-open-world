@@ -2,7 +2,7 @@
 
 ![Open World preview](About/Preview.png)
 
-Open World is a RimWorld 1.7 mod that turns the whole planet into one continuous world you can walk across. There are no caravans and no world-map hops. Your colonists walk to the horizon, and the land loads around them as they go.
+Open World is a RimWorld 1.7 mod that turns the whole planet into one continuous world you can walk across. There are no world-map caravan hops: your colonists and caravans walk to the horizon, and the land loads around them as they go.
 
 **Status:** this is an early prototype. It was built and tested largely unattended, by automated agents, against scripted in-game tests. Expect rough edges. Save compatibility between versions is not guaranteed.
 
@@ -14,8 +14,9 @@ Open World is a RimWorld 1.7 mod that turns the whole planet into one continuous
 - **Windows follow your colonists.** The loaded area around a group of colonists is a "window": a real map of 11x11 chunks (550x550 cells) by default; the Render distance setting adjusts it from 7 to 19 chunks across. As the group walks, chunks behind it are saved and new chunks ahead of it load. The window recentres when the group is 2 or more chunks off centre.
 - **Places you leave are kept.** A chunk that leaves every window is saved exactly as you left it. When it loads again, time catches up: food rots, plants grow and age, buildings deteriorate, fuel burns, batteries charge or drain, snow builds up or melts, wild plants regrow, and penned animals eat (or starve).
 - **Several groups at once.** A group that walks far enough from the rest gets its own window (4 or more chunks with the default 11-chunk window, 6 with a 15-chunk window). Groups that come back close together merge into one window. Each chunk belongs to exactly one window at a time.
-- **Settlements and landmarks are in the world.** Faction settlements are built into the chunk that holds their tile, the first time that chunk loads. Landmarks (lakes, ruins and other landmark features) are built into a 5x5-chunk area around their tile.
-- **Discovery and fast travel.** Settlements and landmarks become destinations when a colonist comes within 1 chunk of them. Fast travel to a discovered destination is instant and free.
+- **Settlements, landmarks and quest sites are in the world.** Faction settlements are built into the chunk that holds their tile, the first time that chunk loads. Landmarks (lakes, ruins and other landmark features) and surface quest sites are built into a 5x5-chunk area around their tile.
+- **Caravans and settlement trade.** Vanilla's Form caravan dialog starts on-map auto-walking caravans with pack animals, needs/night pauses, and live-map ambushes, demands and meetings. Colonists visiting a discovered settlement on foot can also right-click the marked settlement trader to trade or offer gifts.
+- **Discovery and optional fast travel.** Settlements and landmarks become destinations when a colonist comes within 1 chunk of them. Instant fast travel to discovered destinations can be enabled in mod settings (off by default).
 - **World map.** The world screen tints explored tiles and each window's range, rings discovered destinations, and shows a dot for every colonist at its exact position, plus a house marker for your base. Click a colonist or the base to jump straight to it.
 - **Minimap.** A small map of the current window in the top-right corner shows terrain, your buildings, colonists and visible hostiles. Click or drag it to move the camera.
 - **Chunk loaders.** A small building that keeps the area around it running while your colonists are far away.
@@ -35,9 +36,13 @@ Order colonists to move as usual. The map keeps loading around them in the direc
 
 Keep a group together. A window can only stretch so far. If one colonist walks too far from the others, you see the message "Too far apart: the window can't stretch further". A colonist far enough from the rest (4 or more chunks with the default window size) splits off into a new window after a few seconds.
 
-### Fast travel
+### Caravans and settlement trade
 
-Fast travel starts from the world screen:
+Form a caravan from the world map or a colonist marker's **Form caravan...** menu. Pawns pack locally and stay spawned on the map as an `OpenWorldCaravan` that auto-walks to the target tile or settlement, pausing for meals, sleep, drafts, manual orders, threats and caravan events (ambush, demand, meeting) on the live window. Walking colonists visiting a discovered settlement without a caravan can also right-click the marked defender (`?`) to trade or offer gifts.
+
+### Fast travel (opt-in)
+
+Enable **Enable fast travel** in **Options > Mod settings > Open World** (off by default). When enabled, fast travel starts from the world screen:
 
 1. Open the world screen and click one of your colonist dots.
 2. Pick **Fast travel...**.
@@ -79,8 +84,6 @@ Open the world screen to see:
 
 Toggle **Show window minimap** in the play-settings buttons at the bottom right. Click or drag on the minimap to move the camera.
 
-Caravans are off. The Form caravan buttons are hidden.
-
 ### Raids while away
 
 A saved chunk that holds one of your buildings is an outpost. When an outpost loads again, it may have been raided while you were gone. A raid damages or destroys some buildings and steals some items. It never touches pawns. All raids found in one load are reported in a single "Raided while away" letter.
@@ -92,6 +95,7 @@ Open **Options > Mod settings > Open World**.
 | Setting | Range | Default |
 |---|---|---|
 | Render distance | 350-950 cells across in steps of 50 | 550x550 cells |
+| Enable fast travel | on / off | off |
 | Raids on outposts while away | on / off | on |
 | Raid chance per day | 0-25% | 4% |
 | Building hit chance | 0-100% | 50% |
@@ -123,8 +127,7 @@ Other biomes and machines have not been measured.
 
 **Not done or approximate:**
 
-- **Caravans are disabled.** You travel by walking or fast travel.
-- **Vanilla map-edge events.** Raids, visitors and map exits still use vanilla edge logic. Map-wide lords and quests are not part of a chunk.
+- **Vanilla map-edge events.** Hostile walk-in raids enter from loaded offscreen cells on torus windows, while visitors and non-hostile arrivals still use vanilla edge logic. Quest sites only generate into chunks when their 5x5 area is fresh; ancient complexes and multi-part objectives are only partially covered.
 - **Catch-up is partial.** Weather while away is an average: no storms, fires or game conditions such as cold snaps. Only your animals get hungry; stored colonists and wild animals do not. Power grids that cross a chunk border only lose battery charge. Pregnancy does not progress.
 - **Raids while away are on paper.** There is no fight and there are no corpses. Pawns are never hurt.
 - **Plant density** matches vanilla only on temperate forest, where it was measured. Other biomes may be denser or sparser.

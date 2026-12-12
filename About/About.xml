@@ -7,7 +7,7 @@
   <supportedVersions>
     <li>1.7</li>
   </supportedVersions>
-  <description>The whole planet becomes one continuous world you can walk across. It is split into 50x50 chunks that load around your pawns and are saved as you left them when you walk away. Caravans are disabled; fast travel takes you to settlements and landmarks you have discovered.
+  <description>The whole planet becomes one continuous world you can walk across. It is split into 50x50 chunks that load around your pawns and are saved as you left them when you walk away. Caravans walk the open world and encounter events on the live map; optional fast travel can be enabled in mod settings.
 
 Early prototype: expect rough edges, and save compatibility between versions is not guaranteed. Requires Harmony.</description>
   <modDependencies>
