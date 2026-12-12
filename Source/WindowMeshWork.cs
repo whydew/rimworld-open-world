@@ -21,7 +21,7 @@ namespace OpenWorld
             worstFrameMs = Math.Max(worstFrameMs, frameMs);
             budgetFrame = Time.frameCount; frameMs = 0;
         }
-        static bool Available() { Frame(); return Loading.Flushing || frameMs < 6; }
+        static bool Available() { Frame(); return Loading.Flushing || CylinderRender.CapturingChunk || frameMs < 6; }
         static bool Begin(Section section, out long started)
         {
             started = 0;

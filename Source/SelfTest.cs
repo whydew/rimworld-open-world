@@ -283,14 +283,36 @@ namespace OpenWorld
             foreach (var t in map.listerThings.AllThings.Where(t => scratch.Contains(t.Position)).ToList()) t.Destroy(DestroyMode.Vanish);
             generator.Generate(map, testX, testZ, scratch);
 
-            bool blocked = true;
-            for (int n = 0; n < window.Size; n++)
-                blocked &= !new IntVec3(window.EastEdge, 0, n).Standable(map) && !new IntVec3(n, 0, window.NorthEdge).Standable(map);
-            SelfTest.Check(blocked, "gen: wrap edge is a complete impassable wall column and wall row");
+            SelfTest.Check(window.EdgeWalls.Count == 0 && window.EdgeStashes.Count == 0, "gen: no granite wrap-edge walls or stashes");
+            // Prepare two open pairs across each wrap edge, boxing each edge cell's 3 interior sides so the only
+            // adjacent open exit would be across the wrap edge; verify pathing, regions and fog cannot cross.
+            int westEdge = (window.EastEdge + 1) % window.Size, southEdge = (window.NorthEdge + 1) % window.Size;
+            var eA = new IntVec3(window.EastEdge, 0, window.StartCell.z);
+            var wB = new IntVec3(westEdge, 0, window.StartCell.z);
+            var nA = new IntVec3(window.StartCell.x, 0, window.NorthEdge);
+            var sB = new IntVec3(window.StartCell.x, 0, southEdge);
+            ClearFixture(map, new CellRect(eA.x - 1, eA.z - 1, 2, 3));
+            ClearFixture(map, new CellRect(wB.x, wB.z - 1, 2, 3));
+            ClearFixture(map, new CellRect(nA.x - 1, nA.z - 1, 3, 2));
+            ClearFixture(map, new CellRect(sB.x - 1, sB.z, 3, 2));
+            var ewBox = new List<Thing>();
+            foreach (var d in new[] { new IntVec3(-1, 0, 0), new IntVec3(-1, 0, 1), new IntVec3(-1, 0, -1), new IntVec3(0, 0, 1), new IntVec3(0, 0, -1) })
+                ewBox.Add(GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), eA + d, map));
+            foreach (var d in new[] { new IntVec3(0, 0, 1), new IntVec3(0, 0, -1), new IntVec3(1, 0, 1), new IntVec3(1, 0, -1), new IntVec3(1, 0, 0) })
+                ewBox.Add(GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), nA + new IntVec3(d.z, 0, -d.x), map));
             map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-            SelfTest.Check(!Reach(map, window.StartCell, new IntVec3(window.EastEdge, 0, window.StartCell.z)) &&
-                !Reach(map, window.StartCell, new IntVec3(window.StartCell.x, 0, window.NorthEdge)), "gen: pathing cannot enter either wrap wall");
-            SelfTest.Check(ThingDefOf.Wall.MakeFog, "gen: wrap walls stop the vanilla fog flood predicate");
+            SelfTest.Check(eA.Standable(map) && wB.Standable(map) && !Reach(map, eA, wB) && !RegionsLinked(map, eA, wB),
+                "gen: east-west wrap edge stays open terrain yet blocks pathing and regions invisibly");
+            SelfTest.Check(nA.Standable(map) && sB.Standable(map) && !Reach(map, nA, sB) && !RegionsLinked(map, nA, sB),
+                "gen: north-south wrap edge stays open terrain yet blocks pathing and regions invisibly");
+            map.fogGrid.Refog(new CellRect(wB.x, wB.z, 1, 1));
+            map.fogGrid.Unfog(eA);
+            FloodFillerFog.FloodUnfog(eA, map);
+            SelfTest.Check(map.fogGrid.IsFogged(wB), "gen: flood unfog stops at the invisible wrap edge");
+            foreach (var wall in ewBox) wall.Destroy(DestroyMode.Vanish);
+            foreach (var rect in new[] { new CellRect(eA.x - 1, eA.z - 1, 2, 3), new CellRect(wB.x, wB.z - 1, 2, 3), new CellRect(nA.x - 1, nA.z - 1, 3, 2), new CellRect(sB.x - 1, sB.z, 3, 2) })
+                foreach (var c in rect) map.fogGrid.Unfog(c);
+            map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
 
             yield return Until(() => map.mapPawns.FreeColonistsSpawned.Count > 0);
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
@@ -632,19 +654,15 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             var group = window.Group.Where(p => p.IsColonistPlayerControlled).ToList();
             if (!SelfTest.Check(group.Count >= 2, "chunks: group contains at least two colonists")) yield break;
-            // Check a real wall cell, including exact roof/snow, before the walking scenario.
-            window.RemoveWrapEdge();
+            // Check a real edge cell keeps its contents (no wrap-wall stashing) and survives without EdgeWalls.
+            SelfTest.Check(window.EdgeWalls.Count == 0 && window.EdgeStashes.Count == 0, "chunks: no granite wrap walls or edge stashes");
             var edgeCell = new IntVec3(window.EastEdge, 0, group[0].Position.z);
             ClearFixture(map, new CellRect(edgeCell.x, edgeCell.z, 1, 1));
             var edgeItem = ThingMaker.MakeThing(ThingDefOf.Steel); edgeItem.stackCount = 19;
             GenSpawn.Spawn(edgeItem, edgeCell, map);
             map.roofGrid.SetRoof(edgeCell, RoofDefOf.RoofConstructed); map.snowGrid.SetDepth(edgeCell, .375f);
             ulong edgeHash = ChunkSnapshot.Capture(map, new[] { edgeCell }).ContentHash();
-            window.PlaceWrapEdge();
-            SelfTest.Check(!edgeItem.Spawned && window.EdgeStashes.Any(s => s.Things.Contains(edgeItem)), "chunks: wrap wall stashes rather than destroys real contents");
-            window.RemoveWrapEdge();
-            SelfTest.Check(edgeItem.Spawned && edgeHash == ChunkSnapshot.Capture(map, new[] { edgeCell }).ContentHash(), "chunks: wrap-edge contents, roof and snow restore exactly");
-            window.PlaceWrapEdge();
+            SelfTest.Check(edgeItem.Spawned && edgeHash == ChunkSnapshot.Capture(map, new[] { edgeCell }).ContentHash(), "chunks: wrap-edge cell keeps real contents, roof and snow");
             var global = window.GlobalCell(group[0].Position);
             int markX = GlobalGrid.FloorDiv(global.x, 50) + 2, markZ = GlobalGrid.FloorDiv(global.z, 50);
             var marked = window.SlotRect(markX, markZ); var center = marked.CenterCell;
@@ -689,16 +707,11 @@ namespace OpenWorld
                 SelfTest.Check(!map.reservationManager.ReservationsReadOnly.Any(r => r.Target.HasThing && info.Unloaded.Contains(r.Target.Thing)), "chunks: no reservations on unloaded things");
                 SelfTest.Check(map.mapPawns.AllPawnsSpawned.All(p => p.CurJob == null || new[] { p.CurJob.targetA, p.CurJob.targetB, p.CurJob.targetC }.All(t => !t.HasThing || !info.Unloaded.Contains(t.Thing))), "chunks: no jobs on unloaded things");
                 SelfTest.Check(info.Slots.SelectMany(r => r.Cells).All(c => !c.Walkable(map) || map.regionGrid.GetValidRegionAt(c) != null), "chunks: every walkable recycled cell has a valid region");
-                var edge = Enumerable.Range(0, w.Size).SelectMany(i => new[]
-                    { new IntVec3(w.EastEdge, 0, i), new IntVec3(i, 0, w.NorthEdge) }).ToHashSet();
-                var walls = w.EdgeWalls.Where(t => t.Spawned).Select(t => t.Position).ToHashSet();
-                var unblocked = edge.Where(c => c.Walkable(map)).ToList();
-                var missing = edge.Except(walls).ToList();
-                bool sealedEdge = w.EdgeWalls.Count == edge.Count && missing.Count == 0 && unblocked.Count == 0;
-                if (!sealedEdge)
-                    SelfTest.Info($"chunks: recycle={w.Recycles} walls={w.EdgeWalls.Count} spawned={walls.Count} " +
-                        $"unblocked=[{string.Join(", ", unblocked)}] missing=[{string.Join(", ", missing.Select(c => $"{c} ({string.Join(", ", c.GetThingList(map))})"))}]");
-                SelfTest.Check(sealedEdge, "chunks: wrap edge blocks every edge cell");
+                int west = (w.EastEdge + 1) % w.Size, south = (w.NorthEdge + 1) % w.Size;
+                bool cleanEdge = w.EdgeWalls.Count == 0 && w.EdgeStashes.Count == 0 &&
+                    !RegionsLinked(map, new IntVec3(w.EastEdge, 0, w.Size / 2), new IntVec3(west, 0, w.Size / 2)) &&
+                    !RegionsLinked(map, new IntVec3(w.Size / 2, 0, w.NorthEdge), new IntVec3(w.Size / 2, 0, south));
+                SelfTest.Check(cleanEdge, "chunks: invisible wrap edge blocks region links with zero granite walls");
                 SelfTest.Check(info.Slots.SelectMany(r => r.Cells).Where(c => c.Walkable(map) && !map.fogGrid.IsFogged(c)).All(c => map.regionGrid.GetValidRegionAt(c) != null), "chunks: unfogged recycled ground has valid regions");
             };
             // Recycles are sliced over frames and the map ticks between steps, so compare right after the restore.
@@ -720,6 +733,29 @@ namespace OpenWorld
                 yield return Until(() => { KeepAlive(group); return !window.Walking && !Loading.Busy; });
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 SelfTest.Check(window.Recycles - count >= (direction.Item2 == 0 ? 4 : 2), $"chunks: walked ({direction.Item1},{direction.Item2}) with {window.Recycles - count} recycles");
+                if (direction.Item1 == 1)
+                {
+                    // Marked chunk is unloaded west of the window; verify AoE2 frozen capture & undiscovered opaque grey border.
+                    SelfTest.Check(ChunkStore.Current.TryGetFrozen(markX, markZ, out var frozenJpg) && frozenJpg.Length > 0,
+                        "chunks: unloaded chunk captured a frozen snapshot image");
+                    var westBorder = new IntVec3(window.OriginX * 50, 0, markZ * 50 + 25);
+                    CylinderRender.JumpCameraGlobal(window, westBorder.x, westBorder.z);
+                    Find.CameraDriver.SetRootSize(38f);
+                    yield return Frames(5);
+                    SelfTest.Check(BorderFogDrawer.LastFrozenQuads > 0, $"chunks: west border draws frozen grey-overtone chunks ({BorderFogDrawer.LastFrozenQuads})");
+                    ScreenshotTaker.TakeNonSteamShot("owtest_chunks_border_frozen");
+                    SelfTest.Info("screenshot owtest_chunks_border_frozen.png");
+                    yield return Frames(20);
+                    var eastBorder = new IntVec3((window.OriginX + window.Slots) * 50, 0, markZ * 50 + 25);
+                    CylinderRender.JumpCameraGlobal(window, eastBorder.x, eastBorder.z);
+                    Find.CameraDriver.SetRootSize(38f);
+                    yield return Frames(5);
+                    SelfTest.Check(BorderFogDrawer.LastOpaqueQuads > 0, $"chunks: east border draws opaque grey undiscovered chunks ({BorderFogDrawer.LastOpaqueQuads})");
+                    ScreenshotTaker.TakeNonSteamShot("owtest_chunks_border_undiscovered");
+                    SelfTest.Info("screenshot owtest_chunks_border_undiscovered.png");
+                    yield return Frames(20);
+                    Find.CameraDriver.JumpToCurrentMapLoc(group[0].Position);
+                }
                 if (direction.Item1 == -1) foreach (var wait in Screenshot("chunks_returned", center, 35)) yield return wait;
             }
             SelfTest.Check(wasUnloaded && wasReturned && recycles.Count >= 9, $"chunks: marked chunk unloaded/returned over {recycles.Count} recycles");
@@ -757,8 +793,7 @@ namespace OpenWorld
             var loadedHashes = LoadedHashes(map);
             var storedHashes = StoreHashes();
             string ownership = window.DumpOwnership();
-            var stashHashes = window.EdgeStashes.Select(s => s.ContentHash()).ToList();
-            var edgeIds = window.EdgeWalls.Select(t => t.ThingID).OrderBy(id => id).ToList();
+            int frozenCount = ChunkStore.Current.FrozenTiles.Count;
             var sample = ChunkStore.Current.Snapshots.FirstOrDefault();
             string scratch = System.IO.Path.Combine(LoadedModManager.GetMod<OpenWorldMod>().Content.RootDir, "maintenance", "2026-12-09", "m1-snapshots", "runtime");
             System.IO.Directory.CreateDirectory(scratch);
@@ -779,7 +814,7 @@ namespace OpenWorld
             SelfTest.Check(loadedHashes.SequenceEqual(LoadedHashes(map)), "chunks: all 225 loaded chunk hashes survive save/load");
             SelfTest.Check(storedHashes.SequenceEqual(StoreHashes()), "chunks: snapshot count and every stored hash survive save/load");
             SelfTest.Check(ownership == window.DumpOwnership(), "chunks: origin and ownership table survive save/load");
-            SelfTest.Check(Cylinder.On(map) && stashHashes.SequenceEqual(window.EdgeStashes.Select(s => s.ContentHash())) && edgeIds.SequenceEqual(window.EdgeWalls.Select(t => t.ThingID).OrderBy(id => id)), "chunks: torus, wrap-edge walls and stash survive save/load");
+            SelfTest.Check(Cylinder.On(map) && window.EdgeWalls.Count == 0 && window.EdgeStashes.Count == 0 && ChunkStore.Current.FrozenTiles.Count == frozenCount, "chunks: torus, invisible wrap edge and frozen tiles survive save/load");
             foreach (var wait in Screenshot("chunks_loaded", center, 35)) yield return wait;
             int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
             yield return Until(() => timer.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 10));

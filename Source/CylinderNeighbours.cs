@@ -12,8 +12,22 @@ namespace OpenWorld
     /// <summary>Neighbour arithmetic wraps both axes, scoped to each method's map.</summary>
     public static class CylinderNeighbours
     {
-        public static IntVec3 AddWrap(IntVec3 a, IntVec3 b, Map map) => Cylinder.On(map) ? Cylinder.Wrap(a + b) : a + b;
-        public static IntVec3 SubWrap(IntVec3 a, IntVec3 b, Map map) => Cylinder.On(map) ? Cylinder.Wrap(a - b) : a - b;
+        public static IntVec3 AddWrap(IntVec3 a, IntVec3 b, Map map)
+        {
+            if (!Cylinder.On(map)) return a + b;
+            if (a.InBounds(map) && Math.Abs(b.x) < map.Size.x / 2 && Math.Abs(b.z) < map.Size.z / 2)
+                return Cylinder.Step(a, b, map);
+            if (b.InBounds(map) && Math.Abs(a.x) < map.Size.x / 2 && Math.Abs(a.z) < map.Size.z / 2)
+                return Cylinder.Step(b, a, map);
+            return Cylinder.Wrap(a + b);
+        }
+        public static IntVec3 SubWrap(IntVec3 a, IntVec3 b, Map map)
+        {
+            if (!Cylinder.On(map)) return a - b;
+            if (a.InBounds(map) && Math.Abs(b.x) < map.Size.x / 2 && Math.Abs(b.z) < map.Size.z / 2)
+                return Cylinder.Step(a, -b, map);
+            return Cylinder.Wrap(a - b);
+        }
 
         [HarmonyPatch]
         static class Patch_WrapCellArithmetic
@@ -75,7 +89,7 @@ namespace OpenWorld
         {
             static void Postfix(Thing t, ref IEnumerable<IntVec3> __result)
             {
-                if (Cylinder.On(t.MapHeld)) __result = __result.Select(Cylinder.Wrap);
+                if (Cylinder.On(t.MapHeld)) __result = __result.Select(c => Cylinder.Step(t.Position, c - t.Position, t.MapHeld));
             }
         }
 
@@ -91,7 +105,7 @@ namespace OpenWorld
 
             static void Prefix(ref IntVec3 c, Thing parent)
             {
-                if (parent.Spawned && Cylinder.On(parent.Map)) c = Cylinder.Wrap(c);
+                if (parent.Spawned && Cylinder.On(parent.Map)) c = Cylinder.Step(parent.Position, c - parent.Position, parent.Map);
             }
         }
 
@@ -113,7 +127,7 @@ namespace OpenWorld
                 for (int i = 0; i < count; i++)
                 {
                     var offset = GenRadial.RadialPattern[i];
-                    var c = Cylinder.Wrap(center + offset);
+                    var c = Cylinder.Step(center, offset, map);
                     if (!c.InBounds(map)) continue;
                     float d = offset.LengthHorizontalSquared;
                     if (Math.Abs(d - dist) > 0.0001f)
@@ -152,8 +166,9 @@ namespace OpenWorld
             foreach (var c in cells)
             {
                 if (c.InBounds(map)) { yield return c; continue; }
-                var w = Cylinder.Wrap(c);
-                if (Verse.GridsUtility.GetRegion(w, map)?.Room != room) yield return w;
+                var origin = new IntVec3(UnityEngine.Mathf.Clamp(c.x, 0, map.Size.x - 1), 0, UnityEngine.Mathf.Clamp(c.z, 0, map.Size.z - 1));
+                var w = Cylinder.Step(origin, c - origin, map);
+                if (w.InBounds(map) && Verse.GridsUtility.GetRegion(w, map)?.Room != room) yield return w;
             }
         }
     }

@@ -34,9 +34,7 @@ namespace OpenWorld
                 if (!Enabled || !Cylinder.On(Find.CurrentMap)) return;
                 var pawn = Find.Selector.SelectedObjects.OfType<Pawn>().FirstOrDefault();
                 if (pawn == null || !pawn.Spawned || pawn.Map != Find.CurrentMap) return;
-                var pos = pawn.DrawPos;
-                ___rootPos.x = CylinderRender.ClampCameraX(pos.x, 0, 0);
-                ___rootPos.z = CylinderRender.ClampCameraZ(pos.z, 0, 0);
+                CylinderRender.SnapCameraToPawn(pawn, ref ___rootPos);
                 ___velocity = Vector3.zero;
             }
         }

@@ -25,12 +25,12 @@ namespace OpenWorld
                     if (thing is Pawn pawn) pawn.mindState.Active = true;
                 foreach (var d in GenAdj.CardinalDirections)
                 {
-                    var next = torus ? Cylinder.Wrap(c + d) : c + d;
+                    var next = torus ? Cylinder.Step(c, d, map) : c + d;
                     if (Pass(next) && visited.Add(next)) queue.Enqueue(next);
                 }
                 foreach (var d in GenAdj.AdjacentCells)
                 {
-                    var next = torus ? Cylinder.Wrap(c + d) : c + d;
+                    var next = torus ? Cylinder.Step(c, d, map) : c + d;
                     if (next.InBounds(map) && map.fogGrid.IsFogged(next) && next.GetEdifice(map)?.def.MakeFog == true)
                         map.fogGrid.Unfog(next);
                 }

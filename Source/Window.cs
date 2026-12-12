@@ -82,8 +82,11 @@ namespace OpenWorld
                 var w = map.GetComponent<Window>(); var cell = __instance.nextCell;
                 if (!w.Initialized || !cell.InBounds(map)) return true;
                 int slot = cell.z / 50 * w.Slots + cell.x / 50;
+                int dx = Cylinder.On(map) ? Cylinder.DeltaX(___pawn.Position.x, cell.x) : cell.x - ___pawn.Position.x;
+                int dz = Cylinder.On(map) ? Cylinder.DeltaZ(___pawn.Position.z, cell.z) : cell.z - ___pawn.Position.z;
                 if ((w.Owned.Count == 0 || w.Owned[slot]) && !w.Pending.Contains(slot) &&
-                    cell.GetTerrain(map).defName != "OpenWorld_Void") return true;
+                    cell.GetTerrain(map).defName != "OpenWorld_Void" &&
+                    !Cylinder.CrossesWrapEdge(map, ___pawn.Position, new IntVec3(dx, 0, dz))) return true;
                 if (SelfTest.Enabled)
                     Log.Message($"[OWTEST] blockedEntry pawn={___pawn.ThingID} map={map.uniqueID} cell={cell} chunk=({w.ChunkX[slot]},{w.ChunkZ[slot]}) pending={w.Pending.Contains(slot)}");
                 __instance.ResetToCurrentPosition();
@@ -176,11 +179,11 @@ namespace OpenWorld
                     {
                         var snapshot = ChunkStore.Current.Take(old.x, old.z);
                         if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick); SetOwned(old.x, old.z, true); }
-                        Pending.Remove(SlotIndex(old.x, old.z)); SealEdge(new[] { SlotIndex(old.x, old.z) });
+                        Pending.Remove(SlotIndex(old.x, old.z));
                         map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                         yield return true;
                     }
-                    PlaceWrapEdge(); map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); WarnSpread(); yield break;
+                    Cylinder.RefreshWrapEdge(this, EastEdge, NorthEdge); map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); WarnSpread(); yield break;
                 }
                 timer.Restart();
                 var rect = SlotRect(address.x, address.z); info.Slots.Add(rect);
@@ -192,13 +195,11 @@ namespace OpenWorld
                     { FinishStep(); yield return step; timer.Restart(); }
                     continue;
                 }
-                double phase = timer.Elapsed.TotalMilliseconds;
-                var lifted = LiftEdge(new[] { SlotIndex(address.x, address.z) });
-                info.EdgeRemoveMs += timer.Elapsed.TotalMilliseconds - phase;
                 Pending.Add(SlotIndex(address.x, address.z));
                 if (Owns(address.x, address.z))
                 {
-                    phase = timer.Elapsed.TotalMilliseconds;
+                    double phase = timer.Elapsed.TotalMilliseconds;
+                    FrozenChunks.Capture(this, address.x, address.z, rect);
                     var snapshot = ChunkSnapshot.Capture(map, rect.Cells);
                     info.CaptureMs += timer.Elapsed.TotalMilliseconds - phase;
                     ChunkSnapshot.UnloadMany(map, new[] { snapshot });
@@ -208,9 +209,9 @@ namespace OpenWorld
                     info.UnloadMs += timer.Elapsed.TotalMilliseconds - phase;
                 }
                 MakeForeign(address.x, address.z);
-                SealEdge(lifted); phase = timer.Elapsed.TotalMilliseconds;
+                double regStart = timer.Elapsed.TotalMilliseconds;
                 map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-                info.RegionsMs += timer.Elapsed.TotalMilliseconds - phase;
+                info.RegionsMs += timer.Elapsed.TotalMilliseconds - regStart;
                 FinishStep(); yield return true;
             }
             // The next edge can acquire a pawn after the last leaving step. Restore the old strip if so.
@@ -220,30 +221,24 @@ namespace OpenWorld
                 {
                     var snapshot = ChunkStore.Current.Take(old.x, old.z);
                     if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick); SetOwned(old.x, old.z, true); }
-                    Pending.Remove(SlotIndex(old.x, old.z)); SealEdge(new[] { SlotIndex(old.x, old.z) });
+                    Pending.Remove(SlotIndex(old.x, old.z));
                     map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return true;
                 }
+                Cylinder.RefreshWrapEdge(this, EastEdge, NorthEdge);
                 WarnSpread(); yield break;
             }
-            // Move the edge lines one slot per step. Every old or new edge cell outside the pending strip borders it,
-            // and the pending strip is void, so a half-moved edge never opens a path across the wrap.
+            // Move the invisible wrap boundary onto the void leaving strip; the pending strip stays void until FillSlot.
+            int oldEast = EastEdge, oldNorth = NorthEdge;
             OriginX += dx; OriginZ += dz;
             foreach (var address in leaving)
             {
                 int i = SlotIndex(address.x, address.z); ChunkX[i] = address.x + dx * Slots; ChunkZ[i] = address.z + dz * Slots;
             }
-            var moved = EdgeSlots.Where((slot, n) => !new HashSet<IntVec3>(EdgeStashes[n].Cells).SetEquals(EdgeCells(slot))).ToList();
-            var unsealed = Enumerable.Range(0, Slots * Slots).Where(slot => !Pending.Contains(slot) && !EdgeSlots.Contains(slot) && EdgeCells(slot).Any());
-            foreach (int slot in moved.Concat(unsealed).Distinct().ToList())
-            {
-                timer.Restart();
-                var lifted = EdgeSlots.Contains(slot) ? LiftEdge(new[] { slot }) : new List<int> { slot };
-                info.EdgeRemoveMs += timer.Elapsed.TotalMilliseconds;
-                double edgeStart = timer.Elapsed.TotalMilliseconds; SealEdge(lifted); info.EdgePlaceMs += timer.Elapsed.TotalMilliseconds - edgeStart;
-                double regions = timer.Elapsed.TotalMilliseconds; map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-                info.RegionsMs += timer.Elapsed.TotalMilliseconds - regions;
-                FinishStep(); yield return true;
-            }
+            timer.Restart();
+            Cylinder.RefreshWrapEdge(this, oldEast, oldNorth);
+            map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            info.RegionsMs += timer.Elapsed.TotalMilliseconds;
+            FinishStep(); yield return true;
             timer.Restart(); Windows.FollowTile(this); FinishStep(); yield return true;
             foreach (var address in leaving)
             {
@@ -346,7 +341,6 @@ namespace OpenWorld
                 }
             }
             Windows.FollowTile(this);
-            PlaceWrapEdge();
             MapGenerator.PlayerStartSpot = StartCell;
             Initialized = true;
             // Enable before vanilla start/fog steps rebuild regions and reveal the arrival area.
@@ -403,38 +397,15 @@ namespace OpenWorld
                 .Distinct().Where(EdgeSlots.Contains).ToList();
             return slots.Count == 0 ? slots : LiftEdge(slots);
         }
-        public void SealEdge(IEnumerable<int> slots)
-        {
-            foreach (var step in SealEdgeSteps(slots)) { }
-        }
-        // Staged callers keep the map suspended until all walls and regions are ready.
-        public IEnumerable<string> SealEdgeSteps(IEnumerable<int> slots)
-        {
-            if (Fixed) yield break;
-            foreach (int slot in slots.Distinct())
-            {
-                if (Pending.Contains(slot) || EdgeSlots.Contains(slot)) continue;
-                var cells = EdgeCells(slot).ToList(); if (cells.Count == 0) continue;
-                var stash = ChunkSnapshot.Capture(map, cells, intersecting: true);
-                yield return "edgeCapture";
-                stash.Unload(map);
-                yield return "edgeUnload";
-                EdgeSlots.Add(slot); EdgeStashes.Add(stash);
-                for (int start = 0; start < cells.Count; start += 16)
-                {
-                    using (new SnapshotScope())
-                        for (int n = start; n < Math.Min(start + 16, cells.Count); n++)
-                            EdgeWalls.Add(GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), cells[n], map));
-                    yield return "edgeWalls";
-                }
-            }
-        }
+        public void SealEdge(IEnumerable<int> slots) { }
+        public IEnumerable<string> SealEdgeSteps(IEnumerable<int> slots) { yield break; }
         public void RemoveWrapEdge() => LiftEdge(EdgeSlots.ToList());
-        public void PlaceWrapEdge() => SealEdge(Enumerable.Range(0, Slots * Slots));
+        public void PlaceWrapEdge() { }
         public override void FinalizeInit()
         {
             if (Initialized)
             {
+                if (EdgeWalls.Count > 0 || EdgeStashes.Count > 0) RemoveWrapEdge();
                 if (!Fixed) Cylinder.Enable(map);
                 if (savedSnow != null)
                 {
