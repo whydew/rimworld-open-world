@@ -42,7 +42,7 @@ Keep a group together. A window can only stretch so far. If one colonist walks t
 
 ### Caravans and settlement trade
 
-Form a caravan from the world map or a colonist marker's **Form caravan...** menu. Pawns pack locally and stay spawned on the map as an `OpenWorldCaravan` that auto-walks to the target tile or settlement, pausing for meals, sleep, drafts, manual orders, threats and caravan events (ambush, demand, meeting) on the live window. Walking colonists visiting a discovered settlement without a caravan can also right-click the marked defender (`?`) to trade or offer gifts.
+Form a caravan from the world map or a colonist marker's **Form caravan...** menu. Pawns pack locally and stay spawned on the map as an `OpenWorldCaravan` that auto-walks to the target tile or settlement, pausing for meals, sleep, drafts, manual orders, threats and caravan events (ambush, demand, meeting) on the live window. The destination picker and the caravan's inspect pane show roughly how long the trip takes, based on the slowest walker and night rest at first, then on the caravan's measured pace. Walking colonists visiting a discovered settlement without a caravan can also right-click the marked defender (`?`) to trade or offer gifts.
 
 ### Fast travel (opt-in)
 
