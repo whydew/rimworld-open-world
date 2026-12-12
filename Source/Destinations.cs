@@ -14,11 +14,13 @@ namespace OpenWorld
         public IntVec3 Chunk;
         public int Tile;
         public Settlement Settlement;
+        public int TraderId = -1;
         public bool Discovered, Landing;
         public IntVec3 Arrival => Settlement == null ? Chunk : Chunk + new IntVec3(0, 0, GlobalGrid.Current.IsPolar(Chunk.z - 1) ? 1 : -1);
         public void ExposeData()
         {
             Scribe_Values.Look(ref Name, "name"); Scribe_Values.Look(ref Chunk, "chunk"); Scribe_Values.Look(ref Tile, "tile");
+            Scribe_Values.Look(ref TraderId, "traderId", -1);
             Scribe_References.Look(ref Settlement, "settlement"); Scribe_Values.Look(ref Discovered, "discovered"); Scribe_Values.Look(ref Landing, "landing");
         }
     }
