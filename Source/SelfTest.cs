@@ -130,6 +130,7 @@ namespace OpenWorld
                     "fidelity" => SelfTestScripts.Fidelity(),
                     "loader" => SelfTestScripts.Loader(),
                     "chunks" => SelfTestScripts.Chunks(),
+                    "stream" => SelfTestScripts.Stream(),
                     "recycle" => SelfTestScripts.RecyclePerf(),
                     "catchup" => SelfTestScripts.Catchup(),
                     "away" => SelfTestScripts.Away(),
@@ -1071,6 +1072,38 @@ namespace OpenWorld
             foreach (var section in expected) section.dirtyFlags |= flags;
         }
 
+        static HashSet<Section> StripSections(Map map, Window.RecycleInfo info)
+        {
+            var sections = new HashSet<Section>();
+            foreach (var rect in info.Slots)
+                for (int x = rect.minX / Section.Size; x <= rect.maxX / Section.Size; x++)
+                    for (int z = rect.minZ / Section.Size; z <= rect.maxZ / Section.Size; z++)
+                        sections.Add(map.mapDrawer.SectionAt(new IntVec3(x * Section.Size, 0, z * Section.Size)));
+            return sections;
+        }
+
+        // Replay the same invalidation on already loaded terrain. Time only successful
+        // vanilla mesh updates, excluding loading, frame waits and budget deferrals.
+        static IEnumerable<Func<bool>> ReplayMeshes(HashSet<Section> sections)
+        {
+            ulong flags = (ulong)MapMeshFlagDefOf.Terrain | (ulong)MapMeshFlagDefOf.FogOfWar | (ulong)MapMeshFlagDefOf.Things;
+            double workMs = 0, cleanMs = 0;
+            int count = 0;
+            foreach (var section in sections)
+            {
+                if (!WindowMeshes.Available()) yield return WindowMeshes.Available;
+                section.dirtyFlags |= flags;
+                long start = Stopwatch.GetTimestamp();
+                if (section.TryUpdate(section.CellRect)) count++;
+                workMs += Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                long clean = Stopwatch.GetTimestamp();
+                section.TryUpdate(section.CellRect);
+                cleanMs += Stopwatch.GetElapsedTime(clean).TotalMilliseconds;
+            }
+            SelfTest.Info($"perf meshReplay sections={count} dirtyMs={workMs:F2} cleanMs={cleanMs:F3}");
+            SelfTest.Check(count == sections.Count && count > 0, "recycle: every incoming section rebuilt in the mesh replay");
+        }
+
         // Force three recycles onto new ground and three back onto snapshots on each axis.
         public static IEnumerable<Func<bool>> RecyclePerf()
         {
@@ -1082,19 +1115,29 @@ namespace OpenWorld
             SelfTest.Check(window.Size == SelfTest.Size && window.Size == map.Size.x, $"recycle: requested width {SelfTest.Size} loaded as {window.Size}");
             SelfTest.Info($"recycle: biome={map.Biome.defName} thingsPerChunk={map.listerThings.AllThings.Count / (float)(window.Slots * window.Slots):F1}");
             var all = new List<Window.RecycleInfo>();
+            int freshReady = 0, freshSections = 0;
             SelfTest.Check(FogFrontier(map) == 0, $"recycle: start window has no fog frontier ({FogFrontier(map)})");
             CheckSlotMeshes(map, window.SlotRect(1, 1));
             CheckSlotMeshes(map, window.SlotRect(0, 0));
             foreach (var (dx, dz) in new[] { (1, 0), (1, 0), (1, 0), (-1, 0), (-1, 0), (-1, 0), (0, 1), (0, 1), (0, 1), (0, -1), (0, -1), (0, -1) })
             {
                 Array.Clear(BatchRemoval.PhaseMs, 0, BatchRemoval.PhaseMs.Length); Array.Clear(BatchRemoval.ListMs, 0, 5); Array.Clear(BatchRemoval.ListEntries, 0, 5); BatchRemoval.Passes = 0;
+                var elapsed = Stopwatch.StartNew();
                 int drawsBefore = WindowCreation.SuspendedDraws;
                 var info = window.Recycle(dx, dz);
                 if (!SelfTest.Check(info != null, $"recycle: forced dx={dx} dz={dz}")) yield break;
                 var frameMs = new List<double>();
                 yield return () => { frameMs.Add(Time.unscaledDeltaTime * 1000.0); return !Loading.Busy; };
+                double loadedMs = elapsed.Elapsed.TotalMilliseconds;
+                // Offscreen sections may already have consumed their flags without updating their layers.
+                var sections = StripSections(map, info);
+                int pending = sections.Count(WindowMeshes.Dirty);
+                if (info.GeneratedCells > 0) { freshReady += sections.Count - pending; freshSections += sections.Count; }
+                if (pending > 0)
+                    yield return () => { frameMs.Add(Time.unscaledDeltaTime * 1000.0); return !sections.Any(WindowMeshes.Dirty); };
+                double readyMs = pending == 0 ? loadedMs : elapsed.Elapsed.TotalMilliseconds;
                 frameMs.Sort();
-                SelfTest.Info($"perf recycleFrames dx={dx} dz={dz} frames={frameMs.Count} p50={frameMs[frameMs.Count / 2]:F1} p90={frameMs[frameMs.Count * 9 / 10]:F1} worst={frameMs[^1]:F1} over33={frameMs.Count(f => f > 33.4)}");
+                SelfTest.Info($"perf recycleFrames wallMs={readyMs:F1} dx={dx} dz={dz} loadedMs={loadedMs:F1} pending={pending}/{sections.Count} generated={info.GeneratedCells} frames={frameMs.Count} p50={frameMs[frameMs.Count / 2]:F1} p90={frameMs[frameMs.Count * 9 / 10]:F1} worst={frameMs[^1]:F1} over33={frameMs.Count(f => f > 33.4)}");
                 int frontier = FogFrontier(map);
                 SelfTest.Check(frontier == 0, $"recycle: dx={dx} dz={dz} revealed every walkable cell next to revealed ground (frontier={frontier})");
                 SelfTest.Check(WindowCreation.SuspendedDraws > drawsBefore, $"recycle: map drawn while slots loaded ({WindowCreation.SuspendedDraws - drawsBefore} frames)");
@@ -1102,8 +1145,11 @@ namespace OpenWorld
                 SelfTest.CheckTiming(info.WorstStepMs <= 351, $"recycle: worst step {info.WorstStepMs:F1} ms <= 351 ms");
                 SelfTest.Info($"perf recyclePerf dx={dx} dz={dz} totalMs={info.TotalMs:F0} unloadMs={info.UnloadMs:F0} unloaded={info.Unloaded.Count} listScanMs={BatchRemoval.PhaseMs[0]:F0} despawnMs={BatchRemoval.PhaseMs[1]:F0} passes={BatchRemoval.Passes} listMs(spawned,draw,def,group,haul)={string.Join("/", BatchRemoval.ListMs.Select(v => v.ToString("F0")))} entriesK={string.Join("/", BatchRemoval.ListEntries.Select(v => (v / 1000).ToString()))}");
                 all.Add(info);
+                if (info.GeneratedCells > 0)
+                    foreach (var wait in ReplayMeshes(sections)) yield return wait;
                 yield return Frames(5);
             }
+            SelfTest.Check(freshReady > 0, $"recycle: {freshReady}/{freshSections} fresh sections ready by load completion");
             int generated = all.Sum(r => r.GeneratedCells), steps = all.Sum(r => r.GenerationSteps);
             const int area = GlobalGrid.ChunkSize * GlobalGrid.ChunkSize;
             const int stepsPerChunk = (area + Loading.CellsPerStep - 1) / Loading.CellsPerStep;

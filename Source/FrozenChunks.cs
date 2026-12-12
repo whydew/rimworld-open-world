@@ -41,6 +41,7 @@ namespace OpenWorld
         static Camera captureCam;
         static RenderTexture captureRt;
         static Texture2D captureReadTex;
+        static byte[] captureRows;
         static bool captureRequested;
         static Window captureWindow;
         static CellRect captureRect;
@@ -173,17 +174,29 @@ namespace OpenWorld
                 captureRequested = false;
                 captureWindow = null;
 
-                var prevActive = RenderTexture.active;
-                RenderTexture.active = captureRt;
-                try
+                // Waylith already has RGBA8 bytes. ReadPixels converts all 262,144
+                // pixels to float colors and back. SetPixelData expects bottom-up rows.
+                var renderer = UnityStubs.Rendering.CameraTextureRenderer.Current;
+                const int stride = CaptureRes * 4;
+                bool bulk = false;
+                if (renderer != null && renderer.TryReadPixels(captureRt, out var pixels) &&
+                    pixels?.Length == stride * CaptureRes)
                 {
-                    captureReadTex.ReadPixels(new Rect(0, 0, CaptureRes, CaptureRes), 0, 0);
+                    captureRows ??= new byte[stride * CaptureRes];
+                    for (int y = 0; y < CaptureRes; y++)
+                        Buffer.BlockCopy(pixels, y * stride, captureRows, (CaptureRes - 1 - y) * stride, stride);
+                    captureReadTex.SetPixelData(captureRows, 0);
+                    bulk = true;
                 }
-                finally
-                {
-                    RenderTexture.active = prevActive;
-                }
+                else ReadCapture();
                 byte[] jpg = captureReadTex.EncodeToJPG(JpgQuality);
+                if (SelfTest.Mode == "stream" && !checkedCapture)
+                {
+                    ReadCapture();
+                    SelfTest.Check(bulk && jpg.AsSpan().SequenceEqual(captureReadTex.EncodeToJPG(JpgQuality)),
+                        "stream: bulk frozen image matches vanilla readback byte for byte");
+                    checkedCapture = true;
+                }
                 if (jpg != null && jpg.Length > 0)
                 {
                     ChunkStore.Current.PutFrozen(cx, cz, jpg);
@@ -196,6 +209,15 @@ namespace OpenWorld
                 captureWindow = null;
                 Log.Warning($"[OpenWorld] FrozenChunks.Capture failed for ({cx},{cz}): {ex.Message}");
             }
+        }
+
+        static bool checkedCapture;
+        static void ReadCapture()
+        {
+            var prevActive = RenderTexture.active;
+            RenderTexture.active = captureRt;
+            try { captureReadTex.ReadPixels(new Rect(0, 0, CaptureRes, CaptureRes), 0, 0); }
+            finally { RenderTexture.active = prevActive; }
         }
 
         /// <summary>Skip drawing pawns and silhouettes into frozen chunk captures (AoE2 fog freezes terrain/buildings, not units).</summary>
