@@ -85,6 +85,14 @@ namespace OpenWorld
                 return offset.x == global.x - w.OriginX * 50 && offset.z == global.z - w.OriginZ * 50
                     && Minimap.Local(w, offset.x, offset.z) == p.Position;
             }), "ui: minimap positions and camera clicks round-trip in window coordinates");
+            var image = new UnityEngine.Rect(500, 100, 190, 190);
+            bool Hidden(float x, float y) => Minimap.CameraBox(image, new UnityEngine.Rect(x, y, 80, 50)).width == 0;
+            SelfTest.Check(Hidden(10, 150) && Hidden(800, 150) && Hidden(550, 0) && Hidden(550, 340)
+                && Hidden(420, 150), "ui: camera outside or touching the minimap never draws an inverted outline");
+            var clipped = Minimap.CameraBox(image, new UnityEngine.Rect(480, 270, 80, 50));
+            SelfTest.Check(clipped == new UnityEngine.Rect(500, 270, 60, 20)
+                && Minimap.CameraBox(image, new UnityEngine.Rect(0, 0, 900, 900)) == image,
+                "ui: partial and oversized camera outlines stay inside the minimap");
             void OpenWorld(PlanetTile tile)
             {
                 PlanetLayer.Selected = Find.WorldGrid.Surface;
@@ -99,6 +107,15 @@ namespace OpenWorld
             Find.World.renderer.wantedMode = WorldRenderMode.None;
             Messages.Clear();
             foreach (var wait in Screenshot("ui_minimap", center, 40)) yield return wait;
+            Find.Selector.ClearSelection();
+            FollowCam.Enabled = false;
+            Minimap.ToggleFollow(w);
+            SelfTest.Check(FollowCam.Enabled && Find.Selector.SingleSelectedThing == group[0], "ui: follow picks a colonist without a selection");
+            Minimap.NextColonist(w);
+            SelfTest.Check(FollowCam.Enabled && Find.Selector.SingleSelectedThing == group[1], "ui: next cycles the followed colonist");
+            Minimap.ToggleFollow(w);
+            SelfTest.Check(!FollowCam.Enabled, "ui: stop releases follow");
+            Find.Selector.ClearSelection();
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
 
             Windows.Relocate(w, w.Center + new IntVec3(30, 0, 0));
@@ -111,6 +128,18 @@ namespace OpenWorld
                 $"ui: stored base retains its buildings and wealth ({ui.Base?.Wealth:F2}/{wealth:F2}) and displays last seen")) yield break;
             SelfTest.Check(FastTravel.GroupOptions(ui.Base.Target()).Any(o => !o.Disabled), "ui: stored base offers fast travel to the active group");
             TravelInvariant("away", "ui");
+
+            // Reproduce scrolling west to a stored chunk while the minimap shows the live window.
+            Minimap.Expanded = true;
+            CylinderRender.JumpCameraGlobal(w, (baseChunk.x + .5) * GlobalGrid.ChunkSize, (baseChunk.z + .5) * GlobalGrid.ChunkSize);
+            yield return Seconds(1.5f);
+            CylinderRender.GetGlobalViewCenter(w, out float cameraX, out _);
+            SelfTest.Check(cameraX + Find.CameraDriver.CurrentViewRect.Width * .5f < w.OriginX * GlobalGrid.ChunkSize,
+                "ui: camera is fully west of the expanded minimap");
+            ScreenshotTaker.TakeNonSteamShot("owtest_ui_minimap_away");
+            yield return Frames(20);
+            Minimap.Expanded = false;
+            Find.CameraDriver.JumpToCurrentMapLoc(group[0].Position);
 
             ulong hash = snapshot.ContentHash();
             var game = Current.Game;
