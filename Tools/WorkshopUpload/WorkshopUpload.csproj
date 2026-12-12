@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Uploads a built mod folder to the Steam Workshop through the running Steam client. See docs/steam-workshop.md. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <RimWorldDir>C:\Program Files (x86)\Steam\steamapps\common\RimWorld</RimWorldDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="com.rlabrecque.steamworks.net">
+      <HintPath>$(RimWorldDir)\com.rlabrecque.steamworks.net.dll</HintPath>
+    </Reference>
+    <None Include="$(RimWorldDir)\steam_api64.dll" CopyToOutputDirectory="PreserveNewest" Link="steam_api64.dll" />
+    <None Include="$(RimWorldDir)\steam_appid.txt" CopyToOutputDirectory="PreserveNewest" Link="steam_appid.txt" />
+  </ItemGroup>
+</Project>
