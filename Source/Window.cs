@@ -4,8 +4,10 @@ using System.Diagnostics;
 using System.Linq;
 using HarmonyLib;
 using RimWorld;
+using UnityEngine;
 using Verse;
 using Verse.AI;
+using Verse.Sound;
 using LudeonTK;
 
 namespace OpenWorld
@@ -382,46 +384,171 @@ namespace OpenWorld
         }
         public string DumpOwnership() => $"origin=({OriginX},{OriginZ}) snapshots={ChunkStore.Current.Snapshots.Count} recycles={Recycles} " +
             string.Join(" ", Enumerable.Range(0, ChunkX.Count).Select(i => $"slot({i % Slots},{i / Slots})=({ChunkX[i]},{ChunkZ[i]}){(Owned.Count == 0 || Owned[i] ? "owned" : "foreign")}"));
-        readonly Dictionary<Pawn, IntVec3> walkTargets = new Dictionary<Pawn, IntVec3>();
+        struct WalkOrder
+        {
+            public IntVec3 Target;
+            public bool RequireDrafted;
+        }
+        [ThreadStatic] internal static bool IssuingWalkJob;
+        readonly Dictionary<Pawn, WalkOrder> walkTargets = new Dictionary<Pawn, WalkOrder>();
+        readonly Dictionary<Pawn, (int best, int stalls)> walkProgress = new Dictionary<Pawn, (int, int)>();
         public void WalkGroup(int dx, int dz, int chunks, IEnumerable<Pawn> walkers = null)
         {
-            walkProgress.Clear();
             foreach (var p in (walkers ?? Group).Where(p => p.IsColonistPlayerControlled))
-                walkTargets[p] = GlobalCell(p.Position) + new IntVec3(dx * chunks * 50, 0, dz * chunks * 50);
+            {
+                walkProgress.Remove(p);
+                walkTargets[p] = new WalkOrder
+                {
+                    Target = GlobalCell(p.Position) + new IntVec3(dx * chunks * 50, 0, dz * chunks * 50),
+                    RequireDrafted = false
+                };
+            }
+        }
+        public bool WalkToGlobal(IEnumerable<Pawn> pawns, IntVec3 globalTarget)
+        {
+            var list = pawns.Where(p => p != null && p.Spawned && p.Map == map && p.Drafted && p.CanTakeOrder).ToList();
+            if (list.Count == 0) return false;
+            int ordered = 0;
+            bool fleck = false;
+            foreach (var p in list)
+            {
+                walkProgress.Remove(p);
+                var order = new WalkOrder { Target = globalTarget, RequireDrafted = true };
+                walkTargets[p] = order;
+                if (StepWalk(p, order, immediate: true, showFleck: !fleck, out bool issued))
+                {
+                    if (issued) { ordered++; fleck = true; }
+                }
+                else
+                {
+                    walkTargets.Remove(p);
+                    walkProgress.Remove(p);
+                    if (issued) { ordered++; fleck = true; }
+                }
+            }
+            if (ordered > 1) SoundDefOf.ColonistOrdered.PlayOneShotOnCamera();
+            return ordered > 0;
+        }
+        public void CancelWalk(Pawn pawn)
+        {
+            if (pawn == null) return;
+            walkTargets.Remove(pawn);
+            walkProgress.Remove(pawn);
+        }
+        internal bool TryTakeWalkOrder(Pawn pawn, out IntVec3 target, out bool requireDrafted)
+        {
+            if (pawn != null && walkTargets.TryGetValue(pawn, out var order))
+            {
+                walkTargets.Remove(pawn);
+                walkProgress.Remove(pawn);
+                target = order.Target;
+                requireDrafted = order.RequireDrafted;
+                return true;
+            }
+            target = IntVec3.Invalid;
+            requireDrafted = false;
+            return false;
+        }
+        internal void SetWalkOrder(Pawn pawn, IntVec3 target, bool requireDrafted)
+        {
+            if (pawn == null) return;
+            walkProgress.Remove(pawn);
+            walkTargets[pawn] = new WalkOrder { Target = target, RequireDrafted = requireDrafted };
         }
         void DriveWalk()
         {
             foreach (var pair in walkTargets.ToList())
             {
-                var pawn = pair.Key; if (!pawn.Spawned || pawn.Map != map) { walkTargets.Remove(pawn); continue; }
-                var at = GlobalCell(pawn.Position); var target = pair.Value;
-                int distance = Math.Abs(at.x - target.x) + Math.Abs(at.z - target.z);
-                if (distance <= 3) { walkTargets.Remove(pawn); continue; }
-                if (pawn.pather.Moving) continue;
-                // The target can sit inside rock or water; stop once several orders in a row bring no progress.
-                if (!walkProgress.TryGetValue(pawn, out var progress) || distance < progress.best) progress = (distance, 0);
-                else progress.stalls++;
-                walkProgress[pawn] = progress;
-                if (progress.stalls > 6) { Log.Message($"[OpenWorld] walk: {pawn.LabelShort} stopped {distance} cells from its target (no progress)"); walkTargets.Remove(pawn); walkProgress.Remove(pawn); continue; }
-                // Real terrain has mountains and water: aim for the farthest reachable cell ahead, sidestepping if needed.
-                int sx = Math.Sign(target.x - at.x), sz = Math.Sign(target.z - at.z);
-                IntVec3 dest = IntVec3.Invalid;
-                foreach (int step in new[] { 35, 25, 15, 8 })
+                if (!StepWalk(pair.Key, pair.Value, immediate: false, showFleck: false, out _))
                 {
-                    foreach (int side in new[] { 0, 10, -10, 20, -20, 30, -30 })
-                    {
-                        var c = LocalCell(at + new IntVec3(sx * step + sz * side, 0, sz * step + sx * side));
-                        if (c.Standable(map) && pawn.CanReach(c, PathEndMode.OnCell, Danger.Deadly)) { dest = c; break; }
-                    }
-                    if (dest.IsValid) break;
+                    walkTargets.Remove(pair.Key);
+                    walkProgress.Remove(pair.Key);
                 }
-                if (!dest.IsValid) { Log.Warning($"[OpenWorld] walk: {pawn.LabelShort} has no reachable cell ahead of {at}; stopping"); walkTargets.Remove(pawn); continue; }
-                pawn.drafter.Drafted = true;
-                pawn.jobs.TryTakeOrderedJob(JobMaker.MakeJob(JobDefOf.Goto, dest));
             }
         }
+        bool StepWalk(Pawn pawn, WalkOrder order, bool immediate, bool showFleck, out bool issued)
+        {
+            issued = false;
+            if (!pawn.Spawned || pawn.Map != map || pawn.Dead || pawn.Downed) return false;
+            if (order.RequireDrafted && !pawn.Drafted) return false;
+
+            var at = GlobalCell(pawn.Position);
+            var target = order.Target;
+            int tcx = GlobalGrid.FloorDiv(target.x, 50), tcz = GlobalGrid.FloorDiv(target.z, 50);
+
+            // Once a player-ordered discovered destination enters this window, hand off to an exact vanilla Goto.
+            if (order.RequireDrafted && Owns(tcx, tcz) && !Pending.Contains(SlotIndex(tcx, tcz)))
+            {
+                var localTarget = LocalCell(target);
+                var near = CellFinder.StandableCellNear(localTarget, map, 2.9f);
+                if (near.IsValid)
+                {
+                    var finalDest = RCellFinder.BestOrderedGotoDestNear(near, pawn);
+                    if (finalDest.IsValid && pawn.CanReach(finalDest, PathEndMode.OnCell, Danger.Deadly) &&
+                        (!ModsConfig.BiotechActive || !pawn.IsColonyMech || MechanitorUtility.InMechanitorCommandRange(pawn, finalDest)))
+                    {
+                        issued = IssueWalkGoto(pawn, finalDest, requireDrafted: true, showFleck);
+                        return false;
+                    }
+                }
+            }
+
+            int distance = Math.Abs(at.x - target.x) + Math.Abs(at.z - target.z);
+            if (distance <= 3) return false;
+            if (!immediate && pawn.pather.Moving) return true;
+
+            // The target can sit inside rock or water; stop once several orders in a row bring no progress.
+            if (!walkProgress.TryGetValue(pawn, out var progress) || distance < progress.best) progress = (distance, 0);
+            else progress.stalls++;
+            walkProgress[pawn] = progress;
+            if (progress.stalls > 6) { Log.Message($"[OpenWorld] walk: {pawn.LabelShort} stopped {distance} cells from its target (no progress)"); return false; }
+
+            // Real terrain has mountains and water: aim for the farthest reachable cell ahead, sidestepping if needed.
+            int dx = target.x - at.x, dz = target.z - at.z;
+            float len = Mathf.Sqrt((float)dx * dx + (float)dz * dz);
+            float ux = dx / len, uz = dz / len;
+            float px = -uz, pz = ux;
+            IntVec3 dest = IntVec3.Invalid;
+            foreach (int step in new[] { 35, 25, 15, 8, 3 })
+            {
+                int clampedStep = Math.Min(step, Mathf.CeilToInt(len));
+                foreach (int side in new[] { 0, 10, -10, 20, -20, 30, -30 })
+                {
+                    var g = at + new IntVec3(
+                        Mathf.RoundToInt(ux * clampedStep + px * side), 0,
+                        Mathf.RoundToInt(uz * clampedStep + pz * side));
+                    int gcx = GlobalGrid.FloorDiv(g.x, 50), gcz = GlobalGrid.FloorDiv(g.z, 50);
+                    if (!Owns(gcx, gcz) || Pending.Contains(SlotIndex(gcx, gcz))) continue;
+                    var c = LocalCell(g);
+                    if (c.Standable(map) && pawn.CanReach(c, PathEndMode.OnCell, Danger.Deadly) &&
+                        (!ModsConfig.BiotechActive || !pawn.IsColonyMech || MechanitorUtility.InMechanitorCommandRange(pawn, c)))
+                    {
+                        dest = c;
+                        break;
+                    }
+                }
+                if (dest.IsValid) break;
+            }
+            if (!dest.IsValid)
+            {
+                if (Loading.ForWindow(this) || Transferring) return true;
+                Log.Warning($"[OpenWorld] walk: {pawn.LabelShort} has no reachable cell ahead of {at}; stopping");
+                return false;
+            }
+            issued = IssueWalkGoto(pawn, dest, order.RequireDrafted, showFleck);
+            return true;
+        }
+        bool IssueWalkGoto(Pawn pawn, IntVec3 dest, bool requireDrafted, bool showFleck)
+        {
+            if (!requireDrafted && pawn.drafter != null) pawn.drafter.Drafted = true;
+            IssuingWalkJob = true;
+            bool ok;
+            try { ok = pawn.jobs.TryTakeOrderedJob(JobMaker.MakeJob(JobDefOf.Goto, dest), JobTag.Misc); }
+            finally { IssuingWalkJob = false; }
+            if (ok && showFleck) FleckMaker.Static(dest, map, FleckDefOf.FeedbackGoto);
+            return ok;
+        }
         public bool Walking => walkTargets.Count > 0;
-        readonly Dictionary<Pawn, (int best, int stalls)> walkProgress = new Dictionary<Pawn, (int, int)>();
 
         public int EastEdge => Fixed ? -1 : GlobalGrid.Mod((OriginX + Slots) * GlobalGrid.ChunkSize - 1, Size);
         public int NorthEdge => Fixed ? -1 : GlobalGrid.Mod((OriginZ + Slots) * GlobalGrid.ChunkSize - 1, Size);

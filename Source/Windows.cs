@@ -347,6 +347,8 @@ namespace OpenWorld
             foreach (var p in pawns)
             {
                 GenSpawn.Spawn(p.pawn, from == null ? p.cell : to.LocalCell(from.GlobalCell(p.cell)), to.map); if (p.pawn.drafter != null) p.pawn.drafter.Drafted = p.drafted;
+                if (from != null && from != to && from.TryTakeWalkOrder(p.pawn, out var walkTarget, out bool reqDrafted))
+                    to.SetWalkOrder(p.pawn, walkTarget, reqDrafted);
                 if (p.area != null && p.pawn.playerSettings != null) p.pawn.playerSettings.AreaRestrictionInPawnCurrentMap = ChunkSnapshot.Twin(p.area, to.map);
                 // Handover/relocate reveal fog in yielded steps. A vanilla flood here can traverse
                 // the whole connected window again for every pawn in this same swap step.
