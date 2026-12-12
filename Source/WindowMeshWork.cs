@@ -12,6 +12,9 @@ namespace OpenWorld
     {
         static readonly AccessTools.FieldRef<MapDrawer, Section[,]> sections = AccessTools.FieldRefAccess<MapDrawer, Section[,]>("sections");
         static readonly AccessTools.FieldRef<Section, bool> anyDirty = AccessTools.FieldRefAccess<Section, bool>("anyLayerDirty");
+        static readonly AccessTools.FieldRef<Section, List<SectionLayer>> sectionLayers = AccessTools.FieldRefAccess<Section, List<SectionLayer>>("layers");
+        static readonly AccessTools.FieldRef<Section, List<SectionLayer_Dynamic>> sectionDynamic = AccessTools.FieldRefAccess<Section, List<SectionLayer_Dynamic>>("dynamic");
+        static readonly Queue<Mesh> pendingMeshes = new Queue<Mesh>();
         static int nextMap;
         static int budgetFrame = -1, regenerated, deferred;
         static double frameMs, worstFrameMs, worstSectionMs;
@@ -124,15 +127,46 @@ namespace OpenWorld
         }
         public static IEnumerable<bool> Release(Map map)
         {
+            QueueRelease(map);
+            yield break;
+        }
+        /// <summary>Detaches section meshes synchronously (&lt;2 ms) so DeinitAndRemoveMap is non-blocking; destroys them in 2 ms idle slices.</summary>
+        public static void QueueRelease(Map map)
+        {
             var grid = sections(map.mapDrawer);
-            if (grid == null) yield break;
-            // Section.Dispose clears both lists; vanilla's subsequent Dispose is safe and does no work.
-            int count = 0;
+            if (grid == null) return;
             foreach (var section in grid)
             {
-                section?.Dispose();
-                if (++count % 4 == 0) yield return true;
+                if (section == null) continue;
+                var layers = sectionLayers(section);
+                for (int i = 0; i < layers.Count; i++)
+                {
+                    var subs = layers[i].subMeshes;
+                    for (int k = 0; k < subs.Count; k++) if (subs[k].mesh != null) pendingMeshes.Enqueue(subs[k].mesh);
+                    subs.Clear();
+                }
+                var dyn = sectionDynamic(section);
+                for (int j = 0; j < dyn.Count; j++)
+                {
+                    var subs = dyn[j].subMeshes;
+                    for (int k = 0; k < subs.Count; k++) if (subs[k].mesh != null) pendingMeshes.Enqueue(subs[k].mesh);
+                    subs.Clear();
+                }
+                layers.Clear();
+                dyn.Clear();
             }
+        }
+        public static bool ReleasePending(bool flush = false)
+        {
+            if (pendingMeshes.Count == 0) return false;
+            var timer = Stopwatch.StartNew();
+            while (pendingMeshes.Count > 0)
+            {
+                var mesh = pendingMeshes.Dequeue();
+                if (mesh != null) UnityEngine.Object.Destroy(mesh);
+                if (!flush && timer.Elapsed.TotalMilliseconds >= 2) return pendingMeshes.Count > 0;
+            }
+            return false;
         }
     }
 }

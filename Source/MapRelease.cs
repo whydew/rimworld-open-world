@@ -31,6 +31,7 @@ namespace OpenWorld
         /// <summary>Self-test diagnostic: logs removed maps still alive after a full GC and the live pawns that point into them.</summary>
         public static void ReportLeaks()
         {
+            WindowMeshes.ReleasePending(flush: true);
             System.GC.Collect(); System.GC.WaitForPendingFinalizers(); System.GC.Collect();
             var alive = new List<Map>();
             foreach (var (id, weak) in removed) if (weak.TryGetTarget(out var m)) alive.Add(m);

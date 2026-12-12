@@ -72,15 +72,7 @@ namespace OpenWorld
         IEnumerable<bool> MakeForeignSteps(int x, int z)
         {
             SetOwned(x, z, false);
-            var rect = SlotRect(x, z);
-            var empty = DefDatabase<TerrainDef>.GetNamed("OpenWorld_Void");
-            int count = 0;
-            foreach (var cell in rect)
-            {
-                map.terrainGrid.SetTerrain(cell, empty);
-                if (++count % Loading.CellsPerStep == 0) yield return true;
-            }
-            map.fogGrid.Refog(rect);
+            foreach (var step in ChunkSnapshot.ClearRectsToVoidSteps(map, new[] { SlotRect(x, z) })) yield return step;
         }
         // Vanilla validates terrain when it queues nextCell, then pays the movement cost over
         // several ticks. Entry only rechecks buildings: the slot may have become void meanwhile.
@@ -231,18 +223,26 @@ namespace OpenWorld
                     if (Owns(address.x, address.z))
                     {
                         double phase = timer.Elapsed.TotalMilliseconds;
-                        FrozenChunks.Capture(this, address.x, address.z, rect);
-                        var snapshot = ChunkSnapshot.Capture(map, rect.Cells);
+                        if (ChunkSnapshot.HasUnfoggedCell(map, rect)) FrozenChunks.Capture(this, address.x, address.z, rect);
+                        var snapshot = ChunkSnapshot.Capture(map, rect);
                         info.CaptureMs += timer.Elapsed.TotalMilliseconds - phase;
-                        ChunkSnapshot.UnloadMany(map, new[] { snapshot });
+                        foreach (var _ in ChunkSnapshot.UnloadManySteps(map, new[] { snapshot }, clearToVoid: true))
+                        {
+                            info.UnloadMs += timer.Elapsed.TotalMilliseconds - phase;
+                            FinishStep(); yield return true; timer.Restart(); phase = 0;
+                        }
                         info.Leftovers += rect.Cells.SelectMany(c => c.GetThingList(map)).Distinct().Count(t => rect.Contains(t.Position));
                         ChunkStore.Current.Put(address.x, address.z, snapshot);
                         info.Unloaded.AddRange(snapshot.Things); info.ThingsMoved += snapshot.Things.Count;
                         info.UnloadMs += timer.Elapsed.TotalMilliseconds - phase;
+                        SetOwned(address.x, address.z, false);
                     }
-                    FinishStep(); yield return true; timer.Restart();
-                    foreach (var step in MakeForeignSteps(address.x, address.z))
-                    { FinishStep(); yield return step; timer.Restart(); }
+                    else
+                    {
+                        FinishStep(); yield return true; timer.Restart();
+                        foreach (var step in MakeForeignSteps(address.x, address.z))
+                        { FinishStep(); yield return step; timer.Restart(); }
+                    }
                     double regStart = timer.Elapsed.TotalMilliseconds;
                     map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                     info.RegionsMs += timer.Elapsed.TotalMilliseconds - regStart;

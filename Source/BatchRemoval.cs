@@ -42,8 +42,22 @@ namespace OpenWorld
         public static void Run(Map m, IEnumerable<Thing> things, Action destroyAll)
         {
             if (!Enabled) { destroyAll(); return; }
+            Begin(m, things);
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            void Lap(int i) { PhaseMs[i] += sw.Elapsed.TotalMilliseconds; sw.Restart(); }
+            try { destroyAll(); }
+            finally
+            {
+                PhaseMs[1] += sw.Elapsed.TotalMilliseconds;
+                End();
+            }
+        }
+
+        public static void AddDespawnMs(double ms) => PhaseMs[1] += ms;
+
+        public static void Begin(Map m, IEnumerable<Thing> things)
+        {
+            if (!Enabled) return;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             doomed.Clear();
             doomed.UnionWith(things);
             doomedDefs.Clear();
@@ -77,15 +91,15 @@ namespace OpenWorld
             for (int i = 0; i < hashes.Length; i++) hashes[i]++;
             var removed = lt.thingListChangedCallbacks?.onThingRemoved;
             if (removed != null) foreach (var t in doomed) removed(t);
-            Lap(0);
+            PhaseMs[0] += sw.Elapsed.TotalMilliseconds;
             map = m;
-            try { destroyAll(); }
-            finally
-            {
-                Lap(1);
-                map = null;
-                doomed.Clear();
-            }
+        }
+
+        public static void End()
+        {
+            if (!Enabled) return;
+            map = null;
+            doomed.Clear();
         }
 
         [HarmonyPatch(typeof(ListerThings), nameof(ListerThings.Remove))]

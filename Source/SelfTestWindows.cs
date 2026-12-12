@@ -153,6 +153,7 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             if (!SelfTest.Check(Windows.All.Count == 2, "windows: loaded exactly two windows")) yield break;
             old = Windows.All.First(w => w.map.uniqueID == oldId); newer = Windows.All.First(w => w.map.uniqueID == newId); b = newer.Group.First(p => p.thingIDNumber == bId);
+            group = old.Group.Concat(newer.Group).Where(p => p.IsColonistPlayerControlled).ToList();
             SelfTest.Check(Windows.All.Count == 2 && ownership.SequenceEqual(Windows.All.Select(w => w.DumpOwnership())), "windows: two windows and ownership dumps survive save/load");
             var reloaded = Windows.All.Select(w => LoadedHashes(w.map)).ToList(); var restoredStore = StoreHashes();
             for (int m = 0; m < reloaded.Count; m++)
@@ -191,6 +192,44 @@ namespace OpenWorld
             SelfTest.Check(Windows.Addresses(old).Where(c => old.Owns(c.x, c.z)).SelectMany(c => old.SlotRect(c.x, c.z).Cells).Where(c => c.Walkable(old.map)).All(c => c.GetRegion(old.map) != null), "windows: regions valid in every owned slot");
             SelfTest.Check(!Find.WorldObjects.AllWorldObjects.Any(o => o.ID == parentId), "windows: absorbed world object removed");
             WindowsInvariant("merged"); foreach (var wait in Screenshot("windows_merged", b.Position, 70)) yield return wait;
+
+            // Snap-merge by distance when neither group is inside the other's current interior (cross-border).
+            var snapCenter = old.Center;
+            foreach (var p in group) { WindowTeleport(p, snapCenter); p.pather.StopDead(); p.jobs.StopAll(); }
+            var loaderDef = DefDatabase<ThingDef>.GetNamed("OpenWorld_ChunkLoader");
+            var snapLoader = ThingMaker.MakeThing(loaderDef); snapLoader.SetFaction(Faction.OfPlayer);
+            int west = 1;
+            var westChunk = snapCenter + new IntVec3(-west, 0, 0);
+            var eastChunk = snapCenter + new IntVec3(west, 0, 0);
+            var approachChunk = snapCenter + new IntVec3(west + Windows.LinkDistance, 0, 0);
+            var splitChunk = snapCenter + new IntVec3(west + Windows.LinkDistance + 1, 0, 0);
+            var westCell = old.SlotRect(westChunk.x, westChunk.z).CenterCell;
+            ClearFixture(old.map, CellRect.CenteredOn(westCell, 3));
+            GenSpawn.Spawn(snapLoader, westCell, old.map);
+            old.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            foreach (var p in group.Where(p => p != b)) { WindowTeleport(p, eastChunk); p.pather.StopDead(); p.jobs.StopAll(); }
+            WindowTeleport(b, splitChunk); b.pather.StopDead(); b.jobs.StopAll();
+            var snapSplitWait = Stopwatch.StartNew();
+            yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return (Windows.All.Count == 2 && !Loading.Busy) || snapSplitWait.Elapsed.TotalSeconds >= 120; });
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            if (SelfTest.Check(Windows.All.Count == 2 && b.Map != old.map, "windows: cross-border snap setup split B"))
+            {
+                var bWin = b.Map.GetComponent<Window>();
+                if (!bWin.Owns(approachChunk.x, approachChunk.z))
+                {
+                    var owner = Windows.All.FirstOrDefault(w => w.Owns(approachChunk.x, approachChunk.z));
+                    if (owner != null) { Handover.Enqueue(owner, bWin, new List<IntVec3> { approachChunk }); yield return () => !Loading.Busy; }
+                    else { Loading.Enqueue("fill", bWin, Windows.FillSlot(bWin, approachChunk)); yield return () => !Loading.Busy; }
+                }
+                WindowTeleport(b, approachChunk); b.pather.StopDead(); b.jobs.StopAll();
+                var snapMergeWait = Stopwatch.StartNew();
+                yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return (Windows.All.Count == 1 && !Loading.Busy) || snapMergeWait.Elapsed.TotalSeconds >= 120; });
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                SelfTest.Check(Windows.All.Count == 1 && old.Group.Count == group.Count, "windows: cross-border groups snapped together at LinkDistance without border alignment");
+                WindowsInvariant("cross-border snapped");
+            }
+            if (snapLoader.Spawned) snapLoader.Destroy(DestroyMode.Vanish);
+
             SelfTest.Check(SelfTest.Errors == 0, $"windows: zero red errors ({SelfTest.Errors})"); CatchUp.Enabled = true;
         }
     }

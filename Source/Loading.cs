@@ -84,9 +84,15 @@ namespace OpenWorld
             var latency = jobs.Count > 0 || (Time.frameCount < backlogUntil && Time.realtimeSinceStartup - backlogStart < 30f)
                 ? GCLatencyMode.SustainedLowLatency : GCLatencyMode.Interactive;
             if (GCSettings.LatencyMode != latency) GCSettings.LatencyMode = latency;
-            if (jobs.Count == 0) { if (WindowMeshes.Background() && Time.frameCount < backlogUntil) backlogUntil = Time.frameCount + 10; return; }
+            if (jobs.Count == 0)
+            {
+                WindowMeshes.ReleasePending();
+                if (WindowMeshes.Background() && Time.frameCount < backlogUntil) backlogUntil = Time.frameCount + 10;
+                return;
+            }
+            double budgetMs = jobs.Peek().Op == "recycle" ? 6 : 12;
             var timer = Stopwatch.StartNew();
-            do { if (!Step()) break; } while (jobs.Count > 0 && timer.Elapsed.TotalMilliseconds < 6);
+            do { if (!Step()) break; } while (jobs.Count > 0 && timer.Elapsed.TotalMilliseconds < budgetMs);
         }
         public static void Flush()
         {
