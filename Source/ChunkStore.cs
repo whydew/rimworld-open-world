@@ -574,11 +574,15 @@ namespace OpenWorld
         {
             ulong flags = (ulong)MapMeshFlagDefOf.Terrain | (ulong)MapMeshFlagDefOf.FogOfWar | (ulong)MapMeshFlagDefOf.Things;
             int maxX = Math.Min(rect.maxX, map.Size.x - 1), maxZ = Math.Min(rect.maxZ, map.Size.z - 1);
-            for (int z = rect.minZ; z <= maxZ; z += Section.Size)
-                for (int x = rect.minX; x <= maxX; x += Section.Size)
-                    map.mapDrawer.MapMeshDirty(new IntVec3(x, 0, z), flags, regenAdjacentCells: false, regenAdjacentSections: false);
-            map.mapDrawer.MapMeshDirty(new IntVec3(maxX, 0, maxZ), flags, regenAdjacentCells: true, regenAdjacentSections: false);
-            map.mapDrawer.MapMeshDirty(new IntVec3(rect.minX, 0, rect.minZ), flags, regenAdjacentCells: true, regenAdjacentSections: false);
+            // A slot can start partway through a section. Include the far edge on every
+            // row and column, and let MapMeshDirty handle neighbours across the wrap.
+            static int Next(int cell, int last) => cell == last ? last + 1 : Math.Min(cell + Section.Size, last);
+            for (int z = rect.minZ; z <= maxZ; z = Next(z, maxZ))
+                for (int x = rect.minX; x <= maxX; x = Next(x, maxX))
+                {
+                    bool edge = x == rect.minX || x == maxX || z == rect.minZ || z == maxZ;
+                    map.mapDrawer.MapMeshDirty(new IntVec3(x, 0, z), flags, regenAdjacentCells: edge, regenAdjacentSections: false);
+                }
         }
 
         static void ClearCellToVoidFast(Map map, IntVec3 c, int i, TerrainDef voidDef, TerrainGrid tg, TerrainDef[] tgUnder, TerrainDef[] tgTemp, HashSet<IntVec3> tgWater, NativeBitArray fg, RoofGrid rg, SnowGrid sg, GasGrid gg, uint[] gasArr, NativeArray<int>[] pGrids, Verse.AI.PathGrid[] flyGrids)
