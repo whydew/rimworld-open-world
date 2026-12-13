@@ -378,6 +378,7 @@ namespace OpenWorld
             try
             {
                 var leavingOwned = new List<(IntVec3 c, ChunkSnapshot snap)>();
+                var timer = Stopwatch.StartNew();
                 foreach (var c in Addresses(w))
                 {
                     if (c.x >= newOriginX && c.x < newOriginX + w.Slots && c.z >= newOriginZ && c.z < newOriginZ + w.Slots) continue;
@@ -385,6 +386,7 @@ namespace OpenWorld
                     var rect = w.SlotRect(c.x, c.z);
                     if (ChunkSnapshot.HasUnfoggedCell(w.map, rect)) FrozenChunks.Capture(w, c.x, c.z, rect);
                     leavingOwned.Add((c, ChunkSnapshot.Capture(w.map, rect)));
+                    if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
                 }
                 if (leavingOwned.Count > 0)
                 {
