@@ -97,6 +97,13 @@ namespace OpenWorld
                 return offset.x == global.x - w.OriginX * 50 && offset.z == global.z - w.OriginZ * 50
                     && Minimap.Local(w, offset.x, offset.z) == p.Position;
             }), "ui: minimap positions and camera clicks round-trip in window coordinates");
+            {
+                var reporter = group[0]; var offset = Minimap.Offset(w, reporter.Position); var at = Windows.Chunk(w, reporter);
+                string report = Minimap.LocationReport(w, offset.x, offset.z), saved = UnityEngine.GUIUtility.systemCopyBuffer;
+                Minimap.CopyLocation(w, offset.x, offset.z); string copied = UnityEngine.GUIUtility.systemCopyBuffer; UnityEngine.GUIUtility.systemCopyBuffer = saved;
+                SelfTest.Check(report.Contains($"chunk=({GlobalGrid.Mod(at.x, GlobalGrid.Current.CircumferenceChunks)},{at.z})") && report.Contains("local=" + reporter.Position) && report.Contains("owned=True") && copied == report,
+                    "ui: right-click location report names the colonist's chunk and reaches the clipboard: " + report);
+            }
             var image = new UnityEngine.Rect(500, 100, 190, 190);
             bool Hidden(float x, float y) => Minimap.CameraBox(image, new UnityEngine.Rect(x, y, 80, 50)).width == 0;
             SelfTest.Check(Hidden(10, 150) && Hidden(800, 150) && Hidden(550, 0) && Hidden(550, 340)
