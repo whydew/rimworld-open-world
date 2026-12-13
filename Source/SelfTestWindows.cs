@@ -242,9 +242,14 @@ namespace OpenWorld
             foreach (var p in group) { WindowTeleport(p, borderHome); p.pather.StopDead(); p.jobs.StopAll(); }
             var borderSplitChunk = borderHome + new IntVec3(Windows.LinkDistance + 1, 0, 0);
             WindowTeleport(b, borderSplitChunk); b.pather.StopDead(); b.jobs.StopAll();
+            // Draft-control B while it splits off: the camera and selection go with it.
+            Current.Game.CurrentMap = old.map; Find.Selector.ClearSelection(); b.drafter.Drafted = true; Find.Selector.Select(b, false);
             var borderSplitWait = Stopwatch.StartNew();
             yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return (Windows.All.Count == 2 && !Loading.Busy) || borderSplitWait.Elapsed.TotalSeconds >= 120; });
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            SelfTest.Check(b.Map != old.map && Find.CurrentMap == b.Map && Find.Selector.IsSelected(b) &&
+                Find.CameraDriver.MapPosition.DistanceTo(b.Position) < 10f,
+                $"windows: camera followed drafted B into its new window (current={Find.CurrentMap?.uniqueID} b={b.Map?.uniqueID} selected={Find.Selector.IsSelected(b)} cam={Find.CameraDriver.MapPosition} b@{b.Position})");
             if (SelfTest.Check(Windows.All.Count == 2 && b.Map != old.map, "windows: border-cell setup split B"))
             {
                 var bWin = b.Map.GetComponent<Window>();
@@ -258,8 +263,12 @@ namespace OpenWorld
                 yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return (Windows.All.Count == 1 && !Loading.Busy) || borderMergeWait.Elapsed.TotalSeconds >= 120; });
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 SelfTest.Check(Windows.All.Count == 1 && old.Group.Count == group.Count, "windows: pawn right up against LinkDistance border cell merged");
+                SelfTest.Check(Find.CurrentMap == old.map && b.Map == old.map && Find.Selector.IsSelected(b) && Find.CameraDriver.MapPosition.DistanceTo(b.Position) < 10f,
+                    $"windows: camera followed drafted B through the merge (current={Find.CurrentMap?.uniqueID} b={b.Map?.uniqueID} selected={Find.Selector.IsSelected(b)} cam={Find.CameraDriver.MapPosition} b@{b.Position})");
                 WindowsInvariant("border cell merged");
             }
+
+            b.drafter.Drafted = false; Find.Selector.ClearSelection(); Current.Game.CurrentMap = old.map;
 
             // Full-span (Slots - 1) border merge: old spans (Slots - 1 - LinkDistance), B approaches to eastAnchor + LinkDistance.
             var spanHome = old.Center;

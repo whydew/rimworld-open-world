@@ -77,8 +77,11 @@ namespace OpenWorld
             else
             {
                 SelfTest.Check(FastTravel.Refusal(w, town) != null, "travel: undiscovered town is refused");
+                Current.Game.CurrentMap = w.map; Find.Selector.ClearSelection(); Find.Selector.Select(group[0], false);
                 Windows.Relocate(w, town.Chunk + new IntVec3(0, 0, -3));
                 yield return () => !Loading.Busy; w = group[0].Map.GetComponent<Window>();
+                SelfTest.Check(Find.CurrentMap == w.map && Find.Selector.IsSelected(group[0]) && Find.CameraDriver.MapPosition.DistanceTo(group[0].Position) < 10f,
+                    $"travel: camera and selection followed drafted colonist to the new window (selected={Find.Selector.IsSelected(group[0])} cam={Find.CameraDriver.MapPosition} pawn@{group[0].Position})");
                 SelfTest.Check(w.Owns(town.Chunk.x, town.Chunk.z) && !town.Discovered, "travel: settlement generated three chunks north, still undiscovered");
                 SelfTest.Check(w.map.listerThings.AllThings.OfType<Building>().Any(b => b.Faction == town.Settlement.Faction && w.SlotRect(town.Chunk.x, town.Chunk.z).Contains(b.Position)), "travel: settlement has faction buildings");
                 SelfTest.Check(Defended(w, town, false), "travel: settlement has faction pawns with lords");
