@@ -18,3 +18,11 @@ Evidence: `windows` mode adds three checks (split keeps size after the setting c
 ## Left for later (not 80/20)
 
 Most of the list is per-mod compatibility (CE, Vehicle Framework, Dubs mods, Performance Fish), wrap-seam rendering, sound or line of sight, and new features. Each needs its own mod installed and a live repro. Candidates if players report them: #10 (designations hidden when only a wrap pass is visible), #13/#217 (false defeat during handover), #15 (Performance Fish draw culling).
+
+## New features (separate PRs)
+
+- **#218 Hotkeys** (PR #35): `\` toggles the follow camera, `=` toggles the minimap; rebindable in the vanilla camera category. No "next colonist" key: vanilla's `,` and `.` already cycle colonists.
+- **#119 Caravan travel time** (PR #36): the destination picker and inspect pane show an estimate. It starts from walking speed and night rest, then uses the order's measured pace. Food, fuel and hazard warnings are left out.
+- **#61 Minimap vs. alerts** (PR #37, stacked on #35): the minimap moves left of vanilla's alert column when alerts and letters reach its corner.
+
+Already present: #128 (the caravan Pause gizmo), #216 ("Discovered …" messages), and most of #135 (fast travel to the player base). Skipped: #150 (chunk pruning; saves are already below vanilla's size, and regenerating a chunk could undo changes), and #60/#62/#118/#224 (low value for the cost).
