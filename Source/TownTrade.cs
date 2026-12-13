@@ -117,8 +117,15 @@ namespace OpenWorld
         {
             static bool Prefix(Thing t, ref string reason, ref bool __result)
             {
-                if (TradeSession.trader is not Settlement s || Visit(TradeSession.playerNegotiator)?.Settlement != s ||
-                    t.ParentHolder is not Pawn_InventoryTracker inventory || Visit(inventory.pawn)?.Settlement != s) return true;
+                if (TradeSession.trader is not Settlement s || t.ParentHolder is not Pawn_InventoryTracker inventory) return true;
+                // On-map negotiators are spawned, so vanilla applies the stockpile
+                // position check even to cargo returned by the caravan trade list.
+                var caravan = OpenWorldCaravan.ForPawn(TradeSession.playerNegotiator);
+                if (caravan != null)
+                {
+                    if (!caravan.Members.Contains(inventory.pawn)) return true;
+                }
+                else if (Visit(TradeSession.playerNegotiator)?.Settlement != s || Visit(inventory.pawn)?.Settlement != s) return true;
                 reason = null;
                 __result = t is not Pawn;
                 return false;

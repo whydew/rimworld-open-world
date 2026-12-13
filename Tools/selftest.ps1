@@ -6,6 +6,7 @@
 #   powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode gen -Perf
 #
 # Modes: baseline (vanilla map with shared FPS, TPS, memory and save/load probe),
+#        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md),
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
 #        travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
@@ -35,7 +36,10 @@ param(
     [string]$OutDir = "",
     [int]$TimeoutSeconds = 1200,
     [string]$Biome = "TemperateForest",
-    [string]$Seed = "openworld"
+    [string]$Seed = "openworld",
+    [string]$GameDir = "C:\Program Files (x86)\Steam\steamapps\common\RimWorld",
+    [switch]$Visible,
+    [string]$CompareTo = ""
 )
 
 # Functional runs use the default 550x550 window (11 chunks, the mod's default setting); perf runs and baseline
@@ -103,6 +107,13 @@ if ($Modes.Count -gt 0) {
 }
 
 $useNoPerf = $NoPerf.IsPresent -or ($Modes.Count -gt 0 -and -not $Perf.IsPresent)
+if ($modeList -contains 'expedition') {
+    if ($modeList.Count -ne 1 -or $NoPerf) { throw "Run expedition alone with performance logging enabled" }
+    if (!$PSBoundParameters.ContainsKey('Size')) { $Size = 550 }
+    $Biome = 'TropicalRainforest'
+    $useNoPerf = $false
+    $Parallel = 1
+}
 if ($Perf.IsPresent) {
     $useNoPerf = $false
     $Parallel = 1
@@ -113,7 +124,7 @@ if ($Parallel -le 0) {
     $Parallel = [Math]::Max(1, [Math]::Min($modeList.Count, [int][Math]::Floor($freeGB / 8.0)))
 }
 
-$game = "C:\Program Files (x86)\Steam\steamapps\common\RimWorld"
+$game = $GameDir
 $exe = Join-Path $game "RimWorld.exe"
 $userData = Join-Path $env:USERPROFILE "AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios"
 $userConfig = Join-Path $userData "Config"
@@ -135,6 +146,13 @@ $runName = "run-$(Get-Date -Format 'HHmmss')"
 $runRoot = if ($OutDir) { $OutDir } else { Join-Path "maintenance" (Join-Path $runStamp $runName) }
 New-Item -ItemType Directory -Force $runRoot | Out-Null
 $runRootAbs = (Resolve-Path $runRoot).Path
+if ($modeList -contains 'expedition') {
+    if (Test-Path (Join-Path $runRootAbs 'expedition/Player-expedition-*.log')) {
+        throw "Choose a new -OutDir to preserve the previous expedition run"
+    }
+    $assembly = Join-Path $game 'Mods/OpenWorld/Assemblies/OpenWorld.dll'
+    (Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash | Set-Content (Join-Path $runRootAbs 'build.sha256')
+}
 
 $suiteStarted = Get-Date
 $queue = [System.Collections.Generic.Queue[string]]::new()
@@ -157,6 +175,14 @@ try {
             $cfgDir = Join-Path $dataDir "Config"
             New-Item -ItemType Directory -Force $cfgDir | Out-Null
             if (Test-Path $userPrefs) { Copy-Item $userPrefs (Join-Path $cfgDir "Prefs.xml") -Force }
+            if ($nextMode -eq "expedition" -and (Test-Path $userPrefs)) {
+                $prefsPath = Join-Path $cfgDir "Prefs.xml"
+                [xml]$prefs = Get-Content $prefsPath -Raw
+                $prefs.DocumentElement.fullscreen = "False"
+                $prefs.DocumentElement.screenWidth = "1280"
+                $prefs.DocumentElement.screenHeight = "800"
+                $prefs.Save($prefsPath)
+            }
             Write-ModsConfig -Path (Join-Path $cfgDir "ModsConfig.xml") -ModeName $nextMode -Version $rimVersion
 
             $logPath = Join-Path $modeDir "Player-$nextMode-$Size.log"
@@ -177,7 +203,7 @@ try {
             if ($env:OW_EXTRA_ARGS) { $gameArgs += $env:OW_EXTRA_ARGS -split ' ' }
 
             $started = Get-Date
-            $proc = Start-Process -FilePath $exe -ArgumentList $gameArgs -PassThru -WindowStyle Hidden
+            $proc = Start-Process -FilePath $exe -ArgumentList $gameArgs -PassThru -WindowStyle $(if ($Visible -or $nextMode -eq "expedition") { "Normal" } else { "Hidden" })
             Write-Output "[OWTEST] launched mode=$nextMode pid=$($proc.Id)"
             $running.Add(@{
                 Mode      = $nextMode
@@ -275,7 +301,7 @@ foreach ($m in $modeList) {
             if ($m -eq 'baseline') {
                 if ($clean) { Set-Content -Path $baselineFile -Value $summary.Line -Encoding UTF8 }
                 else { Write-Output "[OWTEST] baseline run not clean; $baselineFile left unchanged" }
-            } elseif (Test-Path $baselineFile) {
+            } elseif ($m -ne "expedition" -and (Test-Path $baselineFile)) {
                 $comparison = @(Compare-PerfSummary $summary.Line (Get-Content $baselineFile -Raw))
                 $comparison | Write-Output
                 $comparison | Set-Content (Join-Path $inst.ModeDir 'perf-vs-baseline.txt') -Encoding UTF8
@@ -291,6 +317,9 @@ foreach ($m in $modeList) {
     Get-ChildItem $shotsDir -Filter "owtest_*.png" -ErrorAction SilentlyContinue |
         ForEach-Object { Move-Item $_.FullName (Join-Path $inst.ModeDir $_.Name) -Force }
 
+    if ($clean -and $m -eq 'expedition') {
+        & (Join-Path $PSScriptRoot 'compare-expedition.ps1') -After $runRootAbs -Before $CompareTo
+    }
     if (-not $clean) { $allClean = $false }
     $results.Add([pscustomobject]@{
         mode    = $m

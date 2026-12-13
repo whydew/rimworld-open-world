@@ -78,7 +78,7 @@ namespace OpenWorld
         public static bool Prefix()
         {
             if (!SelfTest.Enabled) return true;
-            QuickStart.Setup();
+            QuickStart.Setup(SelfTest.Mode == "expedition" ? SelfTestScripts.SelectExpedition : null);
             return false;
         }
     }
@@ -111,6 +111,7 @@ namespace OpenWorld
         static float waitStart;
         static bool finished, summarizing;
         static IntVec3[] savedCells;
+        static List<string> expeditionSnapshots;
         const float TimeoutSeconds = 2400f; // a dense-forest window walks ~1 chunk per 90 s of real time
 
         public static void Postfix()
@@ -141,6 +142,7 @@ namespace OpenWorld
                     "raid" => SelfTestScripts.Raid(),
                     "droppods" => SelfTestScripts.DropPods(),
                     "caravan" => SelfTestScripts.Caravan(),
+                    "expedition" => SelfTestScripts.Expedition(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
@@ -172,9 +174,13 @@ namespace OpenWorld
                             return;
                         }
                         if (SelfTest.Mode == "recycle") savedCells = ChunkStore.Current.Snapshots.SelectMany(s => s.Cells).ToArray();
+                        if (SelfTest.Mode == "expedition") expeditionSnapshots = SelfTestScripts.StoreHashes();
                         script = PerfProbe.Summary(SelfTest.Mode).GetEnumerator();
                         return;
                     }
+                    if (SelfTest.Mode == "expedition")
+                        SelfTest.Check(expeditionSnapshots.Count > 0 && expeditionSnapshots.SequenceEqual(SelfTestScripts.StoreHashes()),
+                            "expedition: stored chunk contents survive save/load");
                     if (SelfTest.Mode == "recycle")
                     {
                         var w = Find.CurrentMap.GetComponent<Window>();
@@ -1206,7 +1212,7 @@ namespace OpenWorld
             }
             finally { foreach (var pair in original) pair.Key.compressor = pair.Value; }
         }
-        static List<string> StoreHashes() => ChunkStore.Current.Snapshots.OrderBy(s => s.X).ThenBy(s => s.Z).Select(s => $"{s.X},{s.Z}:{s.UnloadTick}:{s.ContentHash():X16}").ToList();
+        internal static List<string> StoreHashes() => ChunkStore.Current.Snapshots.OrderBy(s => s.X).ThenBy(s => s.Z).Select(s => $"{s.X},{s.Z}:{s.UnloadTick}:{s.ContentHash():X16}").ToList();
 
         // Synthetic fixtures for seam mode only; the live window never uses this throwaway reset.
         static void ClearFixture(Map map, CellRect rect)

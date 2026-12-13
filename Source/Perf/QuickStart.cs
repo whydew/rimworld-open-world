@@ -10,7 +10,7 @@ namespace OpenWorld.Perf
         public static string Seed => GenCommandLine.TryGetCommandLineArg("openWorldSeed", out var s) ? s : "openworld";
         public static string Biome => GenCommandLine.TryGetCommandLineArg("openWorldBiome", out var s) ? s : null;
 
-        public static void Setup()
+        public static void Setup(System.Action selectStart = null)
         {
             Current.ProgramState = ProgramState.Entry;
             Game.ClearCaches();
@@ -19,11 +19,12 @@ namespace OpenWorld.Perf
             Current.Game.Scenario = ScenarioDefOf.Crashlanded.scenario;
             Find.Scenario.PreConfigure();
             Current.Game.storyteller = new Storyteller(StorytellerDefOf.Cassandra, DifficultyDefOf.Rough);
-            Current.Game.World = WorldGenerator.GenerateWorld(0.3f, Seed, OverallRainfall.Normal,
+            Current.Game.World = WorldGenerator.GenerateWorld(selectStart == null ? 0.3f : 1f, Seed, OverallRainfall.Normal,
                 OverallTemperature.Normal, OverallPopulation.Normal, LandmarkDensity.Normal);
             Find.GameInitData.ChooseRandomStartingTile();
             Find.GameInitData.mapSize = Size;
-            if (Biome != null)
+            if (selectStart != null) selectStart();
+            else if (Biome != null)
             {
                 bool found = false;
                 var grid = Find.WorldGrid;
@@ -38,7 +39,7 @@ namespace OpenWorld.Perf
                 if (!found) Log.Message($"[OWTEST] INFO: no settleable {Biome} tile; keeping the random start");
             }
             // A real (non-quick) start: colonists arrive in falling drop pods instead of instantly.
-            Find.GameInitData.startedFromEntry = SelfTest.Mode == "droppods";
+            Find.GameInitData.startedFromEntry = GenCommandLine.TryGetCommandLineArg("openWorldSelfTest", out var mode) && mode == "droppods";
             Find.Scenario.PostIdeoChosen();
             Log.Message($"[OWTEST] INFO: quickstart seed={Seed} biome={Biome ?? "random"} tile={Find.GameInitData.startingTile} size={Size}");
         }

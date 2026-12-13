@@ -228,8 +228,8 @@ namespace OpenWorld
                 Find.WindowStack.Add(tradeDlg);
                 yield return Frames(2);
                 SelfTest.Check(Find.WindowStack.Windows.Contains(tradeDlg) && TradeSession.Active &&
-                    peaceful.trader.ColonyThingsWillingToBuy(negotiator).Any(t => t.def == ThingDefOf.Silver),
-                    "caravan: Dialog_Trade opens with settlement and lists caravan cargo");
+                    TradeSession.deal.AllTradeables.Any(t => t.ThingDef == ThingDefOf.Silver && t.CountHeldBy(Transactor.Colony) > 0),
+                    "caravan: settlement deal includes spendable caravan silver");
                 tradeDlg.Close(false);
                 TradeSession.Close();
             }
