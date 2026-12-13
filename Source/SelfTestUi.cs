@@ -23,7 +23,10 @@ namespace OpenWorld
             var group = w.map.mapPawns.FreeColonistsSpawned.ToList();
             if (!SelfTest.Check(group.Count >= 2, "ui: start group has colonists")) yield break;
             Destinations.Current.Ensure();
-            var home = Destinations.Current.Entries.Single(d => d.Landing);
+            var home = Destinations.Current.Entries.Single(d => d.Landing);
+            var places = Places.Options();
+            SelfTest.Check(places.Count == Destinations.Current.Entries.Count(d => d.Discovered) && places[0].Label == home.Name + "  (0 chunks away)",
+                $"ui: discovered places list starts with the landing site beside the group ({places.Count} places, first '{places[0].Label}')");
             bool savedFastTravel = FastTravel.Enabled;
             SelfTest.Check(!FastTravel.Enabled && MarkerTravel(w) == null && FastTravel.GroupOptions(home).All(o => o.Disabled),
                 "ui: fast travel disabled by default in marker and destination menus");
@@ -155,8 +158,11 @@ namespace OpenWorld
             w = Find.CurrentMap.GetComponent<Window>(); w.AutoMove = false;
             group = w.map.mapPawns.FreeColonistsSpawned.ToList();
             snapshot = ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == baseChunk.x && s.Z == baseChunk.z);
-            SelfTest.Check(snapshot?.ContentHash() == hash, "ui: base snapshot survives save/load");
-            home = Destinations.Current.Entries.Single(d => d.Landing);
+            SelfTest.Check(snapshot?.ContentHash() == hash, "ui: base snapshot survives save/load");
+            home = Destinations.Current.Entries.Single(d => d.Landing);
+            var landingEntry = Places.Options().Single(o => o.Label.StartsWith(home.Name + "  ("));
+            SelfTest.Check(landingEntry.Label.EndsWith(" away)") && landingEntry.Label.Contains("(0 chunks") == false,
+                "ui: places list measures the landing site from the travelling group: " + landingEntry.Label);
             SelfTest.Check(FastTravel.GroupOptions(home).Any(o => !o.Disabled), "ui: destination menu offers travel for the group away from home");
             OpenWorld(w.map.Tile);
             yield return Frames(5);
