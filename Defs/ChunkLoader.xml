@@ -3,7 +3,7 @@
   <ThingDef ParentName="BuildingBase">
     <defName>OpenWorld_ChunkLoader</defName>
     <label>chunk loader</label>
-    <description>Keeps its chunk and its surroundings loaded while colonists are far away. Each far-off loader costs a whole window.</description>
+    <description>Keeps its chunk and its surroundings loaded while colonists are far away. A far-off loader opens a small window of 3x3 chunks; nearby loaders share one.</description>
     <graphicData>
       <texPath>Things/Building/Misc/DropBeacon</texPath>
       <graphicClass>Graphic_Single</graphicClass>

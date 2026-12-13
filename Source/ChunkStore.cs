@@ -772,7 +772,7 @@ namespace OpenWorld
             {
                 if (map.zoneManager.AllZones.Any(z => z.ID == m.Id)) continue;
                 var source = Find.Maps.SelectMany(m => m.zoneManager.AllZones).FirstOrDefault(z => z.ID == m.Id);
-                if (source != null) m.Id = Twin(source, map).ID;
+                if (source != null && Twin(source, map) is Zone twin) m.Id = twin.ID;
             }
             foreach (var m in Areas)
             {
@@ -807,7 +807,16 @@ namespace OpenWorld
                 var created = new Zone_Growing(map.zoneManager); created.SetPlantDefToGrow(growing.GetPlantDefToGrow()); created.allowSow = growing.allowSow; created.allowCut = growing.allowCut; twin = created;
             }
             else if (source is Zone_Fishing) twin = new Zone_Fishing(map.zoneManager);
-            else throw new InvalidOperationException("Unsupported zone twin: " + source.GetType());
+            else
+            {
+                // Modded zones follow the vanilla (ZoneManager) constructor convention; their settings aren't copied.
+                try { twin = (Zone)Activator.CreateInstance(source.GetType(), map.zoneManager); }
+                catch (Exception e)
+                {
+                    Log.WarningOnce($"[OpenWorld] Zone type {source.GetType()} cannot follow its chunk into another window, so its cells lose the zone: {e.Message}", source.GetType().GetHashCode());
+                    return null;
+                }
+            }
             twin.label = source.RenamableLabel; twin.color = source.color; map.zoneManager.RegisterZone(twin); return twin;
         }
         public static Area Twin(Area source, Map map)
@@ -818,7 +827,7 @@ namespace OpenWorld
         }
         public static void RewriteStore(Map from, Map to)
         {
-            var zones = from.zoneManager.AllZones.ToDictionary(z => z.ID, z => Twin(z, to).ID);
+            var zones = from.zoneManager.AllZones.Select(z => (source: z, twin: Twin(z, to))).Where(p => p.twin != null).ToDictionary(p => p.source.ID, p => p.twin.ID);
             var areas = from.areaManager.AllAreas.Select(a => (source: a, twin: Twin(a, to))).Where(p => p.twin != null).ToDictionary(p => p.source.ID, p => p.twin.ID);
             foreach (var snapshot in ChunkStore.Current.Snapshots)
             {

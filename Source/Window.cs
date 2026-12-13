@@ -19,7 +19,10 @@ namespace OpenWorld
         // A full map list pass and tick work grow with the square of this.
         public const int MinRingSlots = 7, DefaultRingSlots = 11, MaxRingSlots = 19;
         public static int SettingSlots = DefaultRingSlots;
-        public static int RingSlots => SelfTest.Enabled ? Math.Clamp(SelfTest.Size / GlobalGrid.ChunkSize, MinRingSlots, MaxRingSlots) : SettingSlots;
+        public static int RingSlots => LiveRingSlots() ?? SettingSlots;
+        // All torus windows of a game share one size (Cylinder), so a setting changed mid-game applies to the next game.
+        static int? LiveRingSlots() => Current.Game == null ? null
+            : Find.Maps.Where(Cylinder.On).Select(m => (int?)(m.Size.x / GlobalGrid.ChunkSize)).FirstOrDefault();
         public int Slots = MaxRingSlots;
         public bool Fixed;
         public int Size => Slots * GlobalGrid.ChunkSize;
@@ -707,6 +710,8 @@ namespace OpenWorld
         public OpenWorldMod(ModContentPack content) : base(content)
         {
             settings = GetSettings<OpenWorldSettings>();
+            // Self-tests never write settings, so -openWorldSize can stand in for the slider.
+            if (SelfTest.Enabled) Window.SettingSlots = Math.Clamp(SelfTest.Size / GlobalGrid.ChunkSize, Window.MinRingSlots, Window.MaxRingSlots);
             var harmony = new Harmony("matt.openworld");
             SelfTest.InitLog(harmony);
             harmony.PatchAll(typeof(OpenWorldMod).Assembly);
@@ -721,7 +726,7 @@ namespace OpenWorld
             int width = Window.SettingSlots * GlobalGrid.ChunkSize;
             listing.Label($"Render distance: {width} x {width} cells ({Window.SettingSlots} chunks across)");
             Window.SettingSlots = UnityEngine.Mathf.RoundToInt(listing.Slider(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots));
-            listing.Label("Sets the area loaded and simulated in new windows. Larger areas cost more memory and CPU time.");
+            listing.Label("Sets the area loaded and simulated in each window. Applies to new games; a running game keeps its size. Larger areas cost more memory and CPU time.");
             listing.Gap();
             listing.CheckboxLabeled("Enable fast travel", ref FastTravel.Enabled, "Opt-in: allow instant fast travel between discovered destinations on the world map.");
             listing.Gap();
