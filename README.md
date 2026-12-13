@@ -82,7 +82,8 @@ Open the world screen to see:
 - explored tiles and each window's range,
 - a ring for each discovered destination,
 - a dot for each colonist; colonists close together show as one dot with a count. Hover for names. Click for a menu: fast travel with that group, or zoom to a colonist,
-- a house marker for your base: the largest cluster of chunks with your buildings. Hover for its size, wealth, colonists there, and weather (or when you last saw it). Click to jump to it, or fast travel there if it is saved away.
+- a house marker for your base: the largest cluster of chunks with your buildings. Hover for its size, wealth, colonists there, and weather (or when you last saw it). Click to jump to it, or fast travel there if it is saved away,
+- a **Discovered places** button in the play-settings buttons at the bottom right: a list of every discovered destination, nearest to your colonists first. Click one to look at it.
 
 ### Minimap
 
