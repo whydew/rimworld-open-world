@@ -136,9 +136,19 @@ namespace OpenWorld
             return Vector2.Distance(point, link.a + t * delta);
         }
 
-        TerrainDef TerrainAt(int x, int z, int tile, ThingDef rock, float elevation, out bool clearRock, float? suppliedFertility = null)
+        // Tile borders are straight Voronoi edges: a smooth three-octave warp makes them meander.
+        // Per-cell dither would checker the two tiles' rock types and patches along the border.
+        Vector2 Warped(int x, int z) => new Vector2(
+            x + (Noise(x, z, 80, 30) - 0.5f) * 110 + (Noise(x, z, 27, 32) - 0.5f) * 36 + (Noise(x, z, 8, 34) - 0.5f) * 10,
+            z + (Noise(x, z, 80, 31) - 0.5f) * 110 + (Noise(x, z, 27, 33) - 0.5f) * 36 + (Noise(x, z, 8, 35) - 0.5f) * 10);
+        const float PatchFadeCells = 30;
+
+        TerrainDef TerrainAt(int x, int z, Vector2 at, int tile, ThingDef rock, float elevation, out bool clearRock, float? suppliedFertility = null)
         {
             var data = Find.WorldGrid[tile]; var biome = data.PrimaryBiome;
+            // Patches (swamp water, marsh) fade out towards a tile of another biome, which lacks them, instead of being cut off.
+            float patchFade = biome.terrainPatchMakers.Count == 0 ? 1 :
+                Mathf.Clamp01(grid.CellsToBorder(at.x, at.y, tile, n => Find.WorldGrid[n].PrimaryBiome != biome) / PatchFadeCells);
             float fertility = suppliedFertility ?? Fertility(x, z);
             clearRock = data.WaterCovered;
             TerrainDef terrain = TerrainThreshold.TerrainAtValue(biome.terrainsByFertility, fertility) ?? TerrainDefOf.Sand;
@@ -148,7 +158,7 @@ namespace OpenWorld
                 float value = 0, weight = 1, total = 0, scale = 1f / Math.Max(0.0001f, patch.perlinFrequency);
                 for (int i = 0; i < patch.perlinOctaves; i++)
                 { value += (Noise(x, z, scale, 100 + i) * 2 - 1) * weight; total += weight; weight *= patch.perlinPersistence; scale /= patch.perlinLacunarity; }
-                var candidate = TerrainThreshold.TerrainAtValue(patch.thresholds, value / Math.Max(0.001f, total));
+                var candidate = TerrainThreshold.TerrainAtValue(patch.thresholds, value / Math.Max(0.001f, total) - (1 - patchFade) * 1.5f);
                 if (candidate != null) { terrain = candidate; break; }
             }
             if (data.WaterCovered)
@@ -156,7 +166,7 @@ namespace OpenWorld
                 bool shore = false;
                 for (int dx = -1; dx <= 1; dx++)
                     for (int dz = -1; dz <= 1; dz++)
-                        if (!Find.WorldGrid[grid.TileAtCell(x + dx * 25, z + dz * 25)].WaterCovered) shore = true;
+                        if (!Find.WorldGrid[grid.TileAtCell(at.x + dx * 25, at.y + dz * 25)].WaterCovered) shore = true;
                 terrain = shore ? biome.oceanShallowTerrain ?? biome.waterShallowTerrain ?? TerrainDefOf.WaterOceanShallow : biome.oceanDeepTerrain ?? biome.waterDeepTerrain ?? TerrainDefOf.WaterOceanDeep;
             }
             else
@@ -165,7 +175,7 @@ namespace OpenWorld
                 float shore = 10000;
                 for (int dx = -1; dx <= 1; dx++)
                     for (int dz = -1; dz <= 1; dz++)
-                        if ((dx != 0 || dz != 0) && Find.WorldGrid[grid.TileAtCell(x + dx * 25, z + dz * 25)].WaterCovered)
+                        if ((dx != 0 || dz != 0) && Find.WorldGrid[grid.TileAtCell(at.x + dx * 25, at.y + dz * 25)].WaterCovered)
                             shore = Math.Min(shore, Mathf.Sqrt(dx * dx + dz * dz) * 25);
                 if (shore < 40 && shore + (Noise(x, z, 40, 55) - 0.5f) * 20 < 32)
                     terrain = biome.coastalBeachTerrain ?? TerrainDefOf.Sand;
@@ -269,14 +279,14 @@ namespace OpenWorld
                     processed++;
                     PhaseMs[3] += Lap();
                     int x = canonicalX * 50 + cell.x - rect.minX, z = cz * 50 + cell.z - rect.minZ;
-                    // Dither the tile selection in a narrow band; all samples are global, including at chunk boundaries.
-                    int tile = grid.TileAtCell(x + (RandomAt(x, z, 30) - 0.5f) * 8, z + (RandomAt(x, z, 31) - 0.5f) * 8);
+                    var at = Warped(x, z);
+                    int tile = grid.TileAtCell(at.x, at.y);
                     var data = Find.WorldGrid[tile]; var biome = data.PrimaryBiome;
                     var rock = RockAt(tile, x, z);
                     float elevation = landmarkTerrain ? MapGenerator.Elevation[cell] : Elevation(x, z);
                     bool polar = grid.IsPolar(cz), clearRock;
                     bool settlement = clearing.HasValue && clearing.Value.Contains(cell);
-                    TerrainDef terrain = TerrainAt(x, z, tile, rock, elevation, out clearRock, landmarkTerrain ? MapGenerator.Fertility[cell] : null);
+                    TerrainDef terrain = TerrainAt(x, z, at, tile, rock, elevation, out clearRock, landmarkTerrain ? MapGenerator.Fertility[cell] : null);
                     if (polar) terrain = TerrainDefOf.Ice;
                     if (collectAllowed)
                     {

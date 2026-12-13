@@ -90,6 +90,19 @@ namespace OpenWorld
         }
         public bool IsPolar(int cz) => cz < SouthPoleRow || cz > NorthPoleRow;
         public int TileAtChunk(int cx, int cz) => TileAtCell(cx * (float)ChunkSize + 25, cz * (float)ChunkSize + 25);
+        // Approximate cells from a point in `tile` to its nearest edge with a neighbor matching `other`; MaxValue if none.
+        public float CellsToBorder(float x, float z, int tile, Func<int, bool> other)
+        {
+            var point = DirectionOfCell(x, Mathf.Clamp(z, 0, LatitudeCells));
+            float best = float.MaxValue;
+            foreach (int n in neighbors[tile])
+                if (other(n))
+                {
+                    var normal = centers[tile] - centers[n];
+                    best = Math.Min(best, Vector3.Dot(point, normal) / normal.magnitude);
+                }
+            return best == float.MaxValue ? best : best * CircumferenceCells / (2 * Mathf.PI);
+        }
         public int TileAtCell(float x, float z)
         {
             Vector2 ll = LongLatOfCell(x, Mathf.Clamp(z, 0, LatitudeCells));

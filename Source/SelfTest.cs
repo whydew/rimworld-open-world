@@ -238,8 +238,8 @@ namespace OpenWorld
             SelfTest.Check(grid.IsPolar(-1) && grid.IsPolar(grid.LatitudeChunks) && !grid.IsPolar(grid.LatitudeChunks / 2),
                 $"gen: pole rows outside [{grid.SouthPoleRow},{grid.NorthPoleRow}] are impassable");
 
-            IntVec3 tileBorder = window.StartCell;
-            bool foundBorder = false;
+            IntVec3 tileBorder = window.StartCell, biomeBorder = window.StartCell;
+            bool foundBorder = false, foundBiomeBorder = false;
             for (int index = 0; index < window.Slots * window.Slots; index++)
             {
                 int cx = window.ChunkX[index], cz = window.ChunkZ[index];
@@ -255,9 +255,14 @@ namespace OpenWorld
                     foreach (var c in rect)
                     {
                         int gx = cx * 50 + c.x - rect.minX, gz = cz * 50 + c.z - rect.minZ;
-                        if ((grid.TileAtCell(gx, gz) != grid.TileAtCell(gx + 1, gz) || grid.TileAtCell(gx, gz) != grid.TileAtCell(gx, gz + 1)) &&
+                        int here = grid.TileAtCell(gx, gz), east = grid.TileAtCell(gx + 1, gz), north = grid.TileAtCell(gx, gz + 1);
+                        if ((here != east || here != north) &&
                             (!foundBorder || TorusDistSq(c, window.StartCell) < TorusDistSq(tileBorder, window.StartCell)))
                         { tileBorder = c; foundBorder = true; }
+                        var biome = Find.WorldGrid[here].PrimaryBiome;
+                        if ((Find.WorldGrid[east].PrimaryBiome != biome || Find.WorldGrid[north].PrimaryBiome != biome) &&
+                            (!foundBiomeBorder || TorusDistSq(c, window.StartCell) < TorusDistSq(biomeBorder, window.StartCell)))
+                        { biomeBorder = c; foundBiomeBorder = true; }
                     }
             }
             SelfTest.Check(foundBorder, "gen: window contains a tile border for the close-up screenshot");
@@ -356,6 +361,7 @@ namespace OpenWorld
             SelfTest.Check(reachableFogged == 0 && reachable > open / 2, $"gen: start reveals all open ground reachable across the map seams (fogged {reachableFogged}/{reachable} reachable; {openFogged}/{open} open unroofed cells fogged in all)");
             foreach (var w in Screenshot("gen_overview", window.StartCell, 200)) yield return w;
             foreach (var w in Screenshot("gen_tile_border", tileBorder, 45)) yield return w;
+            if (foundBiomeBorder) foreach (var w in Screenshot("gen_biome_border", biomeBorder, 80)) yield return w;
 
             int ticks0 = Find.TickManager.TicksGame, frames0 = Time.frameCount;
             var idle = Stopwatch.StartNew();
