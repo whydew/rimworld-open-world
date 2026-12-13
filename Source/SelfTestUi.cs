@@ -22,6 +22,12 @@ namespace OpenWorld
             var w = Find.CurrentMap.GetComponent<Window>(); w.AutoMove = false;
             var group = w.map.mapPawns.FreeColonistsSpawned.ToList();
             if (!SelfTest.Check(group.Count >= 2, "ui: start group has colonists")) yield break;
+            SelfTest.Check(OpenWorldMod.Presets.Length == 3 && OpenWorldMod.Presets.All(p => p.Slots >= Window.MinRingSlots && p.Slots <= Window.MaxRingSlots)
+                && OpenWorldMod.Presets.Any(p => p.Slots == Window.DefaultRingSlots), "ui: render distance presets are in range and include the default");
+            var settings = new Dialog_ModSettings(LoadedModManager.GetMod<OpenWorldMod>());
+            Find.WindowStack.Add(settings);
+            foreach (var wait in Screenshot("ui_settings", group[0].Position, 40)) yield return wait;
+            settings.Close(false);
             Destinations.Current.Ensure();
             var home = Destinations.Current.Entries.Single(d => d.Landing);
             bool savedFastTravel = FastTravel.Enabled;
