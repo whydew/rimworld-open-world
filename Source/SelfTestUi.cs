@@ -98,6 +98,18 @@ namespace OpenWorld
                 SelfTest.Check(report.Contains($"chunk=({GlobalGrid.Mod(at.x, GlobalGrid.Current.CircumferenceChunks)},{at.z})") && report.Contains("local=" + reporter.Position) && report.Contains("owned=True") && copied == report,
                     "ui: right-click location report names the colonist's chunk and reaches the clipboard: " + report);
             }
+            {
+                // A visible hostile gets a pulsing threat halo on the minimap.
+                var enemy = Find.FactionManager.RandomEnemyFaction();
+                var raider = PawnGenerator.GeneratePawn(new PawnGenerationRequest(enemy.RandomPawnKind(), enemy));
+                var near = CellFinder.RandomClosewalkCellNear(group[0].Position + new IntVec3(8, 0, 0), w.map, 4);
+                GenSpawn.Spawn(raider, near, w.map);
+                Minimap.CollectPawns(w);
+                SelfTest.Check(Minimap.ThreatMarkers == 1, $"ui: minimap marks the visible raider as an active threat ({Minimap.ThreatMarkers})");
+                foreach (var wait in Screenshot("ui_minimap_threat", center, 40)) yield return wait;
+                raider.Destroy(); Minimap.CollectPawns(w);
+                SelfTest.Check(Minimap.ThreatMarkers == 0, "ui: threat halo clears when the raider is gone");
+            }
             var image = new UnityEngine.Rect(500, 100, 190, 190);
             bool Hidden(float x, float y) => Minimap.CameraBox(image, new UnityEngine.Rect(x, y, 80, 50)).width == 0;
             SelfTest.Check(Hidden(10, 150) && Hidden(800, 150) && Hidden(550, 0) && Hidden(550, 340)

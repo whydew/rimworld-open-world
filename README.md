@@ -22,7 +22,7 @@ Subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedet
 - **Caravans and settlement trade.** Vanilla's Form caravan dialog starts on-map auto-walking caravans with pack animals, needs/night pauses, and live-map ambushes, demands and meetings. Colonists visiting a discovered settlement on foot can also right-click the marked settlement trader to trade or offer gifts.
 - **Discovery and optional fast travel.** Settlements and landmarks become destinations when a colonist comes within 1 chunk of them. Instant fast travel to discovered destinations can be enabled in mod settings (off by default).
 - **World map.** The world screen tints explored tiles and each window's range, rings discovered destinations, and shows a dot for every colonist at its exact position, plus a house marker for your base. Click a colonist or the base to jump straight to it.
-- **Minimap.** A small map of the current window in the top-right corner shows terrain, your buildings, colonists and visible hostiles. Click or drag it to move the camera; buttons under it cycle colonists, follow a pawn, or enlarge the map.
+- **Minimap.** A small map of the current window in the top-right corner shows terrain, your buildings, colonists and visible hostiles; active threats pulse. Click or drag it to move the camera; buttons under it cycle colonists, follow a pawn, or enlarge the map.
 - **Chunk loaders.** A small building that keeps the area around it running while your colonists are far away.
 - **Raids while you are away.** Outposts you left behind can be raided. You find out when you come back.
 - **Climate follows the group.** Each window takes its temperature, weather, growing season and biome from the world tile under its centre.

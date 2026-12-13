@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
@@ -34,7 +35,8 @@ namespace OpenWorld
         internal static bool Expanded;
         static readonly Dictionary<TerrainDef, Color> terrainColors = new();
         static readonly System.WeakReference<Map> lastMap = new(null), pawnMap = new(null);
-        static readonly List<(IntVec3 Cell, Color Color, float Size)> pawns = new();
+        static readonly List<(IntVec3 Cell, Color Color, float Size, bool Threat)> pawns = new();
+        static readonly Color Hostile = new(1f, .32f, .28f);
         static Texture2D dot;
         static Texture2D texture;
         static Color32[] pixels;
@@ -173,22 +175,7 @@ namespace OpenWorld
             Widgets.DrawWindowBackground(panel);
             GUI.DrawTexture(image, mapImage);
             float now = Time.realtimeSinceStartup;
-            if (!pawnMap.TryGetTarget(out var map) || map != w.map || now >= nextPawns)
-            {
-                pawnMap.SetTarget(w.map); nextPawns = now + .5f; pawns.Clear();
-                var spawned = w.map.mapPawns.AllPawnsSpawned;
-                for (int i = 0; i < spawned.Count; i++)
-                {
-                    var p = spawned[i];
-                    if (p.IsColonist) pawns.Add((p.Position, new Color(.70f, 1f, .52f), 6f));
-                    else if (!p.Position.Fogged(w.map))
-                    {
-                        if (p.HostileTo(Faction.OfPlayer)) pawns.Add((p.Position, new Color(1f, .32f, .28f), 6f));
-                        else if (p.RaceProps.Animal && p.Faction == Faction.OfPlayer)
-                            pawns.Add((p.Position, new Color(.85f, .83f, .73f), 3f));
-                    }
-                }
-            }
+            if (!pawnMap.TryGetTarget(out var map) || map != w.map || now >= nextPawns) { nextPawns = now + .5f; CollectPawns(w); }
             float scale = image.width / w.Size;
             var color = GUI.color;
             var view = Find.CameraDriver.CurrentViewRect;
@@ -210,10 +197,18 @@ namespace OpenWorld
                 Widgets.DrawBoxSolid(new Rect(edge.x - 3, edge.y - 3, 6, 6), new Color(1f, .8f, .36f));
             }
             if (dot == null) dot = CreateDot();
+            // Active threats pulse, so an attack anywhere in a large window shows at a glance.
+            float pulse = now * 1.2f % 1f;
             foreach (var pawn in pawns)
             {
                 var c = Offset(w, pawn.Cell);
                 float x = image.x + (c.x + .5f) * scale, y = image.yMax - (c.z + .5f) * scale;
+                if (pawn.Threat)
+                {
+                    float halo = 6 + 18 * pulse;
+                    GUI.color = new Color(Hostile.r, Hostile.g, Hostile.b, .7f * (1 - pulse));
+                    GUI.DrawTexture(new Rect(x - halo / 2, y - halo / 2, halo, halo), dot);
+                }
                 float radius = pawn.Size / 2f;
                 GUI.color = MarkerOutline;
                 GUI.DrawTexture(new Rect(x - radius - 1, y - radius - 1, pawn.Size + 2, pawn.Size + 2), dot);
@@ -221,6 +216,24 @@ namespace OpenWorld
                 GUI.DrawTexture(new Rect(x - radius, y - radius, pawn.Size, pawn.Size), dot);
             }
             GUI.color = color;
+        }
+
+        internal static int ThreatMarkers => pawns.Count(p => p.Threat);
+        internal static void CollectPawns(Window w)
+        {
+            pawnMap.SetTarget(w.map); pawns.Clear();
+            var spawned = w.map.mapPawns.AllPawnsSpawned;
+            for (int i = 0; i < spawned.Count; i++)
+            {
+                var p = spawned[i];
+                if (p.IsColonist) pawns.Add((p.Position, new Color(.70f, 1f, .52f), 6f, false));
+                else if (!p.Position.Fogged(w.map))
+                {
+                    if (p.HostileTo(Faction.OfPlayer)) pawns.Add((p.Position, Hostile, 6f, GenHostility.IsActiveThreatTo(p, Faction.OfPlayer)));
+                    else if (p.RaceProps.Animal && p.Faction == Faction.OfPlayer)
+                        pawns.Add((p.Position, new Color(.85f, .83f, .73f), 3f, false));
+                }
+            }
         }
 
         internal static void NextColonist(Window w)
