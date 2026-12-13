@@ -119,6 +119,14 @@ namespace OpenWorld
             Find.World.renderer.wantedMode = WorldRenderMode.None;
             Messages.Clear();
             foreach (var wait in Screenshot("ui_minimap", center, 40)) yield return wait;
+            // A tall vanilla alert/letter stack moves the minimap left of the 154 px alert column instead of under it.
+            SelfTest.Check(Minimap.Panel(float.MaxValue).xMax == UI.screenWidth - 12, "ui: minimap sits in the top-right corner with a short alert stack");
+            for (int i = 0; i < 20; i++) Find.LetterStack.ReceiveLetter("OW test letter " + i, "Self-test letter.", LetterDefOf.NeutralEvent, playSound: false);
+            foreach (var wait in Screenshot("ui_minimap_letters", center, 40)) yield return wait;
+            var crowded = Minimap.Panel(Minimap.RightStackTop);
+            SelfTest.Check(Minimap.RightStackTop < Minimap.Panel(float.MaxValue).yMax && crowded.xMax <= UI.screenWidth - 154,
+                $"ui: minimap steps beside a tall letter stack (stack top {Minimap.RightStackTop:F0}, panel x {crowded.x:F0}-{crowded.xMax:F0})");
+            foreach (var letter in Find.LetterStack.LettersListForReading.ToList()) Find.LetterStack.RemoveLetter(letter);
             Find.Selector.ClearSelection();
             FollowCam.Enabled = false;
             Minimap.ToggleFollow(w);
