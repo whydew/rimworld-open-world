@@ -280,7 +280,11 @@ namespace OpenWorld
 
         IntVec3 Here => LiveWindow is Window w ? LeadGlobalCell(w) : CellOfTile(Tile);
 
-        public float RemainingCells => HasOrder ? RouteCells(Here, RouteTiles.Skip(RouteIndex), TargetCell) : 0;
+        static float ArriveStopCells(bool settlement) => settlement ? 24f : 18f;
+
+        public float RemainingCells => HasOrder
+            ? Mathf.Max(1f, RouteCells(Here, RouteTiles.Skip(RouteIndex), TargetCell) - ArriveStopCells(TargetSettlement != null))
+            : 0;
 
         /// <summary>Game ticks to walk this many cells: the order's measured pace once it has one, else the slowest walker's speed.</summary>
         public int EstimateTicks(float cells)
@@ -301,7 +305,8 @@ namespace OpenWorld
             using var path = Tile.Layer.Pather.FindPath(Tile, tile, null);
             if (!path.Found) return null;
             var route = Enumerable.Range(0, path.NodesLeftCount).Select(i => path.Peek(i)).ToList();
-            return "about " + EstimateTicks(RouteCells(Here, route, CellOfTile(tile))).ToStringTicksToPeriod();
+            float stop = ArriveStopCells(Find.WorldObjects.SettlementAt(tile) != null);
+            return "about " + EstimateTicks(Mathf.Max(1f, RouteCells(Here, route, CellOfTile(tile)) - stop)).ToStringTicksToPeriod();
         }
 
         void RebuildRoute()

@@ -165,7 +165,7 @@ namespace OpenWorld
             {
                 var inc = IncidentDef.Named(defName);
                 var parms = StorytellerUtility.DefaultParmsNow(inc.category, owc);
-                parms.points = Math.Max(parms.points, 200f);
+                parms.points = Math.Max(parms.points, 400f);
                 parms.forced = true; // skip storyteller gates (early-game big-threat grace); our CanFireNowSub patch still runs
                 SelfTest.Check(owc.CanFireCaravanIncident, $"caravan: caravan accepts {defName} while marching away from home " +
                     $"(order={owc.HasOrder}, paused={owc.Paused}, event={owc.EventPaused}, away={owc.AwayFromHome()}, threat={owc.HasActiveThreat()}, " +
