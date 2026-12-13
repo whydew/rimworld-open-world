@@ -28,7 +28,7 @@ namespace OpenWorld
             Find.WindowStack.Add(settings);
             foreach (var wait in Screenshot("ui_settings", group[0].Position, 40)) yield return wait;
             settings.Close(false);
-            Destinations.Current.Ensure();
+            Destinations.Current.Ensure();
             var home = Destinations.Current.Entries.Single(d => d.Landing);
             bool savedFastTravel = FastTravel.Enabled;
             SelfTest.Check(!FastTravel.Enabled && MarkerTravel(w) == null && FastTravel.GroupOptions(home).All(o => o.Disabled),
