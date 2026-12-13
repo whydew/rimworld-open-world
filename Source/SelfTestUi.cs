@@ -127,6 +127,24 @@ namespace OpenWorld
             SelfTest.Check(FollowCam.Enabled && Find.Selector.SingleSelectedThing == group[1], "ui: next cycles the followed colonist");
             Minimap.ToggleFollow(w);
             SelfTest.Check(!FollowCam.Enabled, "ui: stop releases follow");
+            // Hotkeys go through the same handler as a real key press.
+            bool Press(KeyBindingDef key)
+            {
+                var saved = UnityEngine.Event.current;
+                UnityEngine.Event.current = new UnityEngine.Event { type = UnityEngine.EventType.KeyDown, keyCode = key.MainKey };
+                try { Minimap.HandleKeys(w); return UnityEngine.Event.current.type == UnityEngine.EventType.Used; }
+                finally { UnityEngine.Event.current = saved; }
+            }
+            SelfTest.Check(OpenWorldKeys.OpenWorld_ToggleFollowCam.MainKey == UnityEngine.KeyCode.Backslash && OpenWorldKeys.OpenWorld_ToggleMinimap.MainKey == UnityEngine.KeyCode.Equals,
+                "ui: follow and minimap hotkeys bound to \\ and =");
+            bool followUsed = Press(OpenWorldKeys.OpenWorld_ToggleFollowCam);
+            SelfTest.Check(followUsed && FollowCam.Enabled, "ui: follow hotkey starts following");
+            Press(OpenWorldKeys.OpenWorld_ToggleFollowCam);
+            SelfTest.Check(!FollowCam.Enabled, "ui: follow hotkey stops following");
+            bool minimapUsed = Press(OpenWorldKeys.OpenWorld_ToggleMinimap);
+            SelfTest.Check(minimapUsed && !Minimap.Enabled, "ui: minimap hotkey hides the minimap");
+            Press(OpenWorldKeys.OpenWorld_ToggleMinimap);
+            SelfTest.Check(Minimap.Enabled, "ui: minimap hotkey shows it again");
             Find.Selector.ClearSelection();
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
 

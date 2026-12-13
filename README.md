@@ -73,7 +73,7 @@ Build a **chunk loader** from the **Misc** architect tab. It costs 100 steel and
 
 ### Follow camera
 
-Use the **Follow selected pawn** toggle in the play-settings buttons at the bottom right of the screen. It only shows on Open World maps. While it is on, the camera follows the first selected pawn.
+Use the **Follow selected pawn** toggle in the play-settings buttons at the bottom right of the screen. It only shows on Open World maps. While it is on, the camera follows the first selected pawn. The `\` key toggles it too.
 
 ### World screen
 
@@ -86,7 +86,7 @@ Open the world screen to see:
 
 ### Minimap
 
-Toggle **Show window minimap** in the play-settings buttons at the bottom right. Click or drag on the minimap to move the camera. A gold marker on its edge points toward the camera when the camera is outside the minimap's view. The buttons under it are **Next** (jump to the next colonist), **Follow** / **Stop** (follow the selected pawn) and **Expand** / **Shrink**.
+Toggle **Show window minimap** in the play-settings buttons at the bottom right. Click or drag on the minimap to move the camera. A gold marker on its edge points toward the camera when the camera is outside the minimap's view. The buttons under it are **Next** (jump to the next colonist), **Follow** / **Stop** (follow the selected pawn) and **Expand** / **Shrink**. The `=` key shows or hides the minimap. Both keys can be changed in Options > Controls.
 
 ### Raids while away
 

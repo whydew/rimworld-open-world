@@ -9,6 +9,13 @@ using Verse;
 
 namespace OpenWorld
 {
+    [DefOf]
+    public static class OpenWorldKeys
+    {
+        public static KeyBindingDef OpenWorld_ToggleFollowCam, OpenWorld_ToggleMinimap;
+        static OpenWorldKeys() => DefOfHelper.EnsureInitializedInCtor(typeof(OpenWorldKeys));
+    }
+
     [StaticConstructorOnStartup]
     static class Minimap
     {
@@ -246,7 +253,7 @@ namespace OpenWorld
             TooltipHandler.TipRegion(button, NextTip);
             if (Widgets.ButtonText(button, "Next", active: w.map.mapPawns.FreeColonistsSpawned.Count > 0)) NextColonist(w);
             button.x += width + 3;
-            TooltipHandler.TipRegion(button, FollowTip);
+            TooltipHandler.TipRegion(button, FollowTip.text + "\n\n" + "HotKeyTip".Translate() + ": " + OpenWorldKeys.OpenWorld_ToggleFollowCam.MainKeyLabel);
             if (Widgets.ButtonText(button, FollowCam.Enabled ? "Stop" : "Follow", active: Cylinder.On(w.map))) ToggleFollow(w);
             button.x += width + 3;
             TooltipHandler.TipRegion(button, SizeTip);
@@ -254,8 +261,17 @@ namespace OpenWorld
             Text.Font = font;
         }
 
+        internal static void HandleKeys(Window w)
+        {
+            var e = Event.current;
+            if (e.type != EventType.KeyDown || !w.Initialized || w.Building) return;
+            if (OpenWorldKeys.OpenWorld_ToggleMinimap.KeyDownEvent) { Enabled = !Enabled; e.Use(); }
+            else if (OpenWorldKeys.OpenWorld_ToggleFollowCam.KeyDownEvent && Cylinder.On(w.map)) { ToggleFollow(w); e.Use(); }
+        }
+
         public static void OnGUI(Window w)
         {
+            HandleKeys(w);
             if (!Enabled || !w.Initialized || w.Building || !WorldRendererUtility.DrawingMap || Find.UIRoot.screenshotMode.FiltersCurrentEvent) return;
             const int toolbarHeight = 32, bottomMargin = 68;
             float top = Mathf.Clamp(UI.screenHeight - bottomMargin - toolbarHeight - PanelSize, 0, 132);

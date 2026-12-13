@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <KeyBindingDef>
+    <defName>OpenWorld_ToggleFollowCam</defName>
+    <label>follow selected pawn (Open World)</label>
+    <category>GameMapCamera</category>
+    <defaultKeyCodeA>Backslash</defaultKeyCodeA>
+  </KeyBindingDef>
+  <KeyBindingDef>
+    <defName>OpenWorld_ToggleMinimap</defName>
+    <label>show window minimap (Open World)</label>
+    <category>GameMapCamera</category>
+    <defaultKeyCodeA>Equals</defaultKeyCodeA>
+  </KeyBindingDef>
+</Defs>
