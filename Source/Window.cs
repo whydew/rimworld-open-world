@@ -67,6 +67,12 @@ namespace OpenWorld
         }
         public IntVec3 LocalCell(IntVec3 global) => new IntVec3(GlobalGrid.Mod(global.x - PhaseX * 50, Size), 0, GlobalGrid.Mod(global.z - PhaseZ * 50, Size));
         public bool InRange(int x, int z) => x >= OriginX && x < OriginX + Slots && z >= OriginZ && z < OriginZ + Slots;
+        public IntVec3 ResolveChunk(int x, int z)
+        {
+            int circ = Current.Game != null && Find.World != null ? GlobalGrid.Current.CircumferenceChunks : 0;
+            return circ > 0 ? new IntVec3(OriginX + GlobalGrid.Mod(x - OriginX, circ), 0, z) : new IntVec3(x, 0, z);
+        }
+        public IntVec3 ResolveChunk(IntVec3 c) => ResolveChunk(c.x, c.z);
         public int SlotIndex(int x, int z) { var slot = SlotOf(x, z); return slot.z * Slots + slot.x; }
         public bool Owns(int x, int z) => InRange(x, z) && (Owned.Count == 0 || Owned[SlotIndex(x, z)]);
         public void SetOwned(int x, int z, bool value) { if (Owned.Count == 0) Owned = Enumerable.Repeat(true, Slots * Slots).ToList(); Owned[SlotIndex(x, z)] = value; }
@@ -178,7 +184,7 @@ namespace OpenWorld
                 {
                     foreach (var loader in Windows.Loaders(other))
                     {
-                        var c = Windows.Chunk(other, loader);
+                        var c = ResolveChunk(Windows.Chunk(other, loader));
                         if (!InRange(c.x, c.z) || Windows.Near(this, c) > 2) continue;
                         if (c.x == OriginX || c.x == OriginX + Slots - 1) dx = Math.Sign(offX);
                         if (c.z == OriginZ || c.z == OriginZ + Slots - 1) dz = Math.Sign(offZ);
@@ -231,7 +237,7 @@ namespace OpenWorld
                 info.Steps++; info.TotalMs += timer.Elapsed.TotalMilliseconds;
                 info.WorstStepMs = Math.Max(info.WorstStepMs, timer.Elapsed.TotalMilliseconds);
             }
-            Window Receiver(IntVec3 c) => Windows.All.FirstOrDefault(w => w != this && !w.Building && w.InRange(c.x, c.z));
+            Window Receiver(IntVec3 c) => Windows.All.FirstOrDefault(w => w != this && !w.Building && w.InRange(w.ResolveChunk(c).x, c.z));
             // A frozen image is a view of the departing ground. Capture it while the
             // map can still tick, before taking any simulation snapshots. Recheck
             // anchors below, and recapture anything that changed during the pass.
