@@ -1157,6 +1157,12 @@ namespace OpenWorld
                 frameMs.Sort();
                 SelfTest.Info($"perf recycleFrames wallMs={readyMs:F1} dx={dx} dz={dz} loadedMs={loadedMs:F1} pending={pending}/{sections.Count} generated={info.GeneratedCells} frames={frameMs.Count} p50={frameMs[frameMs.Count / 2]:F1} p90={frameMs[frameMs.Count * 9 / 10]:F1} worst={frameMs[^1]:F1} over33={frameMs.Count(f => f > 33.4)}");
                 int frontier = FogFrontier(map);
+                var neighbours = new Cylinder.Neighbours(map);
+                int[] xs = { 0, window.Size - 1, window.EastEdge, (window.EastEdge + 1) % window.Size };
+                int[] zs = { 0, window.Size - 1, window.NorthEdge, (window.NorthEdge + 1) % window.Size };
+                SelfTest.Check(xs.All(x => zs.All(z => GenAdj.AdjacentCells.All(d =>
+                    neighbours.Step(new IntVec3(x, 0, z), d) == Cylinder.Step(new IntVec3(x, 0, z), d, map)))),
+                    "recycle: batched neighbours match physical and wrap edges");
                 SelfTest.Check(frontier == 0, $"recycle: dx={dx} dz={dz} revealed every walkable cell next to revealed ground (frontier={frontier})");
                 SelfTest.Check(WindowCreation.SuspendedDraws > drawsBefore, $"recycle: map drawn while slots loaded ({WindowCreation.SuspendedDraws - drawsBefore} frames)");
                 info = window.LastRecycle;

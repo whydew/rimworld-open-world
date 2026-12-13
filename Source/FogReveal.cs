@@ -17,6 +17,7 @@ namespace OpenWorld
             foreach (var root in roots)
                 if (Pass(root) && visited.Add(root)) queue.Enqueue(root);
             var timer = System.Diagnostics.Stopwatch.StartNew();
+            var neighbours = torus ? new Cylinder.Neighbours(map) : default;
             while (queue.Count > 0)
             {
                 var c = queue.Dequeue();
@@ -25,16 +26,21 @@ namespace OpenWorld
                     if (thing is Pawn pawn) pawn.mindState.Active = true;
                 foreach (var d in GenAdj.CardinalDirections)
                 {
-                    var next = torus ? Cylinder.Step(c, d, map) : c + d;
+                    var next = torus ? neighbours.Step(c, d) : c + d;
                     if (Pass(next) && visited.Add(next)) queue.Enqueue(next);
                 }
                 foreach (var d in GenAdj.AdjacentCells)
                 {
-                    var next = torus ? Cylinder.Step(c, d, map) : c + d;
+                    var next = torus ? neighbours.Step(c, d) : c + d;
                     if (next.InBounds(map) && map.fogGrid.IsFogged(next) && next.GetEdifice(map)?.def.MakeFog == true)
                         map.fogGrid.Unfog(next);
                 }
-                if (timer.Elapsed.TotalMilliseconds >= 4) { yield return true; timer.Restart(); }
+                if (timer.Elapsed.TotalMilliseconds >= 4)
+                {
+                    yield return true;
+                    if (torus) neighbours = new Cylinder.Neighbours(map);
+                    timer.Restart();
+                }
             }
             if (visited.Count > 0) yield return true;
         }
