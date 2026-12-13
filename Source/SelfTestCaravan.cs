@@ -130,6 +130,9 @@ namespace OpenWorld
                 $"muffalo={muffalo.Position} job={muffalo.CurJobDef}, target={owc.TargetCell}, route={owc.RouteIndex}/{owc.RouteTiles.Count})")) yield break;
             SelfTest.Check(muffalo.inventory.innerContainer.Any(t => t.def == ThingDefOf.Silver && t.stackCount == 400),
                 "caravan: pack animal retains cargo across window split");
+            int estimate = owc.EstimateTicks(owc.RemainingCells), estimateTick = Find.TickManager.TicksGame;
+            SelfTest.Check(owc.HasOrder && estimate > 0 && owc.GetInspectString().Contains("Arrives in about"),
+                $"caravan: inspect pane shows an arrival estimate ({owc.RemainingCells:F0} cells, {estimate} ticks)");
 
             // Wait until caravan arrives at its destination tile.
             Find.TickManager.CurTimeSpeed = TimeSpeed.Ultrafast;
@@ -144,6 +147,10 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Check(!owc.HasOrder && owc.LiveWindow == scout.Map.GetComponent<Window>(),
                 "caravan: auto-move arrives at destination and clears order");
+            int actual = Find.TickManager.TicksGame - estimateTick;
+            SelfTest.Check(estimate >= actual / 3 && estimate <= actual * 3, $"caravan: arrival estimate {estimate} ticks within 3x of actual {actual} ticks");
+            string homeEta = owc.EstimateTo(homeWindow.map.Tile);
+            SelfTest.Check(homeEta != null && homeEta.StartsWith("about "), $"caravan: destination picker estimates the trip home ({homeEta})");
 
             // Test drafting pauses active movement.
             owc.OrderToCell(destTile, targetGlobal + new IntVec3(100, 0, 0), CaravanArrivalKind.Travel, null);

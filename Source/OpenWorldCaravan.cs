@@ -41,6 +41,9 @@ namespace OpenWorld
 
         int lastAdvanceDist = int.MaxValue;
         int stallTicks;
+        // Arrival estimate: ticks spent on the current order (rests and meals included, pauses excluded) and the route length when it started.
+        int orderTicks;
+        float orderStartCells = -1;
         Material cachedMat;
 
         [ThreadStatic]
@@ -235,6 +238,7 @@ namespace OpenWorld
             WaitReason = null;
             lastAdvanceDist = int.MaxValue;
             stallTicks = 0;
+            orderTicks = 0; orderStartCells = -1;
             RebuildRoute();
         }
 
@@ -257,6 +261,47 @@ namespace OpenWorld
             WaitReason = null;
             lastAdvanceDist = int.MaxValue;
             stallTicks = 0;
+            orderTicks = 0; orderStartCells = -1;
+        }
+
+        static float Distance(IntVec3 a, IntVec3 b)
+        {
+            int circ = GlobalGrid.Current.CircumferenceCells;
+            int dx = GlobalGrid.Mod(b.x - a.x + circ / 2, circ) - circ / 2, dz = b.z - a.z;
+            return Mathf.Sqrt((float)dx * dx + (float)dz * dz);
+        }
+
+        static float RouteCells(IntVec3 from, IEnumerable<PlanetTile> route, IntVec3 goal)
+        {
+            float cells = 0; var prev = from;
+            foreach (var tile in route) { var c = CellOfTile(tile); cells += Distance(prev, c); prev = c; }
+            return cells + Distance(prev, goal);
+        }
+
+        IntVec3 Here => LiveWindow is Window w ? LeadGlobalCell(w) : CellOfTile(Tile);
+
+        public float RemainingCells => HasOrder ? RouteCells(Here, RouteTiles.Skip(RouteIndex), TargetCell) : 0;
+
+        /// <summary>Game ticks to walk this many cells: the order's measured pace once it has one, else the slowest walker's speed.</summary>
+        public int EstimateTicks(float cells)
+        {
+            float progress = orderStartCells - RemainingCells;
+            if (orderStartCells >= 0 && orderTicks >= 2 * GenDate.TicksPerHour && progress >= 20) return Mathf.RoundToInt(cells * orderTicks / progress);
+            var walkers = Members.Where(p => p != null && !p.Dead).ToList();
+            if (walkers.Count == 0) return 0;
+            // Detours around obstacles cost about a third more; vanilla caravans rest from 22:00 to 06:00.
+            float ticksPerCell = walkers.Max(p => p.TicksPerMoveCardinal) * 1.3f;
+            float awake = IgnoreNightRest ? 1f : (CaravanNightRestUtility.RestStartHour - CaravanNightRestUtility.WakeUpHour) / 24f;
+            return Mathf.RoundToInt(cells * ticksPerCell / awake);
+        }
+
+        internal string EstimateTo(PlanetTile tile)
+        {
+            if (!Tile.Valid || tile == Tile) return null;
+            using var path = Tile.Layer.Pather.FindPath(Tile, tile, null);
+            if (!path.Found) return null;
+            var route = Enumerable.Range(0, path.NodesLeftCount).Select(i => path.Peek(i)).ToList();
+            return "about " + EstimateTicks(RouteCells(Here, route, CellOfTile(tile))).ToStringTicksToPeriod();
         }
 
         void RebuildRoute()
@@ -383,6 +428,8 @@ namespace OpenWorld
                 WaitReason = EventPaused ? "Encounter" : "Paused";
                 return;
             }
+            if (orderStartCells < 0) orderStartCells = RemainingCells;
+            orderTicks += delta;
 
             if (Members.Any(p => p.Spawned && p.Drafted))
             {
@@ -685,6 +732,7 @@ namespace OpenWorld
                 string destLabel = TargetSettlement != null ? TargetSettlement.Label : DestinationTile.Valid ? Find.WorldGrid[DestinationTile].PrimaryBiome.LabelCap.ToString() : "destination";
                 string status = WaitReason != null ? $" ({WaitReason})" : "";
                 sb.AppendLine($"Travelling to {destLabel}{status}");
+                sb.AppendLine("Arrives in about " + EstimateTicks(RemainingCells).ToStringTicksToPeriod());
             }
             else
             {
@@ -745,6 +793,13 @@ namespace OpenWorld
                 icon = TexButton.ShowWorldFeatures,
                 action = () =>
                 {
+                    // The label is drawn every frame: path once per hovered tile.
+                    var etaTile = PlanetTile.Invalid; string eta = null;
+                    string Eta(PlanetTile tile)
+                    {
+                        if (tile != etaTile) { etaTile = tile; eta = EstimateTo(tile); }
+                        return eta == null ? "" : " (" + eta + ")";
+                    }
                     Find.WorldTargeter.BeginTargeting(
                         target =>
                         {
@@ -763,9 +818,9 @@ namespace OpenWorld
                         true, TexButton.ShowWorldFeatures,
                         extraLabelGetter: target =>
                         {
-                            if (target.WorldObject is Settlement s && s.Faction != Faction.OfPlayer) return "Travel to " + s.Label;
+                            if (target.WorldObject is Settlement s && s.Faction != Faction.OfPlayer) return "Travel to " + s.Label + Eta(s.Tile);
                             if (!target.Tile.Valid || Find.World.Impassable(target.Tile)) return "Impassable";
-                            return "Travel here";
+                            return "Travel here" + Eta(target.Tile);
                         },
                         canSelectTarget: target => target.Tile.Valid && (!Find.World.Impassable(target.Tile) || target.WorldObject is Settlement),
                         showCancelButton: true);
