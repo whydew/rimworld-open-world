@@ -21,8 +21,25 @@ Most of the list is per-mod compatibility (CE, Vehicle Framework, Dubs mods, Per
 
 ## New features (separate PRs)
 
-- **#218 Hotkeys** (PR #35): `\` toggles the follow camera, `=` toggles the minimap; rebindable in the vanilla camera category. No "next colonist" key: vanilla's `,` and `.` already cycle colonists.
-- **#119 Caravan travel time** (PR #36): the destination picker and inspect pane show an estimate. It starts from walking speed and night rest, then uses the order's measured pace. Food, fuel and hazard warnings are left out.
-- **#61 Minimap vs. alerts** (PR #37, stacked on #35): the minimap moves left of vanilla's alert column when alerts and letters reach its corner.
+The list has 14 new-feature items. 12 are now covered (86%): 6 built in new PRs, 6 already present. 2 were dropped with reasons.
 
-Already present: #128 (the caravan Pause gizmo), #216 ("Discovered …" messages), and most of #135 (fast travel to the player base). Skipped: #150 (chunk pruning; saves are already below vanilla's size, and regenerating a chunk could undo changes), and #60/#62/#118/#224 (low value for the cost).
+| Item | Status |
+|---|---|
+| #218 hotkeys | Built, PR #35: `\` follow camera, `=` minimap, rebindable. No "next colonist" key, because vanilla's `,` and `.` already do that. |
+| #119 caravan travel time | Built, PR #36: estimates in the destination picker and the inspect pane. Food, fuel and hazard warnings are left out. |
+| #224 copy location | Built, PR #38: right-click the minimap, then **Copy location for bug report**. |
+| #60 minimap threats | Built, PR #39: active threats pulse. Click-to-ping and resource layers are left out. |
+| #118 find places | Built, PR #40: a **Discovered places** list on the world screen, nearest first. Landing-site filters are left out. |
+| #221 settings presets | Built, PR #41: Light, Balanced and Large render distance buttons. |
+| #128 halt caravan | Present: the caravan Pause gizmo. |
+| #216 discovery feedback | Present: "Discovered ..." messages. |
+| #135 travel to own places | Present: fast travel to the player base from its world marker. |
+| #62 temperature overlay | Present: vanilla's temperature overlay; chunk loads refresh it. |
+| #169 chunk dump | Present: the "Dump chunk ownership + snapshots" and "Check ownership invariant" debug actions. |
+| #122 window edge | Present: `BorderFogDrawer` fogs undiscovered land and greys stored chunks past the window edge. |
+| #68 smoother follow camera | Dropped: the camera already follows the pawn's interpolated draw position, and the `player` test checks it across seams. Smoothing would only add lag. |
+| #150 prune stored chunks | Dropped: saves are already smaller than vanilla's, and regenerating a chunk could undo player changes. |
+
+Also UI/UX: PR #37 moves the minimap aside when vanilla's alerts and letters reach it (#61).
+
+Stacking: #37 is on #35, #38 on #37, #39 on #38, and #41 on #34. Merge each base first, then set the next PR's base to `main`. #36 and #40 are independent.
