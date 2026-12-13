@@ -718,6 +718,12 @@ namespace OpenWorld
             SelfTest.PatchesReady = true;
             Log.Message($"[OpenWorld] GC server={System.Runtime.GCSettings.IsServerGC} concurrent={AppContext.GetData("System.GC.Concurrent") ?? "default"} latency={System.Runtime.GCSettings.LatencyMode}");
         }
+        internal static readonly (string Label, int Slots, string Tip)[] Presets =
+        {
+            ("Light", Window.MinRingSlots, "The smallest windows: least memory and CPU time, for big mod lists or older computers."),
+            ("Balanced", Window.DefaultRingSlots, "The default."),
+            ("Large", 15, "750 x 750 cells, the size the mod's performance was measured at. Sees farther and costs more memory and CPU time."),
+        };
         public override string SettingsCategory() => "Open World";
         public override void WriteSettings() { if (!SelfTest.Enabled) base.WriteSettings(); }
         public override void DoSettingsWindowContents(UnityEngine.Rect inRect)
@@ -726,6 +732,15 @@ namespace OpenWorld
             int width = Window.SettingSlots * GlobalGrid.ChunkSize;
             listing.Label($"Render distance: {width} x {width} cells ({Window.SettingSlots} chunks across)");
             Window.SettingSlots = UnityEngine.Mathf.RoundToInt(listing.Slider(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots));
+            var row = listing.GetRect(30); float buttonWidth = (row.width - 8 * (Presets.Length - 1)) / Presets.Length;
+            for (int i = 0; i < Presets.Length; i++)
+            {
+                var (label, slots, tip) = Presets[i];
+                var button = new UnityEngine.Rect(row.x + i * (buttonWidth + 8), row.y, buttonWidth, row.height);
+                TooltipHandler.TipRegion(button, tip);
+                if (Widgets.ButtonText(button, $"{label} ({slots}x{slots})")) Window.SettingSlots = slots;
+                if (Window.SettingSlots == slots) Widgets.DrawHighlightSelected(button);
+            }
             listing.Label("Sets the area loaded and simulated in each window. Applies to new games; a running game keeps its size. Larger areas cost more memory and CPU time.");
             listing.Gap();
             listing.CheckboxLabeled("Enable fast travel", ref FastTravel.Enabled, "Opt-in: allow instant fast travel between discovered destinations on the world map.");

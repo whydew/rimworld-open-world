@@ -106,7 +106,7 @@ Open **Options > Mod settings > Open World**.
 | Damage multiplier | 0-2x | 1x |
 | Item steal chance | 0-100% | 50% |
 
-Render distance controls the area loaded and simulated around each group. Larger windows use more memory and take longer to update. The setting applies to new games. A running game keeps its size, since all of its windows must share one. As you walk, terrain generation and snapshot grid restoration run in batches of up to 150 cells within each 50x50 chunk.
+Render distance controls the area loaded and simulated around each group. The **Light** (7x7), **Balanced** (11x11) and **Large** (15x15) buttons under the slider set common sizes. Larger windows use more memory and take longer to update. The setting applies to new games. A running game keeps its size, since all of its windows must share one. As you walk, terrain generation and snapshot grid restoration run in batches of up to 150 cells within each 50x50 chunk.
 
 The damage multiplier scales the damage a hit building takes (20-120% of its max hit points at 1x).
 
