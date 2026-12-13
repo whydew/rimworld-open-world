@@ -19,7 +19,7 @@ Everything needed to publish **Open World** to the Steam Workshop.
 |---|---|---|
 | **Workshop Preview / Cover** | `About/Preview.png` | `1280×720`, 159 KB (under Steam's 1 MB preview limit) |
 | **In-Game Mod Icon** | `About/ModIcon.png` | `256×256`, 33 KB (shown in Options → Mod options) |
-| **Gallery 1 — Fog of War & Frozen Chunks** | `docs/workshop/fog-of-war-frozen-chunks.jpg` | `1920×1080`, 387 KB — *Suggested caption:* `Previously visited chunks freeze into desaturated last-seen snapshots beyond your active window, with the minimap and Next / Follow / Expand controls.` |
+| **Gallery 1 — Fog of War & Frozen Chunks** | `docs/workshop/fog-of-war-frozen-chunks.jpg` | `1920×1080`, 387 KB — *Suggested caption:* `Previously visited chunks freeze into desaturated last-seen snapshots beyond your active window, with the minimap in the corner.` |
 | **Gallery 2 — Faction Settlement in Chunk** | `docs/workshop/settlement-in-chunk.jpg` | `1920×1080`, 397 KB — *Suggested caption:* `Walk straight into faction settlements generated directly inside the continuous chunk grid.` |
 | **Gallery 3 — World Map & Explored Range** | `docs/workshop/world-map-explored.jpg` | `1920×1080`, 299 KB — *Suggested caption:* `The world map highlights explored tiles, each active window's footprint, colonist groups, and discovered fast-travel destinations.` |
 | **Gallery 4 — Base Readout on World Map** | `docs/workshop/world-map-base.jpg` | `1920×1080`, 239 KB — *Suggested caption:* `Hover your base's house marker for chunk count, wealth, colonists present, and live weather (or last-seen time when unloaded).` |
