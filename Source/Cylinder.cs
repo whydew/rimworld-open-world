@@ -47,6 +47,33 @@ namespace OpenWorld
             return Wrap(origin + delta);
         }
 
+        // For adjacent cells on an enabled map. A recycle can move the wrap
+        // edge between frames, so never reuse this across a yield.
+        internal readonly struct Neighbours
+        {
+            internal readonly Window Window;
+            readonly int east, north, width, height;
+
+            internal Neighbours(Map map)
+            {
+                Window = ActiveWindow(map);
+                east = Window?.EastEdge ?? -1;
+                north = Window?.NorthEdge ?? -1;
+                width = map.Size.x;
+                height = map.Size.z;
+            }
+
+            internal IntVec3 Step(IntVec3 origin, IntVec3 delta)
+            {
+                if (Window != null && (CrossesAxis(origin.x, delta.x, east, width) ||
+                    CrossesAxis(origin.z, delta.z, north, height))) return IntVec3.Invalid;
+                var c = origin + delta;
+                if ((uint)c.x >= (uint)width) c.x = Mod(c.x, width);
+                if ((uint)c.z >= (uint)height) c.z = Mod(c.z, height);
+                return c;
+            }
+        }
+
         public static void RefreshWrapEdge(Window w, int oldEast, int oldNorth)
         {
             if (w == null || w.Fixed || !On(w.map)) return;
@@ -153,10 +180,16 @@ namespace OpenWorld
             /// <summary>Same rule as vanilla ComputeCellConnectivity, with neighbours wrapped in both axes.</summary>
             public static CellConnection Compute(Map map, IntVec3 cell)
             {
-                var w = ActiveWindow(map);
+                var neighbours = new Neighbours(map);
+                var w = neighbours.Window;
+                // Ownership and both wrap edges change only at slot boundaries.
+                // An interior cell shares its slot with all eight neighbours.
+                const int size = GlobalGrid.ChunkSize;
+                bool interior = w != null && cell.x % size is > 0 and < (size - 1) &&
+                    cell.z % size is > 0 and < (size - 1);
                 if (w != null)
                 {
-                    int selfSlot = cell.z / 50 * w.Slots + cell.x / 50;
+                    int selfSlot = cell.z / size * w.Slots + cell.x / size;
                     if (w.Pending.Contains(selfSlot) || (w.Owned.Count > 0 && !w.Owned[selfSlot]))
                         return CellConnection.Self;
                 }
@@ -164,12 +197,11 @@ namespace OpenWorld
                 for (int i = 0; i < 8; i++)
                 {
                     var delta = CellConnectionExtensions.OffsetFromBitIndex[i];
-                    if (CrossesWrapEdge(map, cell, delta)) continue;
-                    var c = Wrap(cell + delta);
-                    if (!c.InBounds(map)) continue;
-                    if (w != null)
+                    var c = interior ? cell + delta : neighbours.Step(cell, delta);
+                    if (!interior && !c.InBounds(map)) continue;
+                    if (!interior && w != null)
                     {
-                        int slot = c.z / 50 * w.Slots + c.x / 50;
+                        int slot = c.z / size * w.Slots + c.x / size;
                         if (w.Pending.Contains(slot) || (w.Owned.Count > 0 && !w.Owned[slot])) continue;
                     }
                     var b = map.edificeGrid.InnerArray[map.cellIndices.CellToIndex(c)];

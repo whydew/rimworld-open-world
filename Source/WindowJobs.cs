@@ -280,13 +280,22 @@ namespace OpenWorld
                     if (t.roping?.RopedByPawn is Pawn roper && transferPawns.Contains(roper))
                     { transferPawns.Add(t); continue; }
                     var tc = Chunk(from, t);
-                    if (anchorChunks.Any(a => Distance(tc, a) <= LinkRange(from.Slots)))
+                    if (anchorChunks.Any(a => Distance(tc, a) <= LinkRange(from.LiveSlots)))
                     {
                         var remain = Anchors(from).Except(anchors).Select(a => Chunk(from, a)).ToList();
                         if (remain.Count == 0 || anchorChunks.Min(a => Distance(tc, a)) <= remain.Min(a => Distance(tc, a)))
                             transferPawns.Add(t);
                     }
                 }
+            }
+            // Decide after gathering companions. A distant pack animal can
+            // require the full window even when the leaders are together.
+            if (Window.CompactSplits && !fixedWindow && anchors.All(a => a is Pawn) &&
+                transferPawns.All(p => Distance(center, Chunk(from, p)) <= 1))
+            {
+                to.Margin = (slots - Window.CompactSlots) / 2;
+                to.Pending.RemoveWhere(i => !to.InRange(to.ChunkX[i], to.ChunkZ[i]));
+                Log.Message($"[OpenWorld] compact split map={to.map.uniqueID} liveSlots={to.LiveSlots} slots={slots}");
             }
             var pawns = transferPawns.Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
             var ropes = transferPawns.Where(p => p.roping?.RopedByPawn is Pawn r && transferPawns.Contains(r))
@@ -381,7 +390,8 @@ namespace OpenWorld
                 var timer = Stopwatch.StartNew();
                 foreach (var c in Addresses(w))
                 {
-                    if (c.x >= newOriginX && c.x < newOriginX + w.Slots && c.z >= newOriginZ && c.z < newOriginZ + w.Slots) continue;
+                    if (c.x >= newOriginX + w.Margin && c.x < newOriginX + w.Slots - w.Margin &&
+                        c.z >= newOriginZ + w.Margin && c.z < newOriginZ + w.Slots - w.Margin) continue;
                     if (!w.Owns(c.x, c.z)) continue;
                     var rect = w.SlotRect(c.x, c.z);
                     if (ChunkSnapshot.HasUnfoggedCell(w.map, rect)) FrozenChunks.Capture(w, c.x, c.z, rect);
@@ -394,6 +404,7 @@ namespace OpenWorld
                     foreach (var _ in ChunkSnapshot.UnloadManySteps(w.map, snaps, clearToVoid: true)) yield return true;
                     foreach (var (c, snap) in leavingOwned) { ChunkStore.Current.Put(c.x, c.z, snap); w.SetOwned(c.x, c.z, false); }
                 }
+                int oldX = w.LiveX, oldZ = w.LiveZ;
                 w.OriginX = newOriginX; w.OriginZ = newOriginZ;
                 for (int z = w.OriginZ; z < w.OriginZ + w.Slots; z++)
                     for (int x = w.OriginX; x < w.OriginX + w.Slots; x++)
@@ -403,8 +414,10 @@ namespace OpenWorld
                         {
                             w.ChunkX[slot] = x; w.ChunkZ[slot] = z;
                             w.SetOwned(x, z, false);
-                            w.Pending.Add(slot);
                         }
+                        if (!w.InRange(x, z)) w.Pending.Remove(slot);
+                        else if (x < oldX || x >= oldX + w.LiveSlots || z < oldZ || z >= oldZ + w.LiveSlots)
+                            w.Pending.Add(slot);
                     }
                 Cylinder.RefreshWrapEdge(w, oldEast, oldNorth);
                 w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();

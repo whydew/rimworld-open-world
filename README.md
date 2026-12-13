@@ -100,6 +100,7 @@ Open **Options > Mod settings > Open World**.
 | Setting | Range | Default |
 |---|---|---|
 | Render distance | 350-950 cells across in steps of 50 | 550x550 cells |
+| Compact travel windows | on / off | off |
 | Enable fast travel | on / off | off |
 | Raids on outposts while away | on / off | on |
 | Raid chance per day | 0-25% | 4% |
@@ -108,6 +109,8 @@ Open **Options > Mod settings > Open World**.
 | Item steal chance | 0-100% | 50% |
 
 Render distance controls the area loaded and simulated around each group. The **Light** (7x7), **Balanced** (11x11) and **Large** (15x15) buttons under the slider set common sizes. Larger windows use more memory and take longer to update. The setting applies to new games. A running game keeps its size, since all of its windows must share one. As you walk, terrain generation and snapshot grid restoration run in batches of up to 150 cells within each 50x50 chunk.
+
+**Compact travel windows** reduces the terrain simulated around a newly separated group when all its members, including pack animals, are within one chunk of its center. At the default render distance, travelers get 5×5 live chunks (250×250 cells) and home keeps 11×11. Even-sized windows use 6×6 live chunks. The outer slots stay empty, so less nearby wildlife and terrain remain active. While a compact window is open, ultrafast speed spends less time ticking per frame to draw frames and service loading more often. This can reduce ticks per second. Changing the option affects future splits. Each existing window keeps its live area across saves.
 
 The damage multiplier scales the damage a hit building takes (20-120% of its max hit points at 1x).
 

@@ -186,6 +186,12 @@ namespace OpenWorld
         static readonly ConditionalWeakTable<Map, Window> components = new ConditionalWeakTable<Map, Window>();
         internal static void Register(Window w) { components.Remove(w.map); components.Add(w.map, w); }
         public static bool IsWindow(Map map) => map != null && components.TryGetValue(map, out var w) && w.Initialized;
+        internal static bool HasCompactWindow()
+        {
+            foreach (var map in Find.Maps)
+                if (components.TryGetValue(map, out var w) && w.Margin > 0 && !w.Idle) return true;
+            return false;
+        }
         public static bool AutoSplit = true, AutoMerge = true;
         // Scaled from the ring size; a 15-chunk window gives the original 5 / 3 / 11.
         // A loader merges at distance two. Keep it linked after the merge even on the smallest window.
@@ -263,7 +269,7 @@ namespace OpenWorld
         static List<List<Thing>> Clusters(Window w)
         {
             var remaining = Anchors(w); var result = new List<List<Thing>>();
-            int range = LinkRange(w.Slots), maxCellDist = range * 50 + SplitCellHysteresis;
+            int range = LinkRange(w.LiveSlots), maxCellDist = range * 50 + SplitCellHysteresis;
             while (remaining.Count > 0)
             {
                 var cluster = new List<Thing> { remaining[0] }; remaining.RemoveAt(0);
@@ -380,8 +386,8 @@ namespace OpenWorld
         static bool Interior(Window w, IntVec3 c)
         {
             var rc = w.ResolveChunk(c);
-            return rc.x >= w.OriginX + 1 && rc.x < w.OriginX + w.Slots - 1 &&
-                rc.z >= w.OriginZ + 1 && rc.z < w.OriginZ + w.Slots - 1;
+            return rc.x >= w.LiveX + 1 && rc.x < w.LiveX + w.LiveSlots - 1 &&
+                rc.z >= w.LiveZ + 1 && rc.z < w.LiveZ + w.LiveSlots - 1;
         }
         internal static bool CombinedFit(Window from, Window to, out IntVec3 combinedOrigin)
         {
@@ -399,7 +405,7 @@ namespace OpenWorld
                 GlobalGrid.FloorDiv(minX + maxX - (to.Slots - 1), 2),
                 0,
                 GlobalGrid.FloorDiv(minZ + maxZ - (to.Slots - 1), 2));
-            return maxX - minX + 1 <= to.Slots - 1 && maxZ - minZ + 1 <= to.Slots - 1;
+            return maxX - minX + 1 <= to.LiveSlots - 1 && maxZ - minZ + 1 <= to.LiveSlots - 1;
         }
         static bool AnchorNear(Window from, Thing p, Window to, Thing q, int range)
         {
@@ -417,15 +423,16 @@ namespace OpenWorld
         }
         static int MergeRange(Window from, Window to)
         {
-            int slots = from.Fixed ? to.Slots : Math.Min(from.Slots, to.Slots);
-            return Math.Max(from.Fixed ? 2 : 1, LinkRange(slots));
+            // The surviving window decides whether the merged group stays linked.
+            return Math.Max(from.Fixed ? 2 : 1, LinkRange(to.LiveSlots));
         }
         public static List<Pawn> Travellers(Window w) => w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony).ToList();
         public static string CheckOwnership()
         {
             var errors = new List<string>(); var windows = All;
             int circ = GlobalGrid.Current.CircumferenceChunks;
-            foreach (var c in windows.SelectMany(Addresses).Select(c => new IntVec3(GlobalGrid.Mod(c.x, circ), 0, c.z)).Distinct())
+            foreach (var c in windows.SelectMany(w => Addresses(w).Where(c => w.InRange(c.x, c.z)))
+                .Select(c => new IntVec3(GlobalGrid.Mod(c.x, circ), 0, c.z)).Distinct())
             {
                 int owners = windows.Count(w => w.Owns(w.ResolveChunk(c).x, c.z));
                 bool pending = windows.Any(w => { var rc = w.ResolveChunk(c); return w.InRange(rc.x, rc.z) && w.Pending.Contains(w.SlotIndex(rc.x, rc.z)); });

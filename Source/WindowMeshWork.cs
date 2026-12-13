@@ -100,12 +100,21 @@ namespace OpenWorld
             if (section.dirtyFlags == 0) section.dirtyFlags = (ulong)RimWorld.MapMeshFlagDefOf.FogOfWar;
             section.TryUpdate(section.CellRect);
         }
-        static IEnumerable<Section> Ordered(Map map, IntVec3 center)
+        // A 17-cell section can intersect at most two 50-cell slots on
+        // each axis. Keep shared sections if even one corner is live.
+        static bool TouchesOwnedSlot(Window w, CellRect rect)
+        {
+            int first = rect.minX / GlobalGrid.ChunkSize, last = rect.maxX / GlobalGrid.ChunkSize;
+            int south = rect.minZ / GlobalGrid.ChunkSize * w.Slots, north = rect.maxZ / GlobalGrid.ChunkSize * w.Slots;
+            return w.Owned[south + first] || w.Owned[south + last] || w.Owned[north + first] || w.Owned[north + last];
+        }
+        static IEnumerable<Section> Ordered(Map map, IntVec3 center, Window compact = null)
         {
             var grid = sections(map.mapDrawer);
             if (grid == null) return Enumerable.Empty<Section>();
             int Delta(int a, int b, int size) { int d = Math.Abs(a - b); return Math.Min(d, size - d); }
-            return grid.Cast<Section>().Where(s => s != null && Dirty(s)).OrderBy(s =>
+            return grid.Cast<Section>().Where(s => s != null && Dirty(s) &&
+                (compact == null || TouchesOwnedSlot(compact, s.CellRect))).OrderBy(s =>
                 Math.Max(Delta(s.CellRect.CenterCell.x, center.x, map.Size.x), Delta(s.CellRect.CenterCell.z, center.z, map.Size.z)));
         }
         public static IEnumerable<bool> Warm(Map map, IntVec3 center)
@@ -152,7 +161,9 @@ namespace OpenWorld
             FinishStrip(w, timer, 3);
             if (w.RecycledSections.Count > 0 || timer.Elapsed.TotalMilliseconds >= 3) return true;
             var center = w.Group.FirstOrDefault()?.Position ?? Windows.Loaders(w).FirstOrDefault()?.Position ?? w.StartCell;
-            var dirty = Ordered(w.map, center).ToList();
+            // Leave unused sections dirty for on-demand drawing or the
+            // incoming strip. Visible updates and explicit warming still run.
+            var dirty = Ordered(w.map, center, w.Margin > 0 ? w : null).ToList();
             foreach (var section in dirty)
             {
                 if (!Available()) break;

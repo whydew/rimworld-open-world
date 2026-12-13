@@ -132,16 +132,22 @@ namespace OpenWorld
             QueuedSlotEntry(newer, b);
             SelfTest.Check(newer.Owns(marked.x, marked.z) && SameMarked(hash, newer.map, steelCell), "windows: nearer window owns marked chunk with identical content hash");
             SelfTest.Check(newer.Slots == old.Slots, $"windows: split window kept the game's {old.Slots}-chunk size after the setting changed");
+            int live = Window.CompactSplits ? Window.CompactSlots + (old.Slots - Window.CompactSlots) % 2 : old.Slots;
+            SelfTest.Check(newer.LiveSlots == live && old.LiveSlots == old.Slots,
+                $"windows: split has {live} live slots across and home stays full");
             SelfTest.Check(newer.map.zoneManager.AllZones.Any(z => z is SelfTestZone && z.ContainsCell(modCell)), "windows: modded zone type twin holds its cell");
             SelfTest.Check(newer.map.zoneManager.AllZones.Any(z => z.ID != zoneId && z.RenamableLabel == zone.RenamableLabel && z.ContainsCell(steelCell)), "windows: labelled stockpile twin holds the steel cell");
             int ticks = Find.TickManager.TicksGame; var perf = Stopwatch.StartNew();
             yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return perf.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 10); });
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf windows=2 tps={(Find.TickManager.TicksGame - ticks) / perf.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576}");
-            int eastStep = Math.Min(3, (newer.Slots - 1) / 2 - 1);
+            int eastStep = Math.Min(3, (newer.LiveSlots - 1) / 2 - 1);
             for (int i = 0; i < 2; i++)
             {
-                int before = newer.Recycles; WindowTeleport(b, Windows.Chunk(newer, b) + new IntVec3(eastStep, 0, 0));
+                int before = newer.Recycles;
+                var target = Windows.Chunk(newer, b) + new IntVec3(eastStep, 0, 0);
+                if (newer.LiveSlots <= 6) target.x = newer.Center.x + 2;
+                WindowTeleport(b, target);
                 yield return WindowTicks(120); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 SelfTest.Check(newer.Recycles > before, $"windows: east step {i + 1} recycled"); WindowsInvariant("east step " + (i + 1));
             }
@@ -160,6 +166,8 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             if (!SelfTest.Check(Windows.All.Count == 2, "windows: loaded exactly two windows")) yield break;
             old = Windows.All.First(w => w.map.uniqueID == oldId); newer = Windows.All.First(w => w.map.uniqueID == newId); b = newer.Group.First(p => p.thingIDNumber == bId);
+            SelfTest.Check(newer.LiveSlots == live && newer.Owned.Count(o => o) <= live * live,
+                "windows: live area survives save/load");
             group = old.Group.Concat(newer.Group).Where(p => p.IsColonistPlayerControlled).ToList();
             SelfTest.Check(Windows.All.Count == 2 && ownership.SequenceEqual(Windows.All.Select(w => w.DumpOwnership())), "windows: two windows and ownership dumps survive save/load");
             var reloaded = Windows.All.Select(w => LoadedHashes(w.map)).ToList(); var restoredStore = StoreHashes();
@@ -179,6 +187,8 @@ namespace OpenWorld
                 var at = Windows.Chunk(newer, b); at.z = anchor.z + 1; int distance = at.x - anchor.x; int step = distance <= 4 ? 1 : 2;
                 if (Windows.Distance(Windows.Chunk(newer, b), anchor) <= Windows.MergeDistance) break;
                 var next = at + new IntVec3(-step, 0, 0);
+                // Stop on the live edge and let the window recycle before crossing it.
+                next.x = Math.Max(next.x, newer.LiveX);
                 // A fixture must acquire the real chunk before clearing it. Clearing foreign terrain
                 // made a 25x25 Soil island at local (13,13), and put B outside ownership during merges.
                 if (!newer.Owns(next.x, next.z))

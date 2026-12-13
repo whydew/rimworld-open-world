@@ -3,6 +3,7 @@ using System.Runtime;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Reflection.Emit;
 using HarmonyLib;
 using OpenWorld.Perf;
 using UnityEngine;
@@ -72,6 +73,34 @@ namespace OpenWorld
         // The first playable frames after a load are slow on their own (up to ~1.7 s); start no loading work in them.
         int settleFrames;
         int backlogUntil; float backlogStart;
+
+        static bool Streaming(string op) => op == "recycle" || op == "split";
+
+        // Reserve time for streaming inside the ultrafast frame. Check after
+        // each complete tick, also covering a job queued by the tick itself.
+        [HarmonyPatch(typeof(TickManager), nameof(TickManager.TickManagerUpdate))]
+        static class Patch_StreamingBudget
+        {
+            static float TickBudget(float normal)
+            {
+                if (Find.TickManager.CurTimeSpeed != TimeSpeed.Ultrafast) return normal;
+                var queue = Instance?.jobs;
+                bool streaming = queue != null && queue.Count > 0 && Streaming(queue.Peek().Op);
+                // More frequent updates also service queued strips sooner.
+                if (Windows.HasCompactWindow()) return streaming ? 6f : 20f;
+                return streaming ? normal - 16f : normal;
+            }
+
+            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+            {
+                foreach (var instruction in code)
+                {
+                    yield return instruction;
+                    if (instruction.opcode == OpCodes.Ldc_R4 && (float)instruction.operand == 45.454544f)
+                        yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(Patch_StreamingBudget), nameof(TickBudget)));
+                }
+            }
+        }
         public override void GameComponentUpdate()
         {
             if (Current.ProgramState != ProgramState.Playing || LongEventHandler.AnyEventNowOrWaiting) return;
@@ -92,6 +121,9 @@ namespace OpenWorld
             }
             var job = jobs.Peek();
             double budgetMs = job.Op == "recycle" ? 6 : 12;
+            // Ultrafast spends much longer between updates ticking the simulation.
+            // Finish more of the pending strip or split before yielding to it.
+            if (Find.TickManager.CurTimeSpeed == TimeSpeed.Ultrafast && Streaming(job.Op)) budgetMs += 6;
             var timer = Stopwatch.StartNew();
             do { if (!Step()) break; } while (jobs.Count > 0 && timer.Elapsed.TotalMilliseconds < budgetMs);
             // A recycle can finish early in its final frame. Use the unspent time

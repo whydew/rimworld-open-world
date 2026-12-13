@@ -19,11 +19,19 @@ namespace OpenWorld
         // A full map list pass and tick work grow with the square of this.
         public const int MinRingSlots = 7, DefaultRingSlots = 11, MaxRingSlots = 19;
         public static int SettingSlots = DefaultRingSlots;
+        public static bool CompactSplits;
+        internal const int CompactSlots = 5;
         public static int RingSlots => LiveRingSlots() ?? SettingSlots;
         // All torus windows of a game share one size (Cylinder), so a setting changed mid-game applies to the next game.
         static int? LiveRingSlots() => Current.Game == null ? null
             : Find.Maps.Where(Cylinder.On).Select(m => (int?)(m.Size.x / GlobalGrid.ChunkSize)).FirstOrDefault();
         public int Slots = MaxRingSlots;
+        // Keep local coordinates identical across maps, including multi-cell
+        // buildings and zones. The unused outer slots stay unowned and void.
+        internal int Margin;
+        internal int LiveSlots => Slots - 2 * Margin;
+        internal int LiveX => OriginX + Margin;
+        internal int LiveZ => OriginZ + Margin;
         public bool Fixed;
         public int Size => Slots * GlobalGrid.ChunkSize;
         public int PhaseX => Fixed ? OriginX : 0;
@@ -66,7 +74,7 @@ namespace OpenWorld
             return new IntVec3(ChunkX[index] * 50 + cell.x % 50, 0, ChunkZ[index] * 50 + cell.z % 50);
         }
         public IntVec3 LocalCell(IntVec3 global) => new IntVec3(GlobalGrid.Mod(global.x - PhaseX * 50, Size), 0, GlobalGrid.Mod(global.z - PhaseZ * 50, Size));
-        public bool InRange(int x, int z) => x >= OriginX && x < OriginX + Slots && z >= OriginZ && z < OriginZ + Slots;
+        public bool InRange(int x, int z) => x >= LiveX && x < LiveX + LiveSlots && z >= LiveZ && z < LiveZ + LiveSlots;
         public IntVec3 ResolveChunk(int x, int z)
         {
             int circ = Current.Game != null && Find.World != null ? GlobalGrid.Current.CircumferenceChunks : 0;
@@ -136,7 +144,7 @@ namespace OpenWorld
             int centerX = start + (width - 1) / 2;
             centerX += (int)Math.Round((Center.x - centerX) / (double)circumference) * circumference;
             int minZ = cells.Min(c => GlobalGrid.FloorDiv(c.z, 50)), maxZ = cells.Max(c => GlobalGrid.FloorDiv(c.z, 50));
-            int spreadLimit = Slots - 4;
+            int spreadLimit = Math.Max(3, LiveSlots - 4);
             bool wide = width > spreadLimit, tall = maxZ - minZ + 1 > spreadLimit;
             if (wide || tall) WarnSpread();
             // Hysteresis: recentre only when the group is 2+ chunks off centre, so walking along a chunk border
@@ -148,7 +156,7 @@ namespace OpenWorld
             // second chunk to prepare the strip. Keep normal hysteresis for
             // stationary anchors, turns, splits and transfers between windows.
             if (dx == 0 && dz == 0 && !wide && !tall && width <= Windows.LinkDistance + 1 &&
-                maxZ - minZ <= Windows.LinkDistance && Windows.All.Count == 1)
+                maxZ - minZ <= Windows.LinkDistance && (Margin > 0 || Windows.All.Count == 1))
             {
                 int Outbound(bool eastWest)
                 {
@@ -178,7 +186,7 @@ namespace OpenWorld
             }
             // A fixed loader can own the adjacent chunk. At the two-chunk approach
             // distance it must be inside the wrap margin before a merge can start.
-            if (Slots < 9 && Windows.AutoMerge && dx == 0 && dz == 0 && !wide && !tall)
+            if (LiveSlots < 9 && Windows.AutoMerge && dx == 0 && dz == 0 && !wide && !tall)
             {
                 foreach (var other in Windows.All.Where(w => w.Fixed && !w.Building))
                 {
@@ -186,8 +194,8 @@ namespace OpenWorld
                     {
                         var c = ResolveChunk(Windows.Chunk(other, loader));
                         if (!InRange(c.x, c.z) || Windows.Near(this, c) > 2) continue;
-                        if (c.x == OriginX || c.x == OriginX + Slots - 1) dx = Math.Sign(offX);
-                        if (c.z == OriginZ || c.z == OriginZ + Slots - 1) dz = Math.Sign(offZ);
+                        if (c.x == LiveX || c.x == LiveX + LiveSlots - 1) dx = Math.Sign(offX);
+                        if (c.z == LiveZ || c.z == LiveZ + LiveSlots - 1) dz = Math.Sign(offZ);
                     }
                 }
             }
@@ -205,9 +213,9 @@ namespace OpenWorld
             if (Fixed || Idle || Building) return null;
             if (Math.Abs(dx) + Math.Abs(dz) != 1) throw new ArgumentException("Recycle needs one cardinal step");
             var leaving = new List<IntVec3>();
-            for (int i = 0; i < Slots; i++) leaving.Add(dx != 0
-                ? new IntVec3(dx > 0 ? OriginX : OriginX + Slots - 1, 0, OriginZ + i)
-                : new IntVec3(OriginX + i, 0, dz > 0 ? OriginZ : OriginZ + Slots - 1));
+            for (int i = 0; i < LiveSlots; i++) leaving.Add(dx != 0
+                ? new IntVec3(dx > 0 ? LiveX : LiveX + LiveSlots - 1, 0, LiveZ + i)
+                : new IntVec3(LiveX + i, 0, dz > 0 ? LiveZ : LiveZ + LiveSlots - 1));
             var anchors = Windows.Anchors(this);
             if (anchors.Any(p => leaving.Any(c => SlotRect(c.x, c.z).Contains(p.Position)))) { WarnSpread(); return null; }
             int nextEast = GlobalGrid.Mod((OriginX + dx + Slots) * 50 - 1, Size);
@@ -362,9 +370,25 @@ namespace OpenWorld
             // Move the invisible wrap boundary onto the void leaving strip; the pending strip stays void until FillSlot.
             int oldEast = EastEdge, oldNorth = NorthEdge;
             OriginX += dx; OriginZ += dz;
-            foreach (var address in leaving)
+            // The physical strip rotates by Slots, while the incoming live
+            // strip can occupy different, previously empty slots.
+            for (int i = 0; i < Slots; i++)
             {
-                int i = SlotIndex(address.x, address.z); ChunkX[i] = address.x + dx * Slots; ChunkZ[i] = address.z + dz * Slots;
+                int x = OriginX + (dx == 0 ? i : dx > 0 ? Slots - 1 : 0);
+                int z = OriginZ + (dz == 0 ? i : dz > 0 ? Slots - 1 : 0);
+                int slot = SlotIndex(x, z);
+                ChunkX[slot] = x; ChunkZ[slot] = z;
+            }
+            if (Margin > 0)
+            {
+                for (int i = 0; i < leaving.Count; i++)
+                {
+                    var old = leaving[i];
+                    Pending.Remove(SlotIndex(old.x, old.z));
+                    int x = old.x + dx * LiveSlots, z = old.z + dz * LiveSlots;
+                    Pending.Add(SlotIndex(x, z));
+                    info.Slots[i] = SlotRect(x, z);
+                }
             }
             timer.Restart();
             Cylinder.RefreshWrapEdge(this, oldEast, oldNorth);
@@ -376,7 +400,7 @@ namespace OpenWorld
             for (int i = 0; i < leaving.Count; i++)
             {
                 timer.Restart();
-                int nx = leaving[i].x + dx * Slots, nz = leaving[i].z + dz * Slots;
+                int nx = leaving[i].x + dx * LiveSlots, nz = leaving[i].z + dz * LiveSlots;
                 foreach (var step in Windows.FillSlot(this, new IntVec3(nx, 0, nz), info))
                 {
                     FinishStep(); yield return step; timer.Restart();
@@ -687,6 +711,7 @@ namespace OpenWorld
         public override void ExposeData()
         {
             Scribe_Values.Look(ref Slots, "slots", 15); // Older saves omitted the original maximum.
+            Scribe_Values.Look(ref Margin, "inactiveMargin");
             Scribe_Values.Look(ref Fixed, "fixedWindow");
             Scribe_Values.Look(ref Initialized, "openWorldWindow");
             Scribe_Values.Look(ref Idle, "idleShell");
@@ -718,6 +743,7 @@ namespace OpenWorld
             settings = GetSettings<OpenWorldSettings>();
             // Self-tests never write settings, so -openWorldSize can stand in for the slider.
             if (SelfTest.Enabled) Window.SettingSlots = Math.Clamp(SelfTest.Size / GlobalGrid.ChunkSize, Window.MinRingSlots, Window.MaxRingSlots);
+            if (SelfTest.Enabled) Window.CompactSplits = GenCommandLine.CommandLineArgPassed("openWorldCompactSplits");
             var harmony = new Harmony("matt.openworld");
             SelfTest.InitLog(harmony);
             harmony.PatchAll(typeof(OpenWorldMod).Assembly);
@@ -748,6 +774,8 @@ namespace OpenWorld
                 if (Window.SettingSlots == slots) Widgets.DrawHighlightSelected(button);
             }
             listing.Label("Sets the area loaded and simulated in each window. Applies to new games; a running game keeps its size. Larger areas cost more memory and CPU time.");
+            listing.CheckboxLabeled("Compact travel windows", ref Window.CompactSplits,
+                "New small groups that split off simulate only the central 5 or 6 chunks across. Existing windows keep their loaded area.");
             listing.Gap();
             listing.CheckboxLabeled("Enable fast travel", ref FastTravel.Enabled, "Opt-in: allow instant fast travel between discovered destinations on the world map.");
             listing.Gap();
@@ -768,6 +796,7 @@ namespace OpenWorld
         public override void ExposeData()
         {
             Scribe_Values.Look(ref Window.SettingSlots, "windowSlots", Window.DefaultRingSlots);
+            Scribe_Values.Look(ref Window.CompactSplits, "compactSplits");
             Window.SettingSlots = Math.Clamp(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots);
             Scribe_Values.Look(ref FastTravel.Enabled, "fastTravel", false);
             Scribe_Values.Look(ref AwayEvents.Enabled, "awayRaids", true);
