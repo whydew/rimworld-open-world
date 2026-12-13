@@ -24,6 +24,7 @@
 # -Modes defaults to -NoPerf (skips PerfProbe.Summary and baseline comparison); pass -Perf to run perf sequentially (-Parallel 1).
 # -Parallel defaults to min(modes, floor(freeRAM_GB / 8)), at least 1.
 # -Size defaults to 550 for -NoPerf runs (the default window) and 750 for perf runs (comparable with the baseline file).
+# -CoreOnly runs without any DLC (players without Odyssey have no World.landmarks, for example).
 # -Biome <BiomeDef> (default TemperateForest) and -Seed (default openworld) make perf runs comparable.
 # Build first: dotnet build -c Release in Source\ (or Baseline\ for baseline); each deploys its mod.
 param(
@@ -39,6 +40,7 @@ param(
     [string]$Seed = "openworld",
     [string]$GameDir = "C:\Program Files (x86)\Steam\steamapps\common\RimWorld",
     [switch]$Visible,
+    [switch]$CoreOnly,
     [string]$CompareTo = ""
 )
 
@@ -79,11 +81,14 @@ function Compare-PerfSummary([string]$Line, [string]$BaselineLine) {
 }
 
 function Write-ModsConfig([string]$Path, [string]$ModeName, [string]$Version) {
-    $wanted = @("ludeon.rimworld", "ludeon.rimworld.royalty", "ludeon.rimworld.ideology",
-                "ludeon.rimworld.biotech", "ludeon.rimworld.anomaly", "ludeon.rimworld.odyssey")
+    $dlc = @("ludeon.rimworld.royalty", "ludeon.rimworld.ideology", "ludeon.rimworld.biotech",
+             "ludeon.rimworld.anomaly", "ludeon.rimworld.odyssey")
+    $wanted = @("ludeon.rimworld") + $(if ($CoreOnly) { @() } else { $dlc })
     if ($ModeName -eq 'baseline') { $wanted += 'matt.openworld.baseline' }
     else { $wanted = @('brrainz.harmony') + $wanted + @('matt.openworld') }
     $items = ($wanted | ForEach-Object { "    <li>$_</li>" }) -join "`n"
+    # Listed as known, an inactive DLC stays off; otherwise the game enables it as newly installed.
+    $known = ($dlc | ForEach-Object { "    <li>$_</li>" }) -join "`n"
     $xml = @"
 <?xml version="1.0" encoding="utf-8"?>
 <ModsConfigData>
@@ -91,6 +96,9 @@ function Write-ModsConfig([string]$Path, [string]$ModeName, [string]$Version) {
   <activeMods>
 $items
   </activeMods>
+  <knownExpansions>
+$known
+  </knownExpansions>
 </ModsConfigData>
 "@
     Set-Content -Path $Path -Value $xml -Encoding UTF8

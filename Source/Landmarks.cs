@@ -20,6 +20,8 @@ namespace OpenWorld
         }
         public static readonly Dictionary<int, Report> Reports = new Dictionary<int, Report>();
         public static readonly Dictionary<int, int> Builds = new Dictionary<int, int>();
+        // Vanilla creates World.landmarks only in the Odyssey setup step; a new game without Odyssey has none.
+        public static Dictionary<PlanetTile, Landmark> All => Find.World.landmarks?.landmarks ?? new Dictionary<PlanetTile, Landmark>();
         public static List<IntVec3> Area(PlanetTile tile)
         {
             var center = Destinations.Address(tile); var area = new List<IntVec3>();
@@ -37,10 +39,10 @@ namespace OpenWorld
                 !ChunkStore.Current.Sites.Any(record => record.Id == s.ID) && Windows.Distance(chunk, Destinations.Address(s.Tile)) <= 2 &&
                 s.ExtraGenStepDefs.Any()).ToList())
             {
-                Find.World.landmarks.landmarks.TryGetValue(site.Tile, out var landmark);
+                All.TryGetValue(site.Tile, out var landmark);
                 foreach (var step in Build(site.Tile, landmark, site)) yield return step;
             }
-            foreach (var pair in Find.World.landmarks.landmarks.Where(p => p.Key.Layer == Find.WorldGrid.Surface &&
+            foreach (var pair in All.Where(p => p.Key.Layer == Find.WorldGrid.Surface &&
                 !ChunkStore.Current.BuiltLandmarks.Contains(p.Key.tileId) && !GlobalGrid.Current.IsPolar(Destinations.Address(p.Key).z) &&
                 Windows.Distance(chunk, Destinations.Address(p.Key)) <= 2).OrderBy(p => p.Key.tileId).ToList())
                 foreach (var step in Build(pair.Key, pair.Value)) yield return step;
