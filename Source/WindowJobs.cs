@@ -50,7 +50,7 @@ namespace OpenWorld
             if (!Live(w) || !w.InRange(c.x, c.z)) yield break;
             w.Generator ??= new ChunkGenerator(GlobalGrid.Current);
             int slot = w.SlotIndex(c.x, c.z); var rect = w.SlotRect(c.x, c.z);
-            bool foreign = All.Any(other => other != w && other.Owns(c.x, c.z));
+            bool foreign = All.Any(other => other != w && other.Owns(other.ResolveChunk(c).x, c.z));
             if (foreign)
             {
                 w.Pending.Remove(slot);
@@ -156,7 +156,7 @@ namespace OpenWorld
             {
                 if (!w.InRange(c.x, c.z) || w.Owns(c.x, c.z)) continue;
                 int slot = w.SlotIndex(c.x, c.z);
-                if (All.Any(other => other != w && other.Owns(c.x, c.z))) { w.Pending.Remove(slot); continue; }
+                if (All.Any(other => other != w && other.Owns(other.ResolveChunk(c).x, c.z))) { w.Pending.Remove(slot); continue; }
                 toFill.Add(c);
             }
             if (toFill.Count == 0) yield break;
@@ -172,7 +172,7 @@ namespace OpenWorld
                 {
                     if (!Live(w) || !w.InRange(c.x, c.z)) yield break;
                     int slot = w.SlotIndex(c.x, c.z);
-                    if (All.Any(other => other != w && other.Owns(c.x, c.z))) { w.Pending.Remove(slot); continue; }
+                    if (All.Any(other => other != w && other.Owns(other.ResolveChunk(c).x, c.z))) { w.Pending.Remove(slot); continue; }
                     var rect = w.SlotRect(c.x, c.z);
                     foreach (var _ in Landmarks.EnsureSteps(c))
                         if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
@@ -316,7 +316,7 @@ namespace OpenWorld
                 afterSwap: () => { Spawn(pawns, to, from); foreach (var (roper, ropee) in ropes) if (roper.Spawned && ropee.Spawned) roper.roping?.RopePawn(ropee); })) yield return step;
 
             foreach (var c in Addresses(to))
-                if (!to.Owns(c.x, c.z) && All.Any(o => o != to && o.Owns(c.x, c.z)))
+                if (!to.Owns(c.x, c.z) && All.Any(o => o != to && o.Owns(o.ResolveChunk(c).x, c.z)))
                     to.Pending.Remove(to.SlotIndex(c.x, c.z));
 
             var nearChunks = Addresses(to).Where(c => !to.Owns(c.x, c.z) && to.Pending.Contains(to.SlotIndex(c.x, c.z)) &&
@@ -338,6 +338,11 @@ namespace OpenWorld
             var moves = RebalanceMoves();
             if (moves.Count > 0) Queue("handover", null, RebalanceSteps(null, moves));
         }
+        static bool ShouldRebalance(Window owner, Window target, IntVec3 c)
+        {
+            int dTarget = Near(target, c), dOwner = Near(owner, c);
+            return dTarget + Hysteresis <= dOwner || (!owner.Fixed && dTarget == 1 && dOwner >= 2);
+        }
         static List<(Window from, Window to, IntVec3 chunk)> RebalanceMoves()
         {
             var windows = All.Where(w => !w.Building).ToList();
@@ -345,8 +350,8 @@ namespace OpenWorld
             foreach (var owner in windows)
                 foreach (var c in Addresses(owner).Where(c => owner.Owns(c.x, c.z)))
                 {
-                    var target = windows.Where(w => w != owner && w.InRange(c.x, c.z)).OrderBy(w => Near(w, c)).FirstOrDefault();
-                    if (target != null && Safe(owner, c) && Near(target, c) + Hysteresis <= Near(owner, c)) moves.Add((owner, target, c));
+                    var target = windows.Where(w => w != owner && w.InRange(w.ResolveChunk(c).x, c.z)).OrderBy(w => Near(w, c)).FirstOrDefault();
+                    if (target != null && Safe(owner, c) && ShouldRebalance(owner, target, c)) moves.Add((owner, target, c));
                 }
             return moves;
         }
@@ -356,8 +361,9 @@ namespace OpenWorld
             foreach (var group in moves.GroupBy(m => (m.from, m.to))
                 .OrderBy(g => preferred == null ? g.Min(m => Near(m.to, m.chunk)) : g.Min(m => Distance(m.chunk, preferred.Center))))
             {
-                var chunks = group.Where(m => Live(m.from) && Live(m.to) && m.from.Owns(m.chunk.x, m.chunk.z) && m.to.InRange(m.chunk.x, m.chunk.z) &&
-                    !m.to.Owns(m.chunk.x, m.chunk.z) && Safe(m.from, m.chunk) && Near(m.to, m.chunk) + Hysteresis <= Near(m.from, m.chunk))
+                var chunks = group.Where(m => Live(m.from) && Live(m.to) && m.from.Owns(m.chunk.x, m.chunk.z) &&
+                    m.to.InRange(m.to.ResolveChunk(m.chunk).x, m.chunk.z) &&
+                    !m.to.Owns(m.to.ResolveChunk(m.chunk).x, m.chunk.z) && Safe(m.from, m.chunk) && ShouldRebalance(m.from, m.to, m.chunk))
                     .Select(m => m.chunk).ToList();
                 if (chunks.Count > 0)
                     foreach (var step in Handover.MoveBatchSteps(group.Key.from, group.Key.to, chunks)) yield return step;
@@ -419,16 +425,16 @@ namespace OpenWorld
             var sw = Stopwatch.StartNew();
             if (Anchors(from).Any(a => !Interior(to, Chunk(from, a))))
             {
-                if (!CombinedFit(from, to, out var combinedCenter)) yield break;
-                using (var s = ShiftWindowSteps(to, combinedCenter.x - to.Slots / 2, combinedCenter.z - to.Slots / 2).GetEnumerator())
+                if (!CombinedFit(from, to, out var combinedOrigin)) yield break;
+                using (var s = ShiftWindowSteps(to, combinedOrigin.x, combinedOrigin.z).GetEnumerator())
                     while (s.MoveNext()) { shiftMs += sw.Elapsed.TotalMilliseconds; yield return s.Current; sw.Restart(); }
                 shiftMs += sw.Elapsed.TotalMilliseconds; sw.Restart();
             }
-            if (!Live(from) || !Live(to) || Anchors(from).Any(a => !Interior(to, Chunk(from, a))) ||
+            if (!Live(from) || !Live(to) || Anchors(from).Any(a => { var rc = to.ResolveChunk(Chunk(from, a)); return !to.InRange(rc.x, rc.z); }) ||
                 from.Group.Concat(to.Group).Any(p => p.carryTracker?.CarriedThing is Pawn))
             {
                 Log.Message($"[OWTEST] mergeCancelled from={from.map.uniqueID} to={to.map.uniqueID} canMerge={CanMerge(from, to)} anchors=" +
-                    string.Join(";", Anchors(from).Select(a => $"{a.ThingID} chunk={Chunk(from, a)} cell={a.Position} inRange={to.InRange(Chunk(from, a).x, Chunk(from, a).z)}")));
+                    string.Join(";", Anchors(from).Select(a => { var rc = to.ResolveChunk(Chunk(from, a)); return $"{a.ThingID} chunk={Chunk(from, a)} cell={a.Position} inRange={to.InRange(rc.x, rc.z)}"; })));
                 yield break;
             }
             bool viewed = Find.CurrentMap == from.map;
@@ -437,13 +443,13 @@ namespace OpenWorld
             var ropes = travellers.Where(p => p.roping?.RopedByPawn is Pawn r && travellers.Contains(r))
                 .Select(p => (roper: p.roping.RopedByPawn, ropee: p)).ToList();
             var owned = Addresses(from).Where(c => from.Owns(c.x, c.z)).ToList();
-            var toHandover = owned.Where(c => to.InRange(c.x, c.z) && !to.Owns(c.x, c.z)).ToList();
+            var toHandover = owned.Where(c => { var rc = to.ResolveChunk(c); return to.InRange(rc.x, rc.z) && !to.Owns(rc.x, rc.z); }).ToList();
             var otherHandovers = new Dictionary<Window, List<IntVec3>>();
             var toStore = new List<IntVec3>();
             foreach (var c in owned)
             {
-                if (to.InRange(c.x, c.z)) continue;
-                var other = All.FirstOrDefault(w => w != from && w != to && !w.Building && w.InRange(c.x, c.z) && !w.Owns(c.x, c.z));
+                if (to.InRange(to.ResolveChunk(c).x, c.z)) continue;
+                var other = All.FirstOrDefault(w => w != from && w != to && !w.Building && w.InRange(w.ResolveChunk(c).x, c.z) && !w.Owns(w.ResolveChunk(c).x, c.z));
                 if (other != null)
                 {
                     if (!otherHandovers.TryGetValue(other, out var list)) otherHandovers[other] = list = new List<IntVec3>();
@@ -491,7 +497,7 @@ namespace OpenWorld
             var toStore = new List<IntVec3>();
             foreach (var c in owned)
             {
-                var other = All.FirstOrDefault(o => o != w && !o.Building && o.InRange(c.x, c.z) && !o.Owns(c.x, c.z));
+                var other = All.FirstOrDefault(o => o != w && !o.Building && o.InRange(o.ResolveChunk(c).x, c.z) && !o.Owns(o.ResolveChunk(c).x, c.z));
                 if (other != null)
                 {
                     if (!otherHandovers.TryGetValue(other, out var list)) otherHandovers[other] = list = new List<IntVec3>();
@@ -564,12 +570,16 @@ namespace OpenWorld
                 foreach (var step in CloseSteps(to)) yield return step; yield break;
             }
             bool viewed = Find.CurrentMap == from.map;
-            var owner = All.FirstOrDefault(w => w != to && w.Owns(arrivalChunk.x, arrivalChunk.z));
-            if (owner != null && Safe(owner, arrivalChunk))
-                foreach (var step in Handover.MoveSteps(owner, to, new List<IntVec3> { arrivalChunk })) yield return step;
+            var owner = All.FirstOrDefault(w => w != to && w.Owns(w.ResolveChunk(arrivalChunk).x, arrivalChunk.z));
+            if (owner != null)
+            {
+                var oc = owner.ResolveChunk(arrivalChunk);
+                if (Safe(owner, oc))
+                    foreach (var step in Handover.MoveSteps(owner, to, new List<IntVec3> { oc })) yield return step;
+            }
             if (!Addresses(to).Any(c => to.Owns(c.x, c.z)))
             {
-                var neighbour = All.Where(w => w != to).SelectMany(w => Addresses(w).Where(c => w.Owns(c.x, c.z) && to.InRange(c.x, c.z) && Safe(w, c)).Select(c => (owner: w, chunk: c)))
+                var neighbour = All.Where(w => w != to).SelectMany(w => Addresses(w).Where(c => w.Owns(c.x, c.z) && to.InRange(to.ResolveChunk(c).x, c.z) && Safe(w, c)).Select(c => (owner: w, chunk: c)))
                     .OrderBy(p => Distance(p.chunk, arrivalChunk)).FirstOrDefault();
                 if (neighbour.owner == null) { foreach (var step in CloseSteps(to)) yield return step; yield break; }
                 foreach (var step in Handover.MoveSteps(neighbour.owner, to, new List<IntVec3> { neighbour.chunk })) yield return step;

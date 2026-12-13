@@ -138,9 +138,10 @@ namespace OpenWorld
             yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return perf.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 10); });
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf windows=2 tps={(Find.TickManager.TicksGame - ticks) / perf.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576}");
+            int eastStep = Math.Min(3, (newer.Slots - 1) / 2 - 1);
             for (int i = 0; i < 2; i++)
             {
-                int before = newer.Recycles; WindowTeleport(b, Windows.Chunk(newer, b) + new IntVec3(3, 0, 0));
+                int before = newer.Recycles; WindowTeleport(b, Windows.Chunk(newer, b) + new IntVec3(eastStep, 0, 0));
                 yield return WindowTicks(120); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 SelfTest.Check(newer.Recycles > before, $"windows: east step {i + 1} recycled"); WindowsInvariant("east step " + (i + 1));
             }
@@ -204,11 +205,11 @@ namespace OpenWorld
             foreach (var p in group) { WindowTeleport(p, snapCenter); p.pather.StopDead(); p.jobs.StopAll(); }
             var loaderDef = DefDatabase<ThingDef>.GetNamed("OpenWorld_ChunkLoader");
             var snapLoader = ThingMaker.MakeThing(loaderDef); snapLoader.SetFaction(Faction.OfPlayer);
-            int west = 1;
+            int west = 1, east = old.Slots <= 8 ? 0 : 1;
             var westChunk = snapCenter + new IntVec3(-west, 0, 0);
-            var eastChunk = snapCenter + new IntVec3(west, 0, 0);
-            var approachChunk = snapCenter + new IntVec3(west + Windows.LinkDistance, 0, 0);
-            var splitChunk = snapCenter + new IntVec3(west + Windows.LinkDistance + 1, 0, 0);
+            var eastChunk = snapCenter + new IntVec3(east, 0, 0);
+            var approachChunk = snapCenter + new IntVec3(east + Windows.LinkDistance, 0, 0);
+            var splitChunk = snapCenter + new IntVec3(east + Windows.LinkDistance + 1, 0, 0);
             var westCell = old.SlotRect(westChunk.x, westChunk.z).CenterCell;
             ClearFixture(old.map, CellRect.CenteredOn(westCell, 3));
             GenSpawn.Spawn(snapLoader, westCell, old.map);
@@ -235,6 +236,85 @@ namespace OpenWorld
                 WindowsInvariant("cross-border snapped");
             }
             if (snapLoader.Spawned) snapLoader.Destroy(DestroyMode.Vanish);
+
+            // Border-cell merge: B right up against the outer border of A's LinkDistance chunk (within SplitCellHysteresis).
+            var borderHome = old.Center;
+            foreach (var p in group) { WindowTeleport(p, borderHome); p.pather.StopDead(); p.jobs.StopAll(); }
+            var borderSplitChunk = borderHome + new IntVec3(Windows.LinkDistance + 1, 0, 0);
+            WindowTeleport(b, borderSplitChunk); b.pather.StopDead(); b.jobs.StopAll();
+            var borderSplitWait = Stopwatch.StartNew();
+            yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return (Windows.All.Count == 2 && !Loading.Busy) || borderSplitWait.Elapsed.TotalSeconds >= 120; });
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            if (SelfTest.Check(Windows.All.Count == 2 && b.Map != old.map, "windows: border-cell setup split B"))
+            {
+                var bWin = b.Map.GetComponent<Window>();
+                var bRect = bWin.SlotRect(borderSplitChunk.x, borderSplitChunk.z);
+                var borderCell = new IntVec3(bRect.minX, 0, bRect.CenterCell.z);
+                ClearFixture(bWin.map, CellRect.CenteredOn(borderCell, 3).ClipInsideMap(bWin.map));
+                bWin.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                Teleport(b, borderCell); b.pather.StopDead(); b.jobs.StopAll();
+                FloodFillerFog.FloodUnfog(b.Position, bWin.map);
+                var borderMergeWait = Stopwatch.StartNew();
+                yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return (Windows.All.Count == 1 && !Loading.Busy) || borderMergeWait.Elapsed.TotalSeconds >= 120; });
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                SelfTest.Check(Windows.All.Count == 1 && old.Group.Count == group.Count, "windows: pawn right up against LinkDistance border cell merged");
+                WindowsInvariant("border cell merged");
+            }
+
+            // Full-span (Slots - 1) border merge: old spans (Slots - 1 - LinkDistance), B approaches to eastAnchor + LinkDistance.
+            var spanHome = old.Center;
+            foreach (var p in group) { WindowTeleport(p, spanHome); p.pather.StopDead(); p.jobs.StopAll(); }
+            var spanSplitChunk = spanHome + new IntVec3(Windows.LinkDistance + 1, 0, 0);
+            WindowTeleport(b, spanSplitChunk); b.pather.StopDead(); b.jobs.StopAll();
+            var spanSplitWait = Stopwatch.StartNew();
+            yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return (Windows.All.Count == 2 && !Loading.Busy) || spanSplitWait.Elapsed.TotalSeconds >= 120; });
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            var spanLoaders = new List<Thing>();
+            if (SelfTest.Check(Windows.All.Count == 2 && b.Map != old.map, "windows: full-span setup split B"))
+            {
+                var bWin = b.Map.GetComponent<Window>();
+                int span = old.Slots - 1 - Windows.LinkDistance;
+                int westOffset = span / 2;
+                int eastOffset = span - 1 - westOffset;
+                var spanTargetB = spanHome + new IntVec3(eastOffset + Windows.LinkDistance, 0, 0);
+                if (!bWin.Owns(spanTargetB.x, spanTargetB.z))
+                {
+                    var owner = Windows.All.FirstOrDefault(w => w.Owns(spanTargetB.x, spanTargetB.z));
+                    if (owner != null) { Handover.Enqueue(owner, bWin, new List<IntVec3> { spanTargetB }); yield return () => !Loading.Busy; }
+                    else { Loading.Enqueue("fill", bWin, Windows.FillSlot(bWin, spanTargetB)); yield return () => !Loading.Busy; }
+                }
+                WindowTeleport(b, spanTargetB); b.pather.StopDead(); b.jobs.StopAll();
+                var spanEastChunk = spanHome + new IntVec3(eastOffset, 0, 0);
+                if (!old.Owns(spanEastChunk.x, spanEastChunk.z))
+                {
+                    var owner = Windows.All.FirstOrDefault(w => w.Owns(spanEastChunk.x, spanEastChunk.z));
+                    if (owner != null) { Handover.Enqueue(owner, old, new List<IntVec3> { spanEastChunk }); yield return () => !Loading.Busy; }
+                    else { Loading.Enqueue("fill", old, Windows.FillSlot(old, spanEastChunk)); yield return () => !Loading.Busy; }
+                }
+                for (int off = -westOffset; off < eastOffset; off += Windows.LinkDistance)
+                {
+                    var lc = spanHome + new IntVec3(off, 0, 0);
+                    if (!old.Owns(lc.x, lc.z))
+                    {
+                        var owner = Windows.All.FirstOrDefault(w => w.Owns(lc.x, lc.z));
+                        if (owner != null) { Handover.Enqueue(owner, old, new List<IntVec3> { lc }); yield return () => !Loading.Busy; }
+                        else { Loading.Enqueue("fill", old, Windows.FillSlot(old, lc)); yield return () => !Loading.Busy; }
+                    }
+                    var cell = old.SlotRect(lc.x, lc.z).CenterCell;
+                    ClearFixture(old.map, CellRect.CenteredOn(cell, 3));
+                    var l = ThingMaker.MakeThing(loaderDef); l.SetFaction(Faction.OfPlayer);
+                    GenSpawn.Spawn(l, cell, old.map);
+                    spanLoaders.Add(l);
+                }
+                old.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                foreach (var p in group.Where(p => p != b)) { WindowTeleport(p, spanEastChunk); p.pather.StopDead(); p.jobs.StopAll(); }
+                var spanMergeWait = Stopwatch.StartNew();
+                yield return Until(() => { KeepAlive(Windows.All.SelectMany(w => w.Group).ToList()); return (Windows.All.Count == 1 && !Loading.Busy) || spanMergeWait.Elapsed.TotalSeconds >= 120; });
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                SelfTest.Check(Windows.All.Count == 1 && old.Group.Count == group.Count, "windows: Slots - 1 combined span merged at border");
+                WindowsInvariant("full-span border merged");
+            }
+            foreach (var l in spanLoaders) if (l.Spawned) l.Destroy(DestroyMode.Vanish);
 
             SelfTest.Check(SelfTest.Errors == 0, $"windows: zero red errors ({SelfTest.Errors})"); CatchUp.Enabled = true;
         }
