@@ -380,7 +380,7 @@ namespace OpenWorld
                 {
                     int tIdx = values[p];
                     var terrain = tIdx > 0 && tIdx <= palette.Count ? DefDatabase<TerrainDef>.GetNamedSilentFail(palette[tIdx - 1]) : null;
-                    c = terrain != null ? Minimap.TerrainColor(terrain) : new Color(0.35f, 0.3f, 0.22f, 1f);
+                    c = terrain != null ? MinimapImage.TerrainColor(terrain) : new Color(0.35f, 0.3f, 0.22f, 1f);
                 }
                 var cell = s.Cells[n];
                 int lx = GlobalGrid.Mod(cell.x, 50), lz = GlobalGrid.Mod(cell.z, 50);

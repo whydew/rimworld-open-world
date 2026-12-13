@@ -22,7 +22,7 @@ Subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedet
 - **Caravans and settlement trade.** Vanilla's Form caravan dialog starts on-map auto-walking caravans with pack animals, needs/night pauses, and live-map ambushes, demands and meetings. Colonists visiting a discovered settlement on foot can also right-click the marked settlement trader to trade or offer gifts.
 - **Discovery and optional fast travel.** Settlements and landmarks become destinations when a colonist comes within 1 chunk of them. Instant fast travel to discovered destinations can be enabled in mod settings (off by default).
 - **World map.** The world screen tints explored tiles and each window's range, rings discovered destinations, and shows a dot for every colonist at its exact position, plus a house marker for your base. Click a colonist or the base to jump straight to it.
-- **Minimap.** A small map of the current window in the top-right corner shows terrain, your buildings, colonists and visible hostiles; active threats pulse. Click or drag it to move the camera; buttons under it cycle colonists, follow a pawn, or enlarge the map.
+- **Minimap.** A live map of the current window, one pixel per cell, with markers for colonists, prisoners, animals, hostiles, friendlies, fires, projectiles and drop pods. Scroll to zoom, drag to move or resize it, anchor a view, find every thing like the selected one, and ping spots. Colours, markers and size are all customizable.
 - **Chunk loaders.** A small building that keeps the area around it running while your colonists are far away.
 - **Raids while you are away.** Outposts you left behind can be raided. You find out when you come back.
 - **Climate follows the group.** Each window takes its temperature, weather, growing season and biome from the world tile under its centre.
@@ -87,7 +87,19 @@ Open the world screen to see:
 
 ### Minimap
 
-Toggle **Show window minimap** in the play-settings buttons at the bottom right. Click or drag on the minimap to move the camera. A gold marker on its edge points toward the camera when the camera is outside the minimap's view. When vanilla's alerts and letters stack up to its corner, it moves left of them. Right-click a spot and choose **Copy location for bug report** to copy its seed, tile, chunk and window details. The buttons under it are **Next** (jump to the next colonist), **Follow** / **Stop** (follow the selected pawn) and **Expand** / **Shrink**. The `=` key shows or hides the minimap. Both keys can be changed in Options > Controls.
+Toggle the minimap with the button in the play-settings buttons at the bottom right (the button can be hidden in the minimap settings), or press `=`.
+
+- **Camera.** Click or drag on the minimap to move the camera. A box shows the camera's view; a gold marker on the edge points toward the camera when it is outside the minimap's view.
+- **Zoom.** Scroll over the minimap to zoom in up to 8x. Zoomed in, it follows the camera.
+- **Move and resize.** Drag the empty part of the header to move the minimap; drag the corner grip to resize it. Right-click the header to dock it back in the top-right corner, where it moves left of vanilla's alerts and letters when they stack up.
+- **Header buttons**, left to right: hide the minimap; **anchor** (lock the minimap's view and remember the camera; a back arrow then returns the camera there); **finder** (mark every thing like the selected one); **ping**; **follow** the selected pawn; **next** colonist; and the **gear**, which opens the settings beside the minimap.
+- **Markers.** Colonists (downed ones pulse, the selected pawn is ringed), prisoners, colony animals, wildlife, predators, hostiles, friendlies, fires, small-arms fire, mortar shells and drop pods. Active threats pulse, and an attack on your pawns or buildings shows a red ping where it happened. Markers respect fog of war and hidden creatures.
+- **Pings.** Arm the ping button and click the map or minimap, right-click the minimap and choose **Ping here**, or set a ping key (Options > Controls) or a spare mouse button (settings). The ping shows on both the map and the minimap for 4 seconds. Pings go through one entry point, `MinimapPings.Add`, so a multiplayer mod can sync them later.
+- **Settings** (gear, or **Minimap settings...** in the mod settings): Free or Comms console mode (without a powered comms console the minimap shows no signal), the ping button, attack alerts, faction colours, glowing markers, plants, real or custom colours for ground, plants, buildings, water and fog, a shape, colour and on/off switch for each marker type, the map size and the marker and colonist scales.
+- **Coordinates.** The line under the minimap shows the global cell under the cursor.
+- **Bug reports.** Right-click a spot and choose **Copy location for bug report** to copy its seed, tile, chunk and window details.
+
+The minimap's features follow Dubs Mint Minimap; the code and icons are Open World's own.
 
 ### Raids while away
 
