@@ -23,7 +23,7 @@ namespace OpenWorld
         internal const int CompactSlots = 5;
         public static int RingSlots => LiveRingSlots() ?? SettingSlots;
         // All torus windows of a game share one size (Cylinder), so a setting changed mid-game applies to the next game.
-        static int? LiveRingSlots() => Current.Game == null ? null
+        internal static int? LiveRingSlots() => Current.Game == null ? null
             : Find.Maps.Where(Cylinder.On).Select(m => (int?)(m.Size.x / GlobalGrid.ChunkSize)).FirstOrDefault();
         public int Slots = MaxRingSlots;
         // Keep local coordinates identical across maps, including multi-cell
@@ -774,7 +774,14 @@ namespace OpenWorld
                 if (Widgets.ButtonText(button, $"{label} ({slots}x{slots})")) Window.SettingSlots = slots;
                 if (Window.SettingSlots == slots) Widgets.DrawHighlightSelected(button);
             }
-            listing.Label("Sets the area loaded and simulated in each window. Applies to new games; a running game keeps its size. Larger areas cost more memory and CPU time.");
+            listing.Label("Sets the area loaded and simulated in each window. Only new colonies use it: a running or loaded colony keeps the size it started with. Larger areas cost more memory and CPU time.");
+            if (Window.LiveRingSlots() is int live && live != Window.SettingSlots)
+            {
+                int liveWidth = live * GlobalGrid.ChunkSize;
+                GUI.color = ColorLibrary.Gold;
+                listing.Label($"This colony stays at {liveWidth} x {liveWidth} cells ({live} chunks across). Start a new colony to use the new size.");
+                GUI.color = Color.white;
+            }
             listing.CheckboxLabeled("Compact travel windows", ref Window.CompactSplits,
                 "New small groups that split off simulate only the central 5 or 6 chunks across. Existing windows keep their loaded area.");
             listing.Gap();
