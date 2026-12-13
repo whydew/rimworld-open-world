@@ -269,14 +269,27 @@ namespace OpenWorld
             else if (OpenWorldKeys.OpenWorld_ToggleFollowCam.KeyDownEvent && Cylinder.On(w.map)) { ToggleFollow(w); e.Use(); }
         }
 
+        /// <summary>Top of vanilla's right-edge stack: alerts (154 px wide) above the letters.</summary>
+        internal static float RightStackTop => Find.LetterStack.LastTopY - Find.Alerts.AlertsHeight;
+
+        /// <summary>The minimap panel, moved beside the alert column once alerts and letters climb into its corner.</summary>
+        internal static Rect Panel(float rightStackTop)
+        {
+            const int toolbarHeight = 32, bottomMargin = 68, alertColumn = 154;
+            float top = Mathf.Clamp(UI.screenHeight - bottomMargin - toolbarHeight - PanelSize, 0, 132);
+            float size = Mathf.Min(Expanded ? 330 : PanelSize, UI.screenHeight - top - bottomMargin - toolbarHeight);
+            var panel = new Rect(UI.screenWidth - size - 12, top, size, size + toolbarHeight);
+            if (rightStackTop < panel.yMax + 4) panel.x = UI.screenWidth - alertColumn - size - 12;
+            return panel;
+        }
+
         public static void OnGUI(Window w)
         {
             HandleKeys(w);
             if (!Enabled || !w.Initialized || w.Building || !WorldRendererUtility.DrawingMap || Find.UIRoot.screenshotMode.FiltersCurrentEvent) return;
-            const int toolbarHeight = 32, bottomMargin = 68;
-            float top = Mathf.Clamp(UI.screenHeight - bottomMargin - toolbarHeight - PanelSize, 0, 132);
-            float size = Mathf.Min(Expanded ? 330 : PanelSize, UI.screenHeight - top - bottomMargin - toolbarHeight);
-            var panel = new Rect(UI.screenWidth - size - 12, top, size, size + toolbarHeight);
+            const int toolbarHeight = 32;
+            var panel = Panel(RightStackTop);
+            float size = panel.height - toolbarHeight;
             var image = new Rect(panel.x + 5, panel.y + 5, size - 10, size - 10);
             var e = Event.current;
             int id = GUIUtility.GetControlID(controlHint, FocusType.Passive, panel);
