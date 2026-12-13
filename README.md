@@ -86,7 +86,7 @@ Open the world screen to see:
 
 ### Minimap
 
-Toggle **Show window minimap** in the play-settings buttons at the bottom right. Click or drag on the minimap to move the camera. A gold marker on its edge points toward the camera when the camera is outside the minimap's view. When vanilla's alerts and letters stack up to its corner, it moves left of them. The buttons under it are **Next** (jump to the next colonist), **Follow** / **Stop** (follow the selected pawn) and **Expand** / **Shrink**. The `=` key shows or hides the minimap. Both keys can be changed in Options > Controls.
+Toggle **Show window minimap** in the play-settings buttons at the bottom right. Click or drag on the minimap to move the camera. A gold marker on its edge points toward the camera when the camera is outside the minimap's view. When vanilla's alerts and letters stack up to its corner, it moves left of them. Right-click a spot and choose **Copy location for bug report** to copy its seed, tile, chunk and window details. The buttons under it are **Next** (jump to the next colonist), **Follow** / **Stop** (follow the selected pawn) and **Expand** / **Shrink**. The `=` key shows or hides the minimap. Both keys can be changed in Options > Controls.
 
 ### Raids while away
 

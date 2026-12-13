@@ -27,7 +27,7 @@ namespace OpenWorld
         static readonly Color Vegetation = new Color32(68, 78, 36, 255);
         static readonly Color MarkerOutline = new(.09f, .08f, .07f);
         static readonly Color Shadow = new(0, 0, 0, .35f);
-        static readonly TipSignal Tooltip = new("Click or drag to move the camera. A gold edge marker points toward an out-of-view camera.");
+        static readonly TipSignal Tooltip = new("Click or drag to move the camera. A gold edge marker points toward an out-of-view camera. Right-click to copy a spot's location for a bug report.");
         static readonly TipSignal NextTip = new("Select and center on the next colonist in this window.");
         static readonly TipSignal FollowTip = new("Follow the selected pawn. If none is selected, start with the first colonist.");
         static readonly TipSignal SizeTip = new("Switch between compact and expanded minimap.");
@@ -261,6 +261,25 @@ namespace OpenWorld
             Text.Font = font;
         }
 
+        /// <summary>One line naming a minimap spot (x, z cells from the window origin), for pasting into a bug report.</summary>
+        internal static string LocationReport(Window w, int x, int z)
+        {
+            var grid = GlobalGrid.Current;
+            int gx = w.OriginX * GlobalGrid.ChunkSize + x, gz = w.OriginZ * GlobalGrid.ChunkSize + z;
+            int cx = GlobalGrid.FloorDiv(gx, GlobalGrid.ChunkSize), cz = GlobalGrid.FloorDiv(gz, GlobalGrid.ChunkSize);
+            int wx = GlobalGrid.Mod(gx, grid.CircumferenceCells);
+            return $"Open World location: seed={Find.World.info.seedString} tile={grid.TileAtCell(wx + .5f, gz + .5f)} " +
+                $"chunk=({GlobalGrid.Mod(cx, grid.CircumferenceChunks)},{cz}) cell=({wx},{gz}) local={Local(w, x, z)} " +
+                $"window={w.Slots}x{w.Slots}{(w.Fixed ? " fixed" : "")} slot={w.SlotIndex(cx, cz)} owned={w.Owns(cx, cz)} " +
+                $"stored={ChunkStore.Current.HasSnapshot(cx, cz)} tick={Find.TickManager.TicksGame}";
+        }
+
+        internal static void CopyLocation(Window w, int x, int z)
+        {
+            GUIUtility.systemCopyBuffer = LocationReport(w, x, z);
+            Messages.Message("Copied location to the clipboard.", MessageTypeDefOf.TaskCompletion, false);
+        }
+
         internal static void HandleKeys(Window w)
         {
             var e = Event.current;
@@ -299,6 +318,13 @@ namespace OpenWorld
                 TooltipHandler.TipRegion(image, Tooltip);
             }
             Toolbar(w, image);
+            if (e.type == EventType.MouseDown && e.button == 1 && image.Contains(e.mousePosition) && !Mouse.IsInputBlockedNow)
+            {
+                int x = Mathf.Clamp((int)((e.mousePosition.x - image.x) * w.Size / image.width), 0, w.Size - 1);
+                int z = Mathf.Clamp((int)((image.yMax - e.mousePosition.y) * w.Size / image.height), 0, w.Size - 1);
+                Find.WindowStack.Add(new FloatMenu(new List<FloatMenuOption> { new("Copy location for bug report", () => CopyLocation(w, x, z)) }));
+                e.Use();
+            }
             if (e.type == EventType.MouseDown && e.button == 0 && image.Contains(e.mousePosition) && !Mouse.IsInputBlockedNow)
                 GUIUtility.hotControl = id;
             if (GUIUtility.hotControl != id) return;
