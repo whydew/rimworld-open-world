@@ -12,4 +12,9 @@
     <category>GameMapCamera</category>
     <defaultKeyCodeA>Equals</defaultKeyCodeA>
   </KeyBindingDef>
+  <KeyBindingDef>
+    <defName>OpenWorld_MinimapPing</defName>
+    <label>ping the spot under the cursor (Open World minimap)</label>
+    <category>GameMapCamera</category>
+  </KeyBindingDef>
 </Defs>

@@ -116,6 +116,7 @@ namespace OpenWorld
             DriveWalk();
         }
         public override void MapComponentOnGUI() => Minimap.OnGUI(this);
+        public override void MapComponentUpdate() => MinimapImage.Update();
         public int ClimateWanted = -1;
         public void UpdateWindow()
         {
@@ -760,6 +761,8 @@ namespace OpenWorld
             AwayEvents.DamageMultiplier = listing.Slider(AwayEvents.DamageMultiplier, 0, 2);
             listing.Label($"Item steal chance: {AwayEvents.ItemStealChance:P0}");
             AwayEvents.ItemStealChance = listing.Slider(AwayEvents.ItemStealChance, 0, 1);
+            listing.Gap();
+            if (listing.ButtonText("Minimap settings...")) Find.WindowStack.Add(new Dialog_MinimapSettings());
             listing.End();
         }
     }
@@ -775,6 +778,7 @@ namespace OpenWorld
             Scribe_Values.Look(ref AwayEvents.BuildingHitChance, "buildingHitChance", .5f);
             Scribe_Values.Look(ref AwayEvents.DamageMultiplier, "damageMultiplier", 1f);
             Scribe_Values.Look(ref AwayEvents.ItemStealChance, "itemStealChance", .5f);
+            MinimapSettings.ExposeData();
         }
     }
     public static class OpenWorldDebugActions
