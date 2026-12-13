@@ -44,7 +44,7 @@ namespace OpenWorld
             {
                 reconciled = Find.TickManager.TicksGame;
                 var settlements = Find.WorldObjects.Settlements.Where(s => s.Faction != null && s.Faction != Faction.OfPlayer && s.Tile.Layer == Find.WorldGrid.Surface).ToList();
-                var landmarks = Find.World.landmarks.landmarks.Where(p => p.Key.Layer == Find.WorldGrid.Surface).ToDictionary(p => p.Key.tileId, p => p.Value);
+                var landmarks = Landmarks.All.Where(p => p.Key.Layer == Find.WorldGrid.Surface).ToDictionary(p => p.Key.tileId, p => p.Value);
                 var live = new HashSet<Settlement>(settlements);
                 int before = Entries.Count;
                 Entries.RemoveAll(d => !d.Landing && (d.Settlement != null ? !live.Contains(d.Settlement) : !landmarks.ContainsKey(d.Tile)));
