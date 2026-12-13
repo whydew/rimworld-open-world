@@ -229,6 +229,22 @@ namespace OpenWorld
                 anchors.OfType<Pawn>().Any(p => p.carryTracker?.CarriedThing is Pawn)) return;
             Queue("split", from, SplitSteps(from, anchors, shrink));
         }
+        // The pawn the camera is on (followed, or selected and drafted), plus the other selected pawns moving with it to another window.
+        // Despawning deselects them, so capture before the swap.
+        static List<Pawn> CameraSubjects(Window from, ICollection<Pawn> moving)
+        {
+            if (Find.CurrentMap != from.map || !(Find.Selector.SelectedObjects.OfType<Pawn>().FirstOrDefault() is Pawn lead) ||
+                !moving.Contains(lead) || !(FollowCam.Enabled || lead.Drafted)) return null;
+            return Find.Selector.SelectedObjects.OfType<Pawn>().Where(moving.Contains).ToList();
+        }
+        static void FollowInto(Window to, List<Pawn> subjects)
+        {
+            subjects = subjects?.Where(p => p.Spawned && p.Map == to.map).ToList();
+            if (subjects == null || subjects.Count == 0) return;
+            CameraJumper.TryJump(subjects[0], CameraJumper.MovementMode.Cut);
+            Find.Selector.ClearSelection();
+            foreach (var p in subjects) Find.Selector.Select(p, playSound: false);
+        }
         static bool SplitValid(Window from, Window to, List<Thing> anchors, bool shrink)
         {
             if (!Live(from) || !Live(to) || (shrink && !LoaderOnly(from)) || anchors.Any(a => !a.Spawned || a.Map != from.map) ||
@@ -311,8 +327,9 @@ namespace OpenWorld
                             if (nearTo + Hysteresis <= nearFrom) moveChunks.Add(c);
                         }
             }
+            List<Pawn> followed = null;
             foreach (var step in Handover.MoveBatchSteps(from, to, moveChunks,
-                beforeSwap: () => { foreach (var p in pawns) Despawn(p.pawn); },
+                beforeSwap: () => { followed = CameraSubjects(from, transferPawns); foreach (var p in pawns) Despawn(p.pawn); },
                 afterSwap: () => { Spawn(pawns, to, from); foreach (var (roper, ropee) in ropes) if (roper.Spawned && ropee.Spawned) roper.roping?.RopePawn(ropee); })) yield return step;
 
             foreach (var c in Addresses(to))
@@ -323,7 +340,7 @@ namespace OpenWorld
                 anchorChunks.Any(a => Distance(c, a) <= 1)).OrderBy(c => Distance(c, center)).ToList();
             foreach (var step in FillSlotsBatchSteps(to, nearChunks)) yield return step;
 
-            WindowCreation.Publish(to); Current.Game.CurrentMap = current;
+            WindowCreation.Publish(to); Current.Game.CurrentMap = current; FollowInto(to, followed);
             Log.Message($"[OWTEST] perf splitPublish wallMs={splitWall.Elapsed.TotalMilliseconds:F1}");
             yield return true;
 
@@ -462,11 +479,13 @@ namespace OpenWorld
             foreach (var kv in otherHandovers)
                 using (var s = Handover.MoveBatchSteps(from, kv.Key, kv.Value).GetEnumerator())
                     while (s.MoveNext()) { handoverMs += sw.Elapsed.TotalMilliseconds; yield return s.Current; sw.Restart(); }
+            List<Pawn> followed = null;
             using (var s = Handover.MoveBatchSteps(from, to, toHandover, closingFrom: true, extraStoreOnClose: toStore,
-                beforeSwap: () => { foreach (var p in pawns) Despawn(p.pawn); },
+                beforeSwap: () => { followed = CameraSubjects(from, travellers); foreach (var p in pawns) Despawn(p.pawn); },
                 afterSwap: () => { Spawn(pawns, to, from); foreach (var (roper, ropee) in ropes) if (roper.Spawned && ropee.Spawned) roper.roping?.RopePawn(ropee); }).GetEnumerator())
                 while (s.MoveNext()) { handoverMs += sw.Elapsed.TotalMilliseconds; yield return s.Current; sw.Restart(); }
             if (viewed) { Current.Game.CurrentMap = to.map; if (pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn, CameraJumper.MovementMode.Cut); }
+            FollowInto(to, followed);
             handoverMs += sw.Elapsed.TotalMilliseconds; yield return true; sw.Restart();
             var pendingTo = Addresses(to).Where(c => !to.Owns(c.x, c.z) && to.Pending.Contains(to.SlotIndex(c.x, c.z))).ToList();
             if (pendingTo.Count > 0)
@@ -612,6 +631,7 @@ namespace OpenWorld
             if (cells.Count == 0) cells.Add(ClearArrival(to, arrivalChunk));
             LastArrivalBuilt = to.Pending.Count == 0;
             if (SelfTest.Enabled) SelfTest.Check(LastArrivalBuilt, "travel: destination fully built before swap");
+            var followed = CameraSubjects(from, pawns.Select(p => p.pawn).ToList());
             foreach (var p in pawns) Despawn(p.pawn);
             for (int i = 0; i < pawns.Count; i++) { var p = pawns[i]; pawns[i] = (p.pawn, cells[i % cells.Count], p.drafted, p.area); }
             from.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return true;
@@ -620,6 +640,7 @@ namespace OpenWorld
             foreach (var step in WindowMeshes.Warm(to.map, cells[0])) yield return step;
             WindowCreation.Publish(to); Destinations.Current.DiscoverNearby(); WorldOverlay.Invalidate();
             if (viewed) { Current.Game.CurrentMap = to.map; if (pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn, CameraJumper.MovementMode.Cut); }
+            FollowInto(to, followed);
             yield return true;
             if (Anchors(from).Count == 0) foreach (var step in CloseSteps(from)) yield return step;
         }
