@@ -10,14 +10,14 @@
 [list]
 [*][b]One walkable planet:[/b] The planet is split into 50×50-cell chunks, each with a fixed address on a global grid.
 [*][b]A cylinder world:[/b] East and west wrap all the way around—keep walking east and you return from the west. North and south end at impassable polar ice.
-[*][b]Land generates as you explore:[/b] Chunks are created on your first visit from the world tile underneath: biome, terrain, rock, plants, rivers, roads, and wildlife. Biome borders blend smoothly.
-[*][b]Moving windows:[/b] A live map ("window") follows each group of colonists: 11×11 chunks (550×550 cells) by default, adjustable from 7 to 19 chunks across. New chunks stream in ahead as you walk while chunks behind are saved.
+[*][b]Land generates as you explore:[/b] Chunks generate from the world tile underneath—biome, terrain, rock, plants, rivers, roads, wildlife, steam geysers, ruins, and ancient dangers—with smooth biome borders.
+[*][b]Moving windows:[/b] A live map ("window") follows each colonist group (11×11 chunks / 550×550 cells default, 7–19 configurable). New chunks stream in ahead while those behind are saved.
 [*][b]Fog of war & frozen views:[/b] Beyond your window, unseen land stays under fog of war, while visited chunks show a desaturated last-seen snapshot.
-[*][b]Persistent world & catch-up:[/b] Chunks outside every window are saved as you left them. When you return, time catches up: food rots, plants grow, buildings deteriorate, fuel burns, snow builds or melts, and penned animals eat (or starve).
+[*][b]Persistent world & catch-up:[/b] Saved chunks simulate catch-up on return: food rots, plants grow, buildings deteriorate, fuel burns, snow shifts, and penned animals eat or starve.
 [*][b]Multiple groups at once:[/b] A group that walks far enough away (4+ chunks at the default window size) gets its own window; walk back together and the windows merge seamlessly.
 [*][b]Continuous overlays:[/b] Room, zone, beauty, power, and other map overlays render smoothly across active chunk borders.
-[*][b]Settlements, landmarks & quest sites in the world:[/b] Faction settlements build into their chunk on first visit; landmarks and surface quest sites build into a 5×5-chunk area around their tile.
-[*][b]Walking caravans & settlement trade:[/b] Vanilla's Form caravan dialog sends out caravans that walk the live map with pack animals, stop for food and sleep, and meet ambushes, demands and meetings on the spot. Colonists who walk up to a discovered settlement can trade or offer gifts with its marked trader.
+[*][b]Settlements, landmarks & quest sites:[/b] Faction settlements build into their chunk; landmarks and surface quest sites build into a 5×5-chunk area around their tile.
+[*][b]Walking caravans & settlement trade:[/b] Vanilla's Form caravan dialog sends caravans walking the live map with pack animals, resting and meeting events on the spot. Colonists visiting a settlement can trade or gift with its marked trader.
 [*][b]Discovery & optional fast travel:[/b] Come within 1 chunk of a settlement or landmark to discover it. Optional instant fast travel can be enabled in mod settings (off by default).
 [*][b]Dynamic climate:[/b] Each window pulls its temperature, weather, growing season, and biome from the world tile under its centre.
 [/list]
@@ -67,7 +67,7 @@ Configure under [b]Options → Mod settings → Open World[/b]:
 [*][b]Item steal chance:[/b] 0–100% (default 50%)
 [/list]
 
-[i]Render distance applies to new games; a running game keeps its size. Larger windows load more of the world around each group at higher CPU and memory cost.[/i]
+[i]Render distance applies only to new colonies; a running colony keeps its size. Larger windows use more CPU and memory.[/i]
 
 [hr][/hr]
 
@@ -75,7 +75,7 @@ Configure under [b]Options → Mod settings → Open World[/b]:
 [list]
 [*][b]RimWorld 1.7[/b]
 [*][b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=2009463077]Harmony[/url][/b] (load Open World [i]after[/i] Harmony)
-[*][b]DLCs:[/b] None required. Includes specific handling for [b]Biotech[/b] and [b]Odyssey[/b] when active, and is tested with all official DLCs enabled.
+[*][b]DLCs:[/b] None required. Places start-map features ([b]Royalty[/b] anima tree, [b]Biotech[/b] exostrider, [b]Anomaly[/b] void monolith), handles [b]Odyssey[/b] landmarks/terrain, and is tested with all official DLCs.
 [/list]
 
 [hr][/hr]
@@ -83,7 +83,7 @@ Configure under [b]Options → Mod settings → Open World[/b]:
 [h2]Compatibility & Known Limits[/h2]
 [list]
 [*][b]New saves recommended:[/b] Open World replaces standard colony map generation; enable it before starting a new colony. Save compatibility between early prototype versions is not guaranteed.
-[*][b]Other mods:[/b] Mods that cache cell positions, keep per-map caches, or assume a map has a fixed edge may misbehave or leak memory.
+[*][b]Other mods:[/b] Includes compatibility for [b]Biomes! Caverns[/b]. Mods that cache cell positions, keep per-map caches, or assume a fixed map edge may misbehave or leak memory.
 [*][b]Map-edge events & quests:[/b] Hostile walk-in raids enter from loaded offscreen cells, while visitors and other non-hostile arrivals still use vanilla edge logic. Quest sites only generate into chunks when their 5×5 area is fresh; ancient complexes and multi-part objectives are only partly covered.
 [*][b]Partial catch-up:[/b] Away weather is an average (no storms, fires or cold snaps). Only your animals get hungry while away. Pregnancy does not progress.
 [*][b]Settlements:[/b] Destroying a faction base in its chunk does not yet remove it from the world map.
