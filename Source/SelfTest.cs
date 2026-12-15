@@ -374,6 +374,10 @@ namespace OpenWorld
                 Log.Message($"[OWTEST] perf gen idleSeconds={idle.Elapsed.TotalSeconds:F1} tps={(Find.TickManager.TicksGame - ticks0) / idle.Elapsed.TotalSeconds:F0} msPerTick={tickTimes.Average():F2} fps={(Time.frameCount - frames0) / idle.Elapsed.TotalSeconds:F0} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={process.PrivateMemorySize64 / 1048576} workingSetMB={process.WorkingSet64 / 1048576} mapGenS={SelfTest.MapGenSeconds:F2} thingsPerChunk={map.listerThings.AllThings.Count / (float)(window.Slots * window.Slots):F1} plants={map.listerThings.ThingsInGroup(ThingRequestGroup.Plant).Count} pawns={map.mapPawns.AllPawnsSpawnedCount} biome={map.Biome.defName}");
             }
             SelfTest.Check(Find.TickManager.TicksGame > ticks0, "gen: simulation advanced during 30 seconds idle");
+            // The first SectionLayer_Gas loads the gas textures once per session; off the main thread they stay missing.
+            var gasMat = (Material)AccessTools.Field(typeof(SectionLayer_Gas), "GasMat").GetValue(null);
+            SelfTest.Check(gasMat.GetTexture(ShaderPropertyIDs.ToxGasTex) != null && gasMat.GetTexture(ShaderPropertyIDs.DeadlifeDustTex) != null,
+                "gen: gas material has its textures");
             SelfTest.Check(SelfTest.Errors == 0, $"gen: no errors logged ({SelfTest.Errors})");
         }
 
