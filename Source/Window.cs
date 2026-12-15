@@ -618,6 +618,11 @@ namespace OpenWorld
             StartCell = LocalCell(new IntVec3((int)center.x, 0, (int)center.y));
             var centerRect = SlotRect(cx, cz).ContractedBy(12);
             var candidates = centerRect.Cells.Where(c => c.Standable(map) && !c.Roofed(map) && c.GetTerrain(map).affordances.Contains(TerrainAffordanceDefOf.Heavy)).OrderBy(c => c.DistanceToSquared(StartCell)).ToList();
+            // A cavern start has no open sky: land in the nearest open cave cell rather than a cleared box sealed in rock.
+            foreach (int margin in new[] { 0, GlobalGrid.ChunkSize })
+                if (candidates.Count == 0)
+                    candidates = SlotRect(cx, cz).ExpandedBy(margin).ClipInsideMap(map).Cells
+                        .Where(c => c.Standable(map) && c.GetTerrain(map).affordances.Contains(TerrainAffordanceDefOf.Heavy)).OrderBy(c => c.DistanceToSquared(StartCell)).Take(1).ToList();
             if (candidates.Count > 0) StartCell = candidates[0];
             else
             {
