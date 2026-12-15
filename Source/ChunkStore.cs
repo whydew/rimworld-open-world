@@ -681,7 +681,6 @@ namespace OpenWorld
             var values = new int[Cells.Count * 8];
             DataSerializeUtility.LoadInt(Grids, values.Length, (i, v) => values[i] = v);
             foreach (var step in RestoreGrids(map, values)) yield return "grids";
-            bool fixedWindow = map.GetComponent<Window>()?.Fixed == true;
             var things = Things.OrderBy(t => t is Building ? 0 : t.def.category == ThingCategory.Item ? 2 : 1).ToList();
             int next = 0;
             while (next < things.Count)
@@ -692,16 +691,15 @@ namespace OpenWorld
                 {
                     var t = things[next++];
                     var rotation = t.Rotation; var position = t.Position;
-                    if (fixedWindow)
+                    // Ownership follows Position, so a multi-cell thing can reach past its chunk. In a fixed window that
+                    // neighbour may be outside the map; in a torus it may sit across the map edge. Neither can hold it.
+                    var rect = t.OccupiedRect();
+                    int dx = rect.minX < 0 ? -rect.minX : rect.maxX >= map.Size.x ? map.Size.x - 1 - rect.maxX : 0;
+                    int dz = rect.minZ < 0 ? -rect.minZ : rect.maxZ >= map.Size.z ? map.Size.z - 1 - rect.maxZ : 0;
+                    if (dx != 0 || dz != 0)
                     {
-                        var rect = t.OccupiedRect();
-                        int dx = rect.minX < 0 ? -rect.minX : rect.maxX >= map.Size.x ? map.Size.x - 1 - rect.maxX : 0;
-                        int dz = rect.minZ < 0 ? -rect.minZ : rect.maxZ >= map.Size.z ? map.Size.z - 1 - rect.maxZ : 0;
-                        if (dx != 0 || dz != 0)
-                        {
-                            position += new IntVec3(dx, 0, dz);
-                            Log.Message($"[OpenWorld] Shifted {t.ThingID} inward from {t.Position} to {position} to fit fixed window {map.uniqueID}.");
-                        }
+                        position += new IntVec3(dx, 0, dz);
+                        Log.Message($"[OpenWorld] Shifted {t.ThingID} inward from {t.Position} to {position} to fit window {map.uniqueID}.");
                     }
                     bool randomRotation = t.def.randomizeRotationOnSpawn;
                     try

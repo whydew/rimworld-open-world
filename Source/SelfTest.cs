@@ -378,6 +378,20 @@ namespace OpenWorld
             var gasMat = (Material)AccessTools.Field(typeof(SectionLayer_Gas), "GasMat").GetValue(null);
             SelfTest.Check(gasMat.GetTexture(ShaderPropertyIDs.ToxGasTex) != null && gasMat.GetTexture(ShaderPropertyIDs.DeadlifeDustTex) != null,
                 "gen: gas material has its textures");
+            {
+                // A chunk on the window's z = 0 row restores a 2x4 table whose footprint reaches into the chunk below,
+                // which the torus keeps across the map edge (landmark furniture restored from a snapshot did this).
+                var rect = window.SlotRect(window.ChunkX[1], window.ChunkZ[1]);
+                var snapshot = ChunkSnapshot.Capture(map, rect);
+                ChunkSnapshot.UnloadMany(map, new[] { snapshot });
+                var table = ThingMaker.MakeThing(ThingDef.Named("Table2x4c"), ThingDefOf.WoodLog);
+                table.Position = new IntVec3(rect.minX + 10, 0, rect.minZ); table.Rotation = Rot4.North;
+                snapshot.Things.Add(table);
+                int errorsBefore = SelfTest.Errors;
+                snapshot.Restore(map);
+                SelfTest.Check(rect.minZ == 0 && table.Spawned && table.OccupiedRect().Cells.All(c => c.InBounds(map) && rect.Contains(c)) && SelfTest.Errors == errorsBefore,
+                    $"gen: a multi-cell thing across the window's map edge restores inside its chunk (at {table.Position}, errors {SelfTest.Errors - errorsBefore})");
+            }
             SelfTest.Check(SelfTest.Errors == 0, $"gen: no errors logged ({SelfTest.Errors})");
         }
 
