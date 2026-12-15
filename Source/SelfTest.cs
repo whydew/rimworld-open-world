@@ -392,6 +392,7 @@ namespace OpenWorld
                 SelfTest.Check(rect.minZ == 0 && table.Spawned && table.OccupiedRect().Cells.All(c => c.InBounds(map) && rect.Contains(c)) && SelfTest.Errors == errorsBefore,
                     $"gen: a multi-cell thing across the window's map edge restores inside its chunk (at {table.Position}, errors {SelfTest.Errors - errorsBefore})");
             }
+            foreach (var w in WrapGlowChecks(window)) yield return w;
             SelfTest.Check(SelfTest.Errors == 0, $"gen: no errors logged ({SelfTest.Errors})");
         }
 
@@ -446,6 +447,46 @@ namespace OpenWorld
         {
             yield return () => Current.ProgramState == ProgramState.Playing && Find.CurrentMap != null;
             yield return Frames(30);
+        }
+
+        // Light from vanilla lava crosses the torus's physical map edge, which lies inside the visible world,
+        // and stops at the invisible wrap edge, where unrelated chunks meet.
+        static IEnumerable<Func<bool>> WrapGlowChecks(Window window)
+        {
+            var lava = DefDatabase<TerrainDef>.GetNamedSilentFail("LavaDeep");
+            if (lava == null) { SelfTest.Info("wrap glow: no LavaDeep without Odyssey; skipped"); yield break; }
+            int Glow(Map m, int x, int z) => m.glowGrid.VisualGlowAt(Cylinder.Wrap(new IntVec3(x, 0, z))).r;
+            void Light(Map m, int x, int z)
+            {
+                foreach (var c in CellRect.CenteredOn(new IntVec3(x, 0, z), 5))
+                {
+                    var cell = Cylinder.Wrap(c);
+                    foreach (var t in cell.GetThingList(m).ToList()) if (!(t is Pawn)) t.Destroy(DestroyMode.Vanish);
+                    m.terrainGrid.SetTerrain(cell, TerrainDefOf.Soil); m.roofGrid.SetRoof(cell, RoofDefOf.RoofRockThick);
+                }
+                m.terrainGrid.SetTerrain(new IntVec3(x, 0, z), lava);
+                m.glowGrid.GlowGridUpdate_First();
+            }
+            var map = window.map; int size = map.Size.x, z0 = window.StartCell.z + 20;
+            if (window.EastEdge == size - 1)
+            {
+                Light(map, 0, z0);
+                SelfTest.Check(Glow(map, 1, z0) > 0 && Glow(map, -1, z0) == 0, $"gen: lava light stops where the wrap edge is the map edge ({Glow(map, 1, z0)} | {Glow(map, -1, z0)})");
+                Windows.Relocate(window, window.Center + new IntVec3(3, 0, 0)); yield return () => !Loading.Busy;
+                window = Find.CurrentMap.GetComponent<Window>(); map = window.map; z0 = window.StartCell.z + 20;
+            }
+            if (!SelfTest.Check(window.EastEdge != size - 1, $"gen: wrap edge x={window.EastEdge} is inside the window")) yield break;
+            Light(map, 0, z0);
+            SelfTest.Check(Glow(map, -1, z0) > 0 && Glow(map, -1, z0) == Glow(map, 1, z0) && Glow(map, -2, z0) == Glow(map, 2, z0),
+                $"gen: lava light crosses the map edge symmetrically ({Glow(map, -2, z0)} {Glow(map, -1, z0)} [{Glow(map, 0, z0)}] {Glow(map, 1, z0)} {Glow(map, 2, z0)})");
+            foreach (var w in Screenshot("gen_glow_seam", new IntVec3(0, 0, z0), 14)) yield return w;
+            int e = window.EastEdge;
+            Light(map, e, z0);
+            SelfTest.Check(Glow(map, e - 1, z0) > 0 && Glow(map, e + 1, z0) == 0 && Glow(map, e + 2, z0) == 0,
+                $"gen: lava light stops at the wrap edge ({Glow(map, e - 1, z0)} [{Glow(map, e, z0)}] | {Glow(map, e + 1, z0)} {Glow(map, e + 2, z0)})");
+            map.terrainGrid.SetTerrain(new IntVec3(0, 0, z0), TerrainDefOf.Soil);
+            map.glowGrid.GlowGridUpdate_First();
+            SelfTest.Check(Glow(map, -1, z0) == 0, "gen: removing the light darkens the cells across the map edge");
         }
 
         static IEnumerable<Func<bool>> Screenshot(string name, IntVec3 at, float size = 45f)
