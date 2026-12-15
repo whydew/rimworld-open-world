@@ -56,6 +56,13 @@ namespace OpenWorld
             LastMilliseconds = total;
         }
     }
+    // A landmark scratch map never builds sections or global layers (WindowCreation.Steps); vanilla Dispose assumes both.
+    [HarmonyPatch(typeof(MapDrawer), nameof(MapDrawer.Dispose))]
+    static class Patch_DisposeUnbuiltDrawer
+    {
+        static readonly AccessTools.FieldRef<MapDrawer, Section[,]> sections = AccessTools.FieldRefAccess<MapDrawer, Section[,]>("sections");
+        static bool Prefix(MapDrawer __instance) => sections(__instance) != null;
+    }
     // Vanilla caches blue-noise scatter points per map seed, so each new 750x750 window paid ~3 s on its first
     // terrain section. Every window has the same size, so all of them share one point set (built during the first load).
     [HarmonyPatch(typeof(SectionLayer_TerrainScatter), "GetScatPoints")]

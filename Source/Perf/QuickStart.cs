@@ -1,3 +1,4 @@
+using System.Linq;
 using RimWorld;
 using RimWorld.Planet;
 using Verse;
@@ -47,6 +48,14 @@ namespace OpenWorld.Perf
                         found = true;
                     }
                 if (!found) Log.Message($"[OWTEST] INFO: no {Biome} tile; keeping the random start");
+            }
+            // Start on a landmark of this def, so the start window builds it (repro for landmark-start bugs). Overrides -openWorldBiome.
+            if (selectStart == null && GenCommandLine.TryGetCommandLineArg("openWorldStartLandmark", out var landmarkDef))
+            {
+                var tile = Find.World.landmarks?.landmarks.Where(p => p.Value.def.defName == landmarkDef && p.Key.Layer == Find.WorldGrid.Surface &&
+                    TileFinder.IsValidTileForNewSettlement(p.Key)).Select(p => p.Key.tileId).OrderBy(t => t).DefaultIfEmpty(-1).First() ?? -1;
+                if (tile >= 0) Find.GameInitData.startingTile = tile;
+                Log.Message($"[OWTEST] INFO: start landmark {landmarkDef} tile={tile}");
             }
             // A real (non-quick) start: colonists arrive in falling drop pods instead of instantly.
             Find.GameInitData.startedFromEntry = GenCommandLine.TryGetCommandLineArg("openWorldSelfTest", out var mode) && mode == "droppods";

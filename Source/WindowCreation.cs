@@ -124,7 +124,9 @@ namespace OpenWorld
             }
             Run("filth", map.listerFilthInHomeArea.RebuildAll);
             if (ModsConfig.OdysseyActive) map.GetComponent<VacuumComponent>().SetDrawerDirty();
-            foreach (var step in Patch_LazyWindowMeshes.Steps(map)) yield return step;
+            // A landmark scratch map is never drawn. Its sections would also load textures, and a start window
+            // builds landmarks on the map-generation thread, where loading textures fails (SectionLayer_Gas).
+            if (!landmarkScratch) foreach (var step in Patch_LazyWindowMeshes.Steps(map)) yield return step;
             frameTimer.Restart();
             Run("resources", map.resourceCounter.UpdateResourceCounts);
             Run("wealth", () => map.wealthWatcher.ForceRecount(allowDuringInit: true));
