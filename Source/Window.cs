@@ -864,7 +864,7 @@ namespace OpenWorld
     }
 
     // GenerateMap appends tile-mutator, biome and parent steps even for a custom generator.
-    // Keep both execution passes restricted to our explicit four-step pipeline.
+    // Keep both execution passes restricted to our explicit pipeline.
     [HarmonyPatch(typeof(MapGenerator), nameof(MapGenerator.GenerateContentsIntoMap))]
     public static class Patch_OpenWorldGenSteps
     {
@@ -872,6 +872,41 @@ namespace OpenWorld
         {
             if (map.generatorDef?.defName == "OpenWorld_Start" || map.generatorDef?.defName == "OpenWorld_Window")
                 genStepDefs = map.generatorDef.genSteps.Select(d => new GenStepWithParams(d, default(GenStepParams)));
+        }
+    }
+
+    // Vanilla scales anima trees with map area; a standard start map gets one. The start window is several maps' worth.
+    [HarmonyPatch(typeof(GenStep_AnimaTrees), nameof(GenStep_AnimaTrees.DesiredTreeCountForMap))]
+    public static class Patch_OneAnimaTree
+    {
+        public static void Postfix(Map map, ref int __result) { if (map.generatorDef?.defName == "OpenWorld_Start") __result = 1; }
+    }
+
+    // The exostrider layout spreads filth under its own pieces. Loading a map spawns buildings over what was loaded and wipes
+    // that filth, so a loaded start window would differ from the saved one. Wipe it now, as the first load would.
+    [HarmonyPatch(typeof(GenStep_ScatterLayout), "ScatterAt")]
+    public static class Patch_LayoutFilth
+    {
+        public static void Postfix(IntVec3 loc, Map map)
+        {
+            if (map.generatorDef?.defName != "OpenWorld_Start") return;
+            foreach (var c in CellRect.CenteredOn(loc, 12).ClipInsideMap(map))
+            {
+                var things = c.GetThingList(map);
+                foreach (var filth in things.OfType<Filth>().ToList())
+                    if (things.Any(b => b is Building && GenSpawn.SpawningWipes(b.def, filth.def))) filth.Destroy();
+            }
+        }
+    }
+
+    // Anomaly forgets the monolith while it is unspawned, as it is while its chunk is stored, and a restored chunk spawns it
+    // as respawning, which doesn't register it again.
+    [HarmonyPatch(typeof(Building_VoidMonolith), nameof(Building_VoidMonolith.SpawnSetup))]
+    public static class Patch_RelinkMonolith
+    {
+        public static void Postfix(Building_VoidMonolith __instance, bool respawningAfterLoad)
+        {
+            if (respawningAfterLoad && __instance.Spawned && Find.Anomaly != null && Find.Anomaly.monolith == null) Find.Anomaly.monolith = __instance;
         }
     }
 

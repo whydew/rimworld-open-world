@@ -1,0 +1,13 @@
+# Start-only vanilla features
+
+Part of the missing-features report (see `docs/vanilla-features-log.md`). Vanilla places the anima tree (Royalty), ancient exostrider remains (Biotech) and the void monolith (Anomaly) once, on the starting map only, with `Base_Player` gen steps (`AnimaTrees`, `AncientExostriderRemains`, `VoidMonolith`, order 1600, after fog). `OpenWorld_Start` ran only its own four steps, so none appeared. Stacked on PR #54 (per-chunk geysers, ruins, ancient dangers).
+
+## Log
+
+- 2026-12-15: Added the three steps to `OpenWorld_Start` with `MayRequire`. `GenStep_AnimaTrees` scales with map area (4 trees in a 550×550 window); `Patch_OneAnimaTree` keeps one, as on a standard map.
+- `features` run `startonly1`: one of each in the start window and after a round trip with save/load, but `Find.Anomaly.monolith` was null after the round trip. `GameComponent_Anomaly.GameComponentTick` drops an unspawned monolith (its chunk was stored), and a restored chunk spawns it with `respawningAfterLoad`, which skips registration. `Patch_RelinkMonolith` relinks a respawned monolith when Anomaly has none.
+- Regressions `startonly-regress`: `chunks` and `loader` failed "loaded chunk hashes survive save/load". The exostrider layout spreads `Filth_MachineBits` under its own pieces (14 of 29); `Map.FinalizeLoading` spawns buildings last with `SpawnBuildingAsPossible`, which wipes them, so a vanilla start map loses them on first load too. `Patch_LayoutFilth` wipes that filth on the Open World start map when the layout spawns.
+- Regressions `startonly-regress2`: features 39, gen 147, chunks 500, recycle 178, fidelity 147, loader 84; all clean.
+- Expedition: `bench-startonly` 442.6 s / tps 160.3 and `bench-startonly2` 437.6 s / tps 157.4, against PR #54's `bench-after3` 403.6 s / tps 169.6 (about 8% more wall time per tick, post-run fps ~172 vs 199; post-run tps is not lower). A paused draw probe at the start camera showed no difference (frames capped at 4.17 ms; the features are 168–257 cells from the camera). Ablating one step at a time via a temporary `OW_ABLATE_START` filter, starting with `VoidMonolith` (`bench-nomonolith`).
+- `bench-nomonolith` (monolith step removed): 428.5 s, tps 163.4 — about half the gap. The rest (anima tree, exostrider) is near run-to-run noise (2–3%). None of this PR's patches run per tick (`Patch_OneAnimaTree` and `Patch_LayoutFilth` at generation, `Patch_RelinkMonolith` at spawn), so the remaining cost is vanilla's own upkeep for content vanilla always places on a start map; earlier benchmarks lacked it. Left for review rather than optimized.
+- Final on the committed code (`startonly-final`): features 39/0, chunks 503/0.
