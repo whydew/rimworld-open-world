@@ -19,6 +19,17 @@ namespace OpenWorld
             int Placed(string def) => ChunkFeatures.Placed.TryGetValue(def, out int n) ? n : 0;
             SelfTest.Info($"features: {ChunkFeatures.Chunks} chunks scattered, placed " + string.Join(" ", ChunkFeatures.Placed.Select(p => p.Key + "=" + p.Value)));
 
+            // Start-only features: vanilla places one of each on the starting map (each needs its DLC).
+            var startOnly = new[] { "Plant_TreeAnima", "AncientExostriderRemains", "VoidMonolith" }.Select(n => DefDatabase<ThingDef>.GetNamedSilentFail(n)).Where(d => d != null).ToList();
+            void CheckStartOnly(Map m, string when)
+            {
+                foreach (var def in startOnly)
+                    SelfTest.Check(m.listerThings.ThingsOfDef(def).Count == 1, $"features: {when} has one {def.defName} ({m.listerThings.ThingsOfDef(def).Count})");
+                if (ModsConfig.AnomalyActive)
+                    SelfTest.Check(Find.Anomaly.monolith != null && Find.Anomaly.monolith.Spawned && Find.Anomaly.monolith.Map == m, $"features: {when}: Anomaly tracks the spawned monolith");
+            }
+            SelfTest.Info($"features: start-only defs {string.Join(", ", startOnly.Select(d => d.defName))}");
+            CheckStartOnly(map, "start window");
             var geysers = map.listerThings.ThingsOfDef(ThingDefOf.SteamGeyser);
             SelfTest.Check(geysers.Count > 0, $"features: start window has {geysers.Count} steam geysers");
             SelfTest.Check(geysers.All(g => g.OccupiedRect().Cells.All(ChunkOf(g.Position).Contains)), "features: every geyser lies inside one chunk");
@@ -84,6 +95,13 @@ namespace OpenWorld
             map = Find.CurrentMap; map.GetComponent<Window>().AutoMove = false;
             SelfTest.Check(storedHashes.SequenceEqual(StoreHashes()) && loadedHashes.SequenceEqual(LoadedHashes(map)), "features: stored and loaded chunks survive save/load");
             SelfTest.Check(ChunkStore.Current.Snapshots.Sum(s => s.Things.Count(t => t.def == ThingDefOf.SteamGeyser)) == storedGeysers, "features: stored geysers survive save/load");
+
+            // Back home after leaving, saving and loading: the start-only features come back from their snapshots.
+            window = map.GetComponent<Window>();
+            Windows.Relocate(window, startCenter); yield return () => !Loading.Busy;
+            map = Find.CurrentMap; map.GetComponent<Window>().AutoMove = false;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            CheckStartOnly(map, "the start window after a round trip and save/load");
             SelfTest.Check(SelfTest.Errors == 0, $"features: zero red errors ({SelfTest.Errors})");
         }
     }

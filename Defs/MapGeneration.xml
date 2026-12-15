@@ -13,6 +13,10 @@
       <li>FindPlayerStartSpot</li>
       <li>ScenParts</li>
       <li>Fog</li>
+      <!-- Vanilla places these once, on the starting map only. -->
+      <li MayRequire="Ludeon.RimWorld.Royalty">AnimaTrees</li>
+      <li MayRequire="Ludeon.RimWorld.Biotech">AncientExostriderRemains</li>
+      <li MayRequire="Ludeon.RimWorld.Anomaly">VoidMonolith</li>
     </genSteps>
   </MapGeneratorDef>
   <MapGeneratorDef>
