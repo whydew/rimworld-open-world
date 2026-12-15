@@ -27,6 +27,7 @@ namespace OpenWorld.Perf
         static double pendingDelta, pendingGcMs, lastGcMs; static int pendingGen2, lastGen2, lastGen0;
         public static void Hitch(string op)
         {
+            ExpeditionMetrics.Active?.Mark(op);
             if (!hitches.ContainsKey(op)) hitches.Add(op, new HitchStats());
             if (!hitchFrames.TryGetValue(Time.frameCount, out var ops)) hitchFrames.Add(Time.frameCount, ops = new HashSet<string>());
             ops.Add(op);
@@ -42,6 +43,11 @@ namespace OpenWorld.Perf
 
         public static void OnFrame()
         {
+            if (ExpeditionMetrics.Active is { } meter)
+            {
+                if (scriptFrameNow == Time.frameCount || lastScriptFrame == Time.frameCount - 1) meter.Mark("script");
+                if (LongEventHandler.AnyEventNowOrWaiting || LongEventHandler.ShouldWaitForEvent) meter.Mark("longEvent");
+            }
             // Root.Update runs job steps before this hook, so the frame that just ended is attributed to marks made in it.
             // A test-script step runs after this hook; the next frame then also holds script work and isn't a loading hitch.
             if (pendingFrame >= 0)

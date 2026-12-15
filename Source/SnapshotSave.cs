@@ -14,15 +14,123 @@ namespace OpenWorld
     static class SnapshotSave
     {
         static readonly AccessTools.FieldRef<ScribeSaver, XmlWriter> writer = AccessTools.FieldRefAccess<ScribeSaver, XmlWriter>("writer");
+        static readonly AccessTools.FieldRef<ScribeSaver, bool> failed = AccessTools.FieldRefAccess<ScribeSaver, bool>("anyInternalException");
+        static readonly XmlWriterSettings writerSettings = new XmlWriterSettings { OmitXmlDeclaration = true };
+        static MemoryStream scratchBuffer;
 
-        public static void Look<T>(ref List<T> list, string label)
+        static MemoryStream Scratch()
+        {
+            scratchBuffer ??= new MemoryStream(65536);
+            scratchBuffer.SetLength(0);
+            return scratchBuffer;
+        }
+
+        static bool SameLoadEnvironment =>
+            !ScribeMetaHeaderUtility.modListChanged &&
+            (ScribeMetaHeaderUtility.loadedGameVersion == VersionControl.CurrentVersionStringWithRev ||
+             ScribeMetaHeaderUtility.loadedGameVersion == VersionControl.CurrentVersionString);
+
+        static byte[] Inflate(byte[] compressed)
+        {
+            using var input = new MemoryStream(compressed, writable: false);
+            using var deflate = new DeflateStream(input, CompressionMode.Decompress);
+            var output = Scratch();
+            deflate.CopyTo(output);
+            return output.ToArray();
+        }
+
+        // Same XML as DataExposeUtility.LookByteArray. Keep vanilla's reader for both
+        // forms, including the older deflated JPEGs. Avoid a managed zlib workspace
+        // per field and a second pass over compressed images.
+        public static void Bytes(ref byte[] data, string label, bool alreadyCompressed = false)
+        {
+            byte[] noCache = null;
+            Bytes(ref data, label, ref noCache, alreadyCompressed, cache: false);
+        }
+
+        public static void Bytes(ref byte[] data, string label, ref byte[] cachedDeflate, bool alreadyCompressed = false, bool cache = true)
         {
             if (Scribe.mode == LoadSaveMode.Saving)
             {
-                using var bytes = new MemoryStream();
+                if (cachedDeflate != null)
+                {
+                    WriteBase64(label + "Deflate", cachedDeflate, cachedDeflate.Length);
+                    return;
+                }
+                if (data == null)
+                {
+                    DataExposeUtility.LookByteArray(ref data, label);
+                    return;
+                }
+                if (!alreadyCompressed)
+                {
+                    var buffer = Scratch();
+                    using (var compressor = new DeflateStream(buffer, CompressionLevel.Optimal, leaveOpen: true))
+                        compressor.Write(data, 0, data.Length);
+                    if (buffer.Length < data.Length)
+                    {
+                        byte[] compressed = cache ? buffer.ToArray() : buffer.GetBuffer();
+                        int count = checked((int)buffer.Length);
+                        if (cache) cachedDeflate = compressed;
+                        WriteBase64(label + "Deflate", compressed, count);
+                        return;
+                    }
+                }
+                WriteBase64(label, data, data.Length);
+                return;
+            }
+
+            if (cache && Scribe.mode == LoadSaveMode.LoadingVars)
+            {
+                var blob = Scribe.loader.curXmlParent?[label + "Deflate"];
+                if (blob != null)
+                {
+                    byte[] compressed = Convert.FromBase64String(blob.InnerText);
+                    if (SameLoadEnvironment) cachedDeflate = compressed;
+                    data = Inflate(compressed);
+                    return;
+                }
+            }
+
+            DataExposeUtility.LookByteArray(ref data, label);
+        }
+
+        static void WriteBase64(string label, byte[] data, int count)
+        {
+            var xml = writer(Scribe.saver);
+            try
+            {
+                xml.WriteStartElement(label);
+                xml.WriteBase64(data, 0, count);
+                xml.WriteEndElement();
+            }
+            catch
+            {
+                // Match ScribeSaver.WriteElement so a failed write cannot finalize.
+                failed(Scribe.saver) = true;
+                throw;
+            }
+        }
+
+        public static void Look<T>(ref List<T> list, string label)
+        {
+            byte[] noCache = null;
+            Look(ref list, label, ref noCache, cache: false);
+        }
+
+        public static void Look<T>(ref List<T> list, string label, ref byte[] cachedDeflate, bool cache = true)
+        {
+            if (Scribe.mode == LoadSaveMode.Saving)
+            {
+                if (cachedDeflate != null)
+                {
+                    WriteBase64(label + "Deflate", cachedDeflate, cachedDeflate.Length);
+                    return;
+                }
+                var bytes = Scratch();
                 // Stream XML straight into the deflater to avoid a second, uncompressed copy.
                 using (var deflate = new DeflateStream(bytes, CompressionLevel.Fastest, leaveOpen: true))
-                using (var xml = XmlWriter.Create(deflate, new XmlWriterSettings { OmitXmlDeclaration = true }))
+                using (var xml = XmlWriter.Create(deflate, writerSettings))
                 {
                     var original = writer(Scribe.saver);
                     try
@@ -32,14 +140,19 @@ namespace OpenWorld
                     }
                     finally { writer(Scribe.saver) = original; }
                 }
-                Scribe.saver.WriteElement(label + "Deflate", Convert.ToBase64String(bytes.GetBuffer(), 0, checked((int)bytes.Length)));
+                byte[] compressed = cache ? bytes.ToArray() : bytes.GetBuffer();
+                int count = checked((int)bytes.Length);
+                if (cache) cachedDeflate = compressed;
+                WriteBase64(label + "Deflate", compressed, count);
                 return;
             }
 
             var blob = Scribe.mode == LoadSaveMode.LoadingVars ? Scribe.loader.curXmlParent?[label + "Deflate"] : null;
             if (blob != null)
             {
-                using var bytes = new MemoryStream(Convert.FromBase64String(blob.InnerText));
+                byte[] raw = Convert.FromBase64String(blob.InnerText);
+                if (cache && SameLoadEnvironment) cachedDeflate = raw;
+                using var bytes = new MemoryStream(raw, writable: false);
                 using var deflate = new DeflateStream(bytes, CompressionMode.Decompress);
                 var document = new XmlDocument();
                 document.Load(deflate);

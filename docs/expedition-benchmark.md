@@ -44,3 +44,18 @@ After merging PRs, render the benchmark series inline with `html_preview` then `
 3. **Per-run table**: compact table of every run (`Pass/Fail`, `all.seconds`, `all.ticks`, `all.tps`, `all.fps`, `all.p99Ms`, `all.allocatedMB`, `all.peakPrivateMB`, `post.fps`, `post.tps`) plus a short note on tick-count variance or intentional workload additions.
 
 Keep the reply below the rendered visual to concise takeaways and file links not already shown on the page.
+
+## Investigating stalls
+
+Use `all.excessMsPer10kTicks` to compare time lost to severe stalls at similar workloads. A 900 ms interval contributes 600 ms before normalization. Check `all.over300`, `all.worstMs`, TPS, ticks, mined work, job counts and peak memory alongside it. A run with very different work needs a repeat. To enforce a measured budget, pass `-MaxExcessMsPer10kTicks <limit>` to the comparator. The limit applies to the after run. Older logs remain readable but cannot pass a budget without the new measurements.
+
+Search the run log for `INFO: expedition stall`. Each interval over 300 ms has one record, including unmarked gaps (`ops=unknown`) and script work. Frame endpoints delimit the whole interval, which may span multiple updates. Operations are observations, not necessarily causes. Simulation, map and loading times include GC. Never add GC pauses to those times. The older `perf slowframe` diagnostic intentionally covers only eligible loading frames.
+
+`expedition collection` records the latest completed blocking or background Gen2 collection seen when sampling. Live MB estimates heap size minus fragmentation. Window, snapshot, frozen image and pending mesh counts are sampled when the collection is observed. Several collections between samples can collapse into one record. `expedition cost` totals wall time and current-thread allocations by operation. Loader work can include snapshot capture, grid decoding, explicit mesh regeneration and frozen image work. The latter counts replacements whose JPEG bytes match the prior image. These totals overlap.
+
+For a separate normal-speed experiment, run the same command with `-NormalProbe` in a new directory. At the four destinations, the camera visits home, trade, caravan and foot for at least 180 game ticks each before the return. Inspect `normal` and `normal_home`, `normal_trade`, `normal_caravan`, `normal_foot`. The combined run includes this extra work and can only be compared with another probe run. Run `Tools/test-expedition-report.ps1` to exercise the report checks without the game.
+
+The expedition checks that the trade dialog opens on the negotiator's map before the camera script resumes. A queued planet render before the purchase fails that check. The normal probe also opens the planet manually after travel. Its opening time includes five frames and any intervening long event.
+
+Search for `expedition location count` to see the actual ticks and timings of location generation checks. Their schedule depends on the planet layer's hash. After travel, `expedition locations layer=` compares occupied-tile counts with full scans for generated locations and a representative object definition on each populated layer. The full scans run outside the travel timer.
+>>>>>>> 9a8f66b (Optimize trade arrival, location counts, autosave and frozen chunk rendering)

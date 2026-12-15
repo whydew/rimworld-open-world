@@ -530,7 +530,9 @@ namespace OpenWorld
                         var negotiator = FindNegotiator(settlement);
                         if (negotiator != null && settlement.CanTradeNow)
                         {
-                            CameraJumper.TryJumpAndSelect(this);
+                            ExpeditionMetrics.Active?.Mark("tradeArrival");
+                            // Selecting the world object opens the planet renderer behind the trade dialog.
+                            CameraJumper.TryJumpAndSelect(negotiator);
                             Find.WindowStack.Add(new Dialog_Trade(negotiator, settlement, giftsOnly));
                             if (!giftsOnly)
                                 PawnRelationUtility.Notify_PawnsSeenByPlayer_Letter_Send(settlement.Goods.OfType<Pawn>(), "LetterRelatedPawnsTradingWithSettlement".Translate(Faction.OfPlayer.def.pawnsPlural), LetterDefOf.NeutralEvent);

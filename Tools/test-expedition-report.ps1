@@ -1,0 +1,56 @@
+# Exercise the report reader without starting a second copy of the game.
+$ErrorActionPreference = 'Stop'
+$root = Join-Path $PSScriptRoot "../maintenance/$(Get-Date -Format yyyy-MM-dd)/report-tests/$([guid]::NewGuid())"
+$reader = Join-Path $PSScriptRoot 'compare-expedition.ps1'
+function Write-Fixture([string]$Name, [string[]]$Records) {
+    $dir = Join-Path $root $Name
+    New-Item -ItemType Directory -Path "$dir/expedition" -Force | Out-Null
+    @(
+        '[OWTEST] INFO: expedition route seed=test'
+        '[OWTEST] PASS: expedition colony structures=250 buildings=100 items=10'
+        '[OWTEST] INFO: expedition workforce colonists=26 totalWealth=100 resolution=1280x800'
+        '[OWTEST] PASS: expedition merged workers=20 mined=40 peak=4 resumes=0'
+        foreach ($scope in 'outbound','return','home','trade','caravan','foot') {
+            "[OWTEST] INFO: expedition metrics scope=$scope fps=20"
+        }
+        $Records
+        '[OWTEST] perf summary mode=expedition fps=60'
+        '[OWTEST] DONE mode=expedition size=550 passed=1 failed=0 errors=0'
+    ) | Set-Content "$dir/expedition/Player-expedition-550.log"
+    return $dir
+}
+function Assert-Rejected([string]$Reason, [scriptblock]$Action) {
+    try { & $Action | Out-Null } catch {
+        if ($_.Exception.Message -match $Reason) { return }
+        throw
+    }
+    throw "Expected rejection matching $Reason"
+}
+try {
+    $all = '[OWTEST] INFO: expedition metrics scope=all fps=20 ticks=20000 worstMs=900.00 over300=2'
+    $total = '[OWTEST] INFO: expedition smoothness scope=all excessMs=700.000 excessMsPer10kTicks=350.000'
+    $tail = 'allocatedBytes=0 gcPauseMs=0.00 gen2=0 simulationMs=10.00 mapMs=0.00 loadingMs=0.00'
+    $gap = "[OWTEST] INFO: expedition stall from=1 to=5 ms=400.0000 phase=outbound view=foot tick=1 ticks=0 windows=4 ops=unknown $tail"
+    $merge = "[OWTEST] INFO: expedition stall from=7 to=8 ms=900.0000 phase=return view=home tick=5 ticks=1 windows=2 ops=merge,handover $tail"
+    $legacy = Write-Fixture legacy @($all)
+    $valid = Write-Fixture valid @($all,$total,$gap,$merge)
+    & $reader -Before $legacy -After $valid -MaxExcessMsPer10kTicks 350 | Out-Null
+    $zero = Write-Fixture zero @($all.Replace('900.00 over300=2','300.00 over300=0'),$total.Replace('700','0').Replace('350','0'))
+    & $reader -After $zero -MaxExcessMsPer10kTicks 0 | Out-Null
+    Assert-Rejected 'budget exceeded' { & $reader -After $valid -MaxExcessMsPer10kTicks 349 }
+    Assert-Rejected 'inconsistent' { & $reader -After (Write-Fixture missing @($all,$total,$gap)) }
+    Assert-Rejected 'duplicate' { & $reader -After (Write-Fixture duplicate @($all,$total,$gap,$gap)) }
+    Assert-Rejected 'inconsistent' { & $reader -After (Write-Fixture worst @($all.Replace('900','901'),$total,$gap,$merge)) }
+    Assert-Rejected 'inconsistent' { & $reader -After (Write-Fixture sum @($all,$total.Replace('700','701'),$gap,$merge)) }
+    $normal = foreach ($scope in 'normal','normal_home','normal_trade','normal_caravan','normal_foot') {
+        "[OWTEST] INFO: expedition metrics scope=$scope fps=60 ticks=180"
+    }
+    $probe = Write-Fixture probe (@($all,$total,$gap,$merge) + $normal)
+    Assert-Rejected 'Normal probe setting' { & $reader -Before $valid -After $probe }
+    Assert-Rejected 'Incomplete normal probe' { & $reader -After (Write-Fixture partial @($all,$normal[0])) }
+    Write-Output 'Expedition report checks passed'
+} finally {
+    $parent = (Resolve-Path "$PSScriptRoot/../maintenance").Path
+    $path = (Resolve-Path -LiteralPath $root).Path
+    if ($path.StartsWith($parent + [IO.Path]::DirectorySeparatorChar)) { Remove-Item -LiteralPath $path -Recurse -Force }
+}

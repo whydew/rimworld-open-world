@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
@@ -42,6 +43,8 @@ namespace OpenWorld
         static RenderTexture captureRt;
         static Texture2D captureReadTex;
         static byte[] captureRows;
+        static byte[] readPixels;
+        [ThreadStatic] static bool readingCapture;
         static bool captureRequested;
         static Window captureWindow;
         static CellRect captureRect;
@@ -109,7 +112,46 @@ namespace OpenWorld
             captureRt.Create();
             captureCam.targetTexture = captureRt;
             captureReadTex = new Texture2D(CaptureRes, CaptureRes, TextureFormat.RGBA32, false);
+            InstallReadbackReuse();
             Camera.onPreRender += OnCaptureCameraPreRender;
+        }
+
+        // Waylith copies every pixel into a fresh byte[] before returning it to the
+        // caller. Only our private, synchronous readback can borrow the same buffer.
+        static void InstallReadbackReuse()
+        {
+            var type = UnityStubs.Rendering.CameraTextureRenderer.Current?.GetType();
+            if (type?.FullName != "RimWorldWaylith.Rendering.CameraTextureBaker") return;
+            try
+            {
+                var method = AccessTools.DeclaredMethod(type, "TryReadPixels",
+                    new[] { typeof(RenderTexture), typeof(byte[]).MakeByRefType() });
+                if (method != null)
+                    new Harmony("matt.openworld.frozen").Patch(method,
+                        transpiler: new HarmonyMethod(typeof(FrozenChunks), nameof(ReusePixels)));
+            }
+            catch (Exception ex) { Log.Warning($"[OpenWorld] Using standard pixel readback: {ex.Message}"); }
+        }
+
+        static IEnumerable<CodeInstruction> ReusePixels(IEnumerable<CodeInstruction> code)
+        {
+            var instructions = code.ToList();
+            int i = instructions.FindIndex(c => c.opcode == OpCodes.Newarr && Equals(c.operand, typeof(byte)));
+            if (i > 0 && i + 1 < instructions.Count && instructions[i - 1].opcode == OpCodes.Conv_Ovf_I &&
+                instructions[i + 1].opcode == OpCodes.Stind_Ref)
+            {
+                instructions[i].opcode = OpCodes.Ldarg_1;
+                instructions[i].operand = null;
+                instructions.Insert(i + 1, new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(FrozenChunks), nameof(PixelBuffer))));
+            }
+            return instructions;
+        }
+
+        static byte[] PixelBuffer(nint length, RenderTexture source)
+        {
+            if (readingCapture && ReferenceEquals(source, captureRt) && length == CaptureRes * CaptureRes * 4)
+                return readPixels ??= new byte[length];
+            return new byte[length];
         }
 
         static void OnCaptureCameraPreRender(Camera cam)
@@ -170,7 +212,10 @@ namespace OpenWorld
                 captureWindow = w;
                 captureRect = rect;
                 captureRequested = true;
+                var sample = ExpeditionMetrics.StartSample();
                 captureCam.Render();
+                sample?.End("frozenRender");
+                sample = ExpeditionMetrics.StartSample();
                 captureRequested = false;
                 captureWindow = null;
 
@@ -179,22 +224,32 @@ namespace OpenWorld
                 var renderer = UnityStubs.Rendering.CameraTextureRenderer.Current;
                 const int stride = CaptureRes * 4;
                 bool bulk = false;
-                if (renderer != null && renderer.TryReadPixels(captureRt, out var pixels) &&
-                    pixels?.Length == stride * CaptureRes)
+                byte[] pixels = null;
+                try
+                {
+                    readingCapture = true;
+                    bulk = renderer != null && renderer.TryReadPixels(captureRt, out pixels) &&
+                        pixels?.Length == stride * CaptureRes;
+                }
+                finally { readingCapture = false; }
+                if (bulk)
                 {
                     captureRows ??= new byte[stride * CaptureRes];
                     for (int y = 0; y < CaptureRes; y++)
                         Buffer.BlockCopy(pixels, y * stride, captureRows, (CaptureRes - 1 - y) * stride, stride);
                     captureReadTex.SetPixelData(captureRows, 0);
-                    bulk = true;
                 }
                 else ReadCapture();
+                sample?.End("frozenRead");
+                sample = ExpeditionMetrics.StartSample();
                 byte[] jpg = captureReadTex.EncodeToJPG(JpgQuality);
+                sample?.End("frozenJpg");
                 if (SelfTest.Mode == "stream" && !checkedCapture)
                 {
                     ReadCapture();
                     SelfTest.Check(bulk && jpg.AsSpan().SequenceEqual(captureReadTex.EncodeToJPG(JpgQuality)),
                         "stream: bulk frozen image matches vanilla readback byte for byte");
+                    SelfTest.Check(bulk && ReferenceEquals(pixels, readPixels), "stream: private frozen readback uses reusable pixels");
                     checkedCapture = true;
                 }
                 if (jpg != null && jpg.Length > 0)
