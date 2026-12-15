@@ -25,6 +25,7 @@
 # -Parallel defaults to min(modes, floor(freeRAM_GB / 8)), at least 1.
 # -Size defaults to 550 for -NoPerf runs (the default window) and 750 for perf runs (comparable with the baseline file).
 # -CoreOnly runs without any DLC (players without Odyssey have no World.landmarks, for example).
+# -ExtraMods <packageId,...> loads more mods (already in the Mods folder) between the DLC and Open World, for compatibility repros.
 # -Biome <BiomeDef> (default TemperateForest) and -Seed (default openworld) make perf runs comparable.
 # Build first: dotnet build -c Release in Source\ (or Baseline\ for baseline); each deploys its mod.
 param(
@@ -41,6 +42,7 @@ param(
     [string]$GameDir = "C:\Program Files (x86)\Steam\steamapps\common\RimWorld",
     [switch]$Visible,
     [switch]$CoreOnly,
+    [string[]]$ExtraMods = @(),
     [string]$CompareTo = ""
 )
 
@@ -85,7 +87,7 @@ function Write-ModsConfig([string]$Path, [string]$ModeName, [string]$Version) {
              "ludeon.rimworld.anomaly", "ludeon.rimworld.odyssey")
     $wanted = @("ludeon.rimworld") + $(if ($CoreOnly) { @() } else { $dlc })
     if ($ModeName -eq 'baseline') { $wanted += 'matt.openworld.baseline' }
-    else { $wanted = @('brrainz.harmony') + $wanted + @('matt.openworld') }
+    else { $wanted = @('brrainz.harmony') + $wanted + @($ExtraMods | ForEach-Object { $_ -split ',' } | Where-Object { $_ }) + @('matt.openworld') }
     $items = ($wanted | ForEach-Object { "    <li>$_</li>" }) -join "`n"
     # Listed as known, an inactive DLC stays off; otherwise the game enables it as newly installed.
     $known = ($dlc | ForEach-Object { "    <li>$_</li>" }) -join "`n"

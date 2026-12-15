@@ -71,6 +71,26 @@ namespace OpenWorld
             float factor = Mathf.Lerp(Mathf.Lerp(HillAt(ix, iz), HillAt(ix + spacing, iz), fx), Mathf.Lerp(HillAt(ix, iz + spacing), HillAt(ix + spacing, iz + spacing), fx), fz);
             return (Noise(x, z, 65, 1) * 0.75f + Noise(x, z, 27, 2) * 0.25f) * factor;
         }
+        // Biomes! Caverns marks underground biomes with BiomesMap.isCavern; read it by name so the mod stays optional.
+        static readonly Dictionary<BiomeDef, bool> caverns = new Dictionary<BiomeDef, bool>();
+        public static bool IsCavern(BiomeDef biome)
+        {
+            if (caverns.TryGetValue(biome, out bool cavern)) return cavern;
+            cavern = biome.modExtensions?.Any(e => e.GetType().Name == "BiomesMap" && AccessTools.Field(e.GetType(), "isCavern")?.GetValue(e) is true) ?? false;
+            caverns[biome] = cavern;
+            return cavern;
+        }
+        // Caverns roofs its maps with a stable ceiling that its drop pod, scanner and room patches recognise.
+        static RoofDef cavernRoof;
+        static RoofDef CavernRoof => cavernRoof ??= DefDatabase<RoofDef>.GetNamedSilentFail("BMT_RockRoofStable") ?? RoofDefOf.RoofRockThick;
+        // Cavern rock is solid except for chambers and a network of tunnels: the 0.5 contours of two independent
+        // noise fields cross each other, so the tunnels link up across chunks instead of forming isolated rings.
+        public float CavernElevation(float x, float z)
+        {
+            float chamber = Noise(x, z, 26, 401) * 0.7f + Noise(x, z, 9, 402) * 0.3f;
+            float tunnel = Math.Min(Math.Abs(Noise(x, z, 45, 403) - 0.5f), Math.Abs(Noise(x, z, 45, 404) - 0.5f));
+            return chamber > 0.62f || tunnel < 0.035f ? 0.4f : 0.85f;
+        }
         ThingDef RockAt(int tile, int x, int z)
         {
             if (!rocks.TryGetValue(tile, out var types))
@@ -211,7 +231,7 @@ namespace OpenWorld
         WildPlantPool WildPlantsFor(BiomeDef biome, TerrainDef terrain)
         {
             if (wildPlantCache.TryGetValue((biome, terrain), out var cached)) return cached;
-            var list = biome.AllWildPlants.Where(p => p.plant.fertilityMin <= terrain.fertility && !p.plant.cavePlant && !p.plant.RequiresPollution &&
+            var list = biome.AllWildPlants.Where(p => p.plant.fertilityMin <= terrain.fertility && (!p.plant.cavePlant || IsCavern(biome)) && !p.plant.RequiresPollution &&
                 (p.plant.WildTerrainTags.Count == 0 || p.plant.WildTerrainTags.Overlaps(terrain.tags.OrElseEmptyEnumerable())) &&
                 (p.plant.terrainBlacklist == null || !p.plant.terrainBlacklist.Contains(terrain))).ToArray();
             var weights = new float[list.Length];
@@ -283,7 +303,8 @@ namespace OpenWorld
                     int tile = grid.TileAtCell(at.x, at.y);
                     var data = Find.WorldGrid[tile]; var biome = data.PrimaryBiome;
                     var rock = RockAt(tile, x, z);
-                    float elevation = landmarkTerrain ? MapGenerator.Elevation[cell] : Elevation(x, z);
+                    bool cavern = !landmarkTerrain && !landmarkThings && IsCavern(biome);
+                    float elevation = landmarkTerrain ? MapGenerator.Elevation[cell] : cavern ? CavernElevation(x, z) : Elevation(x, z);
                     bool polar = grid.IsPolar(cz), clearRock;
                     bool settlement = clearing.HasValue && clearing.Value.Contains(cell);
                     TerrainDef terrain = TerrainAt(x, z, at, tile, rock, elevation, out clearRock, landmarkTerrain ? MapGenerator.Fertility[cell] : null);
@@ -298,7 +319,7 @@ namespace OpenWorld
                     RoofDef roof = null;
                     if (!landmarkThings)
                     {
-                        roof = polar ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.798f ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.728f ? RoofDefOf.RoofRockThin : null;
+                        roof = polar ? RoofDefOf.RoofRockThick : cavern ? CavernRoof : !clearRock && elevation > 0.798f ? RoofDefOf.RoofRockThick : !clearRock && elevation > 0.728f ? RoofDefOf.RoofRockThin : null;
                         int idx = ci.CellToIndex(cell);
                         if (tg.topGrid[idx] == voidDef && tgUnder[idx] == null && tgTemp[idx] == null && tg.foundationGrid[idx] == null &&
                             !terrain.layerable && !terrain.isFoundation && terrain.glowRadius == 0f)
@@ -338,7 +359,7 @@ namespace OpenWorld
                     // vanilla map gen gave 0.4959 plants per cell against our 0.6472 (TemperateForest, seed openworld, 2026-12-11).
                     // Other biomes are unmeasured.
                     float plantChance = Mathf.Clamp01(biome.plantDensity * data.PlantDensityFactor * terrain.fertility * terrain.fertility * VanillaSaturation);
-                    if (!settlement && !terrain.passability.Equals(Traversability.Impassable) && terrain.fertility > 0 && roof == null && Rand.Value < plantChance)
+                    if (!settlement && !terrain.passability.Equals(Traversability.Impassable) && terrain.fertility > 0 && (roof == null || cavern) && Rand.Value < plantChance)
                     {
                         // As vanilla CanEverPlantAt (chunks are never polluted): a wild plant off its terrain tags or pollution dies, and each death scans whole-map lists.
                         var pool = WildPlantsFor(biome, terrain);
@@ -387,7 +408,12 @@ namespace OpenWorld
                 for (int j = 0; j < size; j++)
                 {
                     var old = at.GetEdifice(map);
-                    if (old != null && old.def.IsNonResourceNaturalRock) { old.Destroy(DestroyMode.Vanish); GenSpawn.Spawn(ore, at, map); }
+                    if (old != null && old.def.IsNonResourceNaturalRock)
+                    {
+                        // While playing, destroyed rock leaves rough-hewn floor; a chunk regenerated live must match its first generation.
+                        old.canChangeTerrainOnDestroyed = false;
+                        old.Destroy(DestroyMode.Vanish); GenSpawn.Spawn(ore, at, map);
+                    }
                     var next = at + GenAdj.CardinalDirections[Rand.Range(0, 4)];
                     if (rect.Contains(next)) at = next;
                 }
@@ -436,7 +462,7 @@ namespace OpenWorld
                     for (int attempt = 0; attempt < 30; attempt++)
                     {
                         var cell = new IntVec3(Rand.RangeInclusive(rect.minX, rect.maxX), 0, Rand.RangeInclusive(rect.minZ, rect.maxZ));
-                        if (!cell.Standable(map) || cell.Roofed(map)) continue;
+                        if (!cell.Standable(map) || cell.Roofed(map) && !IsCavern(biome)) continue;
                         // PawnGenerator draws a game-state-dependent number of values; keep it off the chunk's sequence.
                         Rand.PushState(unchecked((int)Hash(cx * 50 + cell.x - rect.minX, cz * 50 + cell.z - rect.minZ, grid.Seed ^ 977)));
                         Pawn animal;

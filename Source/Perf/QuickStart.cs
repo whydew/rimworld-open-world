@@ -8,6 +8,8 @@ namespace OpenWorld.Perf
     {
         public static int Size => GenCommandLine.TryGetCommandLineArg("openWorldSize", out var s) && int.TryParse(s, out int n) ? n : 750;
         public static string Seed => GenCommandLine.TryGetCommandLineArg("openWorldSeed", out var s) ? s : "openworld";
+        // Planet coverage for quick starts; rarer biomes (modded caverns) may need a larger world than the default 30%.
+        static float Coverage(float fallback) => GenCommandLine.TryGetCommandLineArg("openWorldCoverage", out var s) && float.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float f) ? f : fallback;
         public static string Biome => GenCommandLine.TryGetCommandLineArg("openWorldBiome", out var s) ? s : null;
 
         public static void Setup(System.Action selectStart = null)
@@ -19,7 +21,7 @@ namespace OpenWorld.Perf
             Current.Game.Scenario = ScenarioDefOf.Crashlanded.scenario;
             Find.Scenario.PreConfigure();
             Current.Game.storyteller = new Storyteller(StorytellerDefOf.Cassandra, DifficultyDefOf.Rough);
-            Current.Game.World = WorldGenerator.GenerateWorld(selectStart == null ? 0.3f : 1f, Seed, OverallRainfall.Normal,
+            Current.Game.World = WorldGenerator.GenerateWorld(Coverage(selectStart == null ? 0.3f : 1f), Seed, OverallRainfall.Normal,
                 OverallTemperature.Normal, OverallPopulation.Normal, LandmarkDensity.Normal);
             Find.GameInitData.ChooseRandomStartingTile();
             Find.GameInitData.mapSize = Size;
@@ -36,7 +38,15 @@ namespace OpenWorld.Perf
                         found = true;
                         break;
                     }
-                if (!found) Log.Message($"[OWTEST] INFO: no settleable {Biome} tile; keeping the random start");
+                // Geological Landforms allows settling modded cavern biomes (impassable tiles) only from the player's tile picker.
+                for (int i = 0; i < grid.TilesCount && !found; i++)
+                    if (grid[i].PrimaryBiome?.defName == Biome && !Find.WorldObjects.AnyWorldObjectAt(i))
+                    {
+                        Find.GameInitData.startingTile = i;
+                        Log.Message($"[OWTEST] INFO: start tile {i} forced to biome {Biome} (not settleable from code; hilliness {grid[i].hilliness})");
+                        found = true;
+                    }
+                if (!found) Log.Message($"[OWTEST] INFO: no {Biome} tile; keeping the random start");
             }
             // A real (non-quick) start: colonists arrive in falling drop pods instead of instantly.
             Find.GameInitData.startedFromEntry = GenCommandLine.TryGetCommandLineArg("openWorldSelfTest", out var mode) && mode == "droppods";
