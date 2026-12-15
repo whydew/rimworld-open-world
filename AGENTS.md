@@ -34,7 +34,7 @@ Prove behavior in the running game. "It compiles" is not done.
 
 Run the [expedition benchmark](docs/expedition-benchmark.md) for **every PR merge** and **every performance task**. For a merge, benchmark the target branch immediately before merging and the merged revision afterward. For performance work, benchmark the starting revision before editing and compare each candidate you evaluate against it.
 
-Build each revision in Release and run `Tools/selftest.ps1 -Mode expedition` visibly, one run at a time, with identical settings. Use a fresh `-OutDir` per run and pass the baseline directory to `-CompareTo` on the changed build. Record both revisions, the CSV path, key deltas and any regressions in the task log. Only use clean, complete runs for comparisons.
+Build each revision in Release and run `Tools/selftest.ps1 -Mode expedition` visibly, one run at a time, with identical settings. Use a fresh `-OutDir` per run and pass the baseline directory to `-CompareTo` on the changed build. Record both revisions, the CSV path, key deltas and any regressions in the task log. Only use clean, complete runs for comparisons. After merging PRs, render the expedition comparison inline with `html_preview` then `html_render` using the layout in [docs/expedition-benchmark.md](docs/expedition-benchmark.md#presenting-results).
 
 ## Rules
 

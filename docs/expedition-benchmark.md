@@ -34,3 +34,13 @@ Start with `all.seconds`, `all.tps`, `all.fps`, `all.p99Ms` and `all.peakPrivate
 The report groups measurements by outbound and return legs and by camera view. These scopes overlap. Memory peaks are sampled once per second. Frame percentiles use wall time between updates. Loading job wall times include queueing and can overlap. The separate `post` probe runs after the merge and uses the shared normal-speed FPS, ultrafast TPS and save/load measurements. Its run-wide worst frame includes setup. Use `all.worstMs` for travel alone.
 
 Delta is after minus before. Percent uses the before value as denominator and stays blank for zero baselines. Higher throughput and lower latency generally indicate improvement. The comparator rejects failed or incomplete logs and incompatible setups. It does not apply the vanilla idle-map budget.
+
+## Presenting results
+
+After merging PRs, render the benchmark series inline with `html_preview` then `html_render` (theme CSS variables, no outer background or outer card, fixed chart height):
+
+1. **KPI strip**: four summary cards (`Check Failures`, `all.seconds`, `all.allocatedMB`, `all.peakPrivateMB`) comparing the starting baseline to the final merged revision.
+2. **Trend charts**: two dual-axis SVG line charts across all runs in the merge sequence — (`all.seconds` + `all.tps`) and (`all.p99Ms` + `all.allocatedGB`).
+3. **Per-run table**: compact table of every run (`Pass/Fail`, `all.seconds`, `all.ticks`, `all.tps`, `all.fps`, `all.p99Ms`, `all.allocatedMB`, `all.peakPrivateMB`, `post.fps`, `post.tps`) plus a short note on tick-count variance or intentional workload additions.
+
+Keep the reply below the rendered visual to concise takeaways and file links not already shown on the page.
