@@ -126,6 +126,7 @@ namespace OpenWorld
                 {
                     "seam" => SelfTestScripts.Seam(),
                     "gen" => SelfTestScripts.Gen(),
+                    "features" => SelfTestScripts.Features(),
                     "player" => SelfTestPlayer.Run(),
                     "windows" => SelfTestScripts.ManyWindows(),
                     "travel" => SelfTestScripts.Travel(),
@@ -299,15 +300,17 @@ namespace OpenWorld
             int testX = address.x, testZ = address.z;
             var scratch = window.SlotRect(testX, testZ);
             ulong first = generator.InitialHashes[address];
-            foreach (var t in map.listerThings.AllThings.Where(t => scratch.Contains(t.Position)).ToList()) t.Destroy(DestroyMode.Vanish);
+            // Steam geysers can't be destroyed, only despawned.
+            void ClearScratch() { foreach (var t in map.listerThings.AllThings.Where(t => scratch.Contains(t.Position)).ToList()) { if (t.def.destroyable) t.Destroy(DestroyMode.Vanish); else t.DeSpawn(); } }
+            ClearScratch();
             generator.Generate(map, testX, testZ, scratch);
             SelfTest.Check(first == ChunkGenerator.ContentHash(map, scratch), $"gen: deterministic terrain/roof/thing-def+relative-position hash {first:X16}");
             // Exercise polar content too, then restore the scratch slot for the overview and idle run.
-            foreach (var t in map.listerThings.AllThings.Where(t => scratch.Contains(t.Position)).ToList()) t.Destroy(DestroyMode.Vanish);
+            ClearScratch();
             generator.Generate(map, testX, grid.LatitudeChunks + 1, scratch);
             SelfTest.Check(scratch.Cells.All(c => c.GetTerrain(map) == TerrainDefOf.Ice && c.GetRoof(map) == RoofDefOf.RoofRockThick &&
                 c.GetEdifice(map)?.def.IsNonResourceNaturalRock == true && !c.Standable(map)), "gen: past-pole chunk is solid rock, thick roof and ice");
-            foreach (var t in map.listerThings.AllThings.Where(t => scratch.Contains(t.Position)).ToList()) t.Destroy(DestroyMode.Vanish);
+            ClearScratch();
             generator.Generate(map, testX, testZ, scratch);
 
             SelfTest.Check(window.EdgeWalls.Count == 0 && window.EdgeStashes.Count == 0, "gen: no granite wrap-edge walls or stashes");

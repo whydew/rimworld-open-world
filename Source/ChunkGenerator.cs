@@ -270,7 +270,7 @@ namespace OpenWorld
             int seed = unchecked((int)Hash(canonicalX, cz, grid.Seed));
             int countBefore = map.listerThings.AllThings.Count;
             var clearing = Settlements.Clearing(cx, cz, rect);
-            bool collectAllowed = SelfTest.Enabled && SelfTest.Mode == "gen";
+            bool collectAllowed = SelfTest.Enabled && SelfTest.Mode is "gen" or "features";
             var allowed = collectAllowed ? new HashSet<TerrainDef>() : null;
             var sampledTiles = collectAllowed ? new HashSet<int>() : null;
             var voidDef = DefDatabase<TerrainDef>.GetNamed("OpenWorld_Void");
@@ -279,6 +279,7 @@ namespace OpenWorld
             var rg = map.roofGrid; var sg = map.snowGrid; var rd = map.regionDirtyer;
             bool fastDirty = false;
             int processed = 0;
+            var plants = new List<(IntVec3 cell, Plant plant)>();
             Rand.PushState(seed);
             try
             {
@@ -370,14 +371,26 @@ namespace OpenWorld
                             plant.Growth = Mathf.Clamp01(WildPlantSpawner.InitialGrowthRandomRange.RandomInRange);
                             if (plant.def.plant.LimitedLifespan)
                                 plant.Age = Rand.Range(0, Mathf.Max(plant.def.plant.LifespanTicks - 50, 0));
-                            // respawningAfterLoad skips CheckMakeLeafless, whose GetRoom() rebuilds dirty regions per plant
-                            // on a live map (a recycle). The plant's long tick makes the same check.
-                            GenSpawn.Spawn(plant, cell, map, Rot4.North, WipeMode.Vanish, respawningAfterLoad: true);
+                            plants.Add((cell, plant));
                         }
                     }
                 }
                 PhaseMs[3] += Lap();
-                if (!landmarkTerrain && !grid.IsPolar(cz)) { GenerateOre(map, rect, canonicalX, cz); GenerateAnimals(map, rect, canonicalX, cz); }
+                if (!landmarkTerrain && !grid.IsPolar(cz))
+                {
+                    GenerateOre(map, rect, canonicalX, cz);
+                    // A landmark's own structures come after its things pass; a settlement replaces its clearing.
+                    if (!landmarkThings && !clearing.HasValue) ChunkFeatures.Generate(map, rect, unchecked((int)Hash(canonicalX, cz, grid.Seed ^ 1301)), grid.TileAtChunk(canonicalX, cz));
+                }
+                // Plants go in after features, as vanilla's plant step follows its scatterers: wiping a plant from a live map scans
+                // its whole thing lists. respawningAfterLoad skips CheckMakeLeafless, whose GetRoom() rebuilds dirty regions per
+                // plant on a live map (a recycle). The plant's long tick makes the same check.
+                Lap();
+                foreach (var (cell, plant) in plants)
+                    if (cell.GetFirstBuilding(map) == null && cell.GetTerrain(map).fertility > 0f)
+                        GenSpawn.Spawn(plant, cell, map, Rot4.North, WipeMode.Vanish, respawningAfterLoad: true);
+                PhaseMs[3] += Lap();
+                if (!landmarkTerrain && !grid.IsPolar(cz)) GenerateAnimals(map, rect, canonicalX, cz);
                 if (fastDirty) { ChunkSnapshot.DirtySections(map, rect); tg.Drawer.SetDirty(); map.fertilityGrid.Drawer.SetDirty(); }
             }
             finally { Rand.PopState(); }
@@ -386,7 +399,7 @@ namespace OpenWorld
             GeneratedChunks++; TotalMilliseconds += timer.Elapsed.TotalMilliseconds; MaxMilliseconds = Math.Max(MaxMilliseconds, timer.Elapsed.TotalMilliseconds);
             GeneratedThings += map.listerThings.AllThings.Count - countBefore;
             var address = new IntVec3(cx, 0, cz);
-            if (SelfTest.Enabled && SelfTest.Mode == "gen")
+            if (SelfTest.Enabled && SelfTest.Mode is "gen" or "features")
             {
                 InitialHashes[address] = ContentHash(map, rect);
                 AllowedTerrains[address] = allowed;

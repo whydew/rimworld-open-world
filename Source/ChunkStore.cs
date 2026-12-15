@@ -128,6 +128,7 @@ namespace OpenWorld
         static readonly AccessTools.FieldRef<ZoneManager, Zone[]> zoneGrid = AccessTools.FieldRefAccess<ZoneManager, Zone[]>("zoneGrid");
 
         static readonly AccessTools.FieldRef<FogGrid, NativeBitArray> fog = AccessTools.FieldRefAccess<FogGrid, NativeBitArray>("fogGrid");
+        internal static NativeBitArray Fog(FogGrid fg) => fog(fg);
         static readonly Action<RegionDirtyer, IntVec3, bool> dirty = AccessTools.MethodDelegate<Action<RegionDirtyer, IntVec3, bool>>(AccessTools.Method(typeof(RegionDirtyer), "Notify_WalkabilityChanged"));
         internal static void NotifyWalkability(RegionDirtyer rd, IntVec3 c, bool walk) => dirty(rd, c, walk);
 

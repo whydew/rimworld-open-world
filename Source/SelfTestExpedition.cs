@@ -73,7 +73,7 @@ namespace OpenWorld
                 .Where(t => t is Building || t is Plant).Distinct().ToList();
             BatchRemoval.Run(map, clear, () =>
             {
-                foreach (var thing in clear) if (thing.Spawned) thing.Destroy(DestroyMode.Vanish);
+                foreach (var thing in clear) if (thing.Spawned) { if (thing.def.destroyable) thing.Destroy(DestroyMode.Vanish); else thing.DeSpawn(); }
             });
             foreach (var c in area)
             {

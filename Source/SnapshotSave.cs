@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Xml;
 using HarmonyLib;
+using RimWorld;
 using Verse;
 
 namespace OpenWorld
@@ -60,5 +61,14 @@ namespace OpenWorld
             // Old saves have plain XML. Later load passes need no XML at all.
             Scribe_Collections.Look(ref list, label, LookMode.Deep);
         }
+    }
+
+    // Stored chunks load with the game's components, before the world and its factions. A pawn's needs tracker
+    // builds a default needs list in its constructor (MechEnergy asks for Faction.OfPlayer) that the saved list
+    // replaces a moment later, so skip it until the world exists.
+    [HarmonyPatch(typeof(Pawn_NeedsTracker), nameof(Pawn_NeedsTracker.AddOrRemoveNeedsAsAppropriate))]
+    static class Patch_NeedsBeforeWorld
+    {
+        static bool Prefix() => Scribe.mode != LoadSaveMode.LoadingVars || Current.Game?.World != null;
     }
 }
