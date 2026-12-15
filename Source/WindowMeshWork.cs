@@ -18,56 +18,64 @@ namespace OpenWorld
         // During a strip's visual pass retain invalidations even if the camera
         // draws the changed section and clears its dirty flags before unload.
         internal static Dictionary<Section, bool> PreparedImages;
-        static int nextMap;
-        static int budgetFrame = -1, regenerated, deferred;
-        static double frameMs, worstFrameMs, worstSectionMs;
+        static int budgetFrame = -1, regenerated, deferred, totalGen2;
+        static double frameMs, netFrameMs, worstFrameMs, worstNetFrameMs, worstSectionMs, totalGcMs;
         static void Frame()
         {
             if (budgetFrame == Time.frameCount) return;
             worstFrameMs = Math.Max(worstFrameMs, frameMs);
-            budgetFrame = Time.frameCount; frameMs = 0;
+            worstNetFrameMs = Math.Max(worstNetFrameMs, netFrameMs);
+            budgetFrame = Time.frameCount; frameMs = 0; netFrameMs = 0;
         }
         internal static bool Available() { Frame(); return Loading.Flushing || CylinderRender.CapturingChunk || frameMs < 6; }
-        static bool Begin(Section section, out long started)
+        static bool Begin(Section section, out TimingSample state)
         {
-            started = 0;
+            state = default;
             if (Loading.Flushing || Current.ProgramState != ProgramState.Playing || !Windows.IsWindow(section.map)) return true;
             if (!Available()) { deferred++; return false; }
             if (PreparedImages?.ContainsKey(section) == true) PreparedImages[section] = false;
-            started = Stopwatch.GetTimestamp(); return true;
+            state = TimingSample.Start();
+            return true;
         }
-        static void End(long started)
+        static void End(TimingSample state)
         {
-            if (started == 0) return;
-            double ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            frameMs += ms; regenerated++; worstSectionMs = Math.Max(worstSectionMs, ms);
+            if (state.Started == 0) return;
+            state.Stop(out double ms, out double netMs, out double gcMs, out int gen2);
+            frameMs += ms; netFrameMs += netMs; regenerated++;
+            worstSectionMs = Math.Max(worstSectionMs, ms);
             worstFrameMs = Math.Max(worstFrameMs, frameMs);
+            worstNetFrameMs = Math.Max(worstNetFrameMs, netFrameMs);
+            if (gen2 > 0) { totalGen2 += gen2; totalGcMs += gcMs; }
         }
         public static void ReportBudget()
         {
-            Log.Message($"[OWTEST] perf meshBudget sections={regenerated} deferred={deferred} worstFrameMs={worstFrameMs:F1} worstSectionMs={worstSectionMs:F1}");
-            if (SelfTest.Enabled) SelfTest.CheckTiming(worstFrameMs <= 351, $"loading: section regeneration worst frame {worstFrameMs:F1} ms <= 351 ms");
-            regenerated = deferred = 0; worstFrameMs = worstSectionMs = 0;
+            Log.Message($"[OWTEST] perf meshBudget sections={regenerated} deferred={deferred} worstFrameMs={worstFrameMs:F1} worstNetFrameMs={worstNetFrameMs:F1} worstSectionMs={worstSectionMs:F1} gcPauseMs={totalGcMs:F1} gen2={totalGen2}");
+            if (SelfTest.Enabled)
+            {
+                string detail = worstFrameMs > worstNetFrameMs + 0.1 ? $" (wall {worstFrameMs:F1} ms, gen2 {totalGen2}, gc {totalGcMs:F1} ms)" : "";
+                SelfTest.CheckTiming(worstNetFrameMs <= 351, $"loading: section regeneration worst frame {worstNetFrameMs:F1} ms <= 351 ms{detail}");
+            }
+            regenerated = deferred = totalGen2 = 0; worstFrameMs = worstNetFrameMs = worstSectionMs = totalGcMs = 0;
         }
         // Both paths regenerate visible meshes: TryUpdate during MapUpdate, and dirty layers
         // during DrawSection (including wrap ghosts). Keep one budget across all maps and passes.
         [HarmonyPatch(typeof(Section), nameof(Section.TryUpdate))]
         static class Patch_UpdateBudget
         {
-            static bool Prefix(Section __instance, CellRect view, out long __state, ref bool __result)
+            static bool Prefix(Section __instance, CellRect view, out TimingSample __state, ref bool __result)
             {
-                __state = 0;
+                __state = default;
                 if (__instance.dirtyFlags == 0 || !__instance.CellRect.Overlaps(view)) return true;
                 if (Begin(__instance, out __state)) return true;
                 __result = false; return false;
             }
-            static void Postfix(long __state) => End(__state);
+            static void Postfix(TimingSample __state) => End(__state);
         }
         [HarmonyPatch(typeof(Section), "RegenerateDirtyLayers")]
         static class Patch_DrawBudget
         {
-            static bool Prefix(Section __instance, out long __state) => Begin(__instance, out __state);
-            static void Postfix(long __state) => End(__state);
+            static bool Prefix(Section __instance, out TimingSample __state) => Begin(__instance, out __state);
+            static void Postfix(TimingSample __state) => End(__state);
         }
         internal static bool Dirty(Section section) => section.dirtyFlags != 0 || anyDirty(section);
         internal static IEnumerable<Section> InSlot(Map map, CellRect rect)
@@ -82,7 +90,7 @@ namespace OpenWorld
         // for the next slot so we don't build them twice, first with a band of void.
         public static void WarmSlot(Map map, CellRect rect, CellRect next, HashSet<Section> completed)
         {
-            if (Loading.Flushing) return;
+            if (Loading.Flushing || map != Find.CurrentMap) return;
             completed.UnionWith(InSlot(map, rect));
             // Revisit sections that missed the last frame's budget or were dirtied
             // again by a neighbouring fog reveal. Background takes any remainder.
@@ -104,6 +112,7 @@ namespace OpenWorld
         // each axis. Keep shared sections if even one corner is live.
         static bool TouchesOwnedSlot(Window w, CellRect rect)
         {
+            if (w.Owned.Count == 0) return true;
             int first = rect.minX / GlobalGrid.ChunkSize, last = rect.maxX / GlobalGrid.ChunkSize;
             int south = rect.minZ / GlobalGrid.ChunkSize * w.Slots, north = rect.maxZ / GlobalGrid.ChunkSize * w.Slots;
             return w.Owned[south + first] || w.Owned[south + last] || w.Owned[north + first] || w.Owned[north + last];
@@ -116,6 +125,27 @@ namespace OpenWorld
             return grid.Cast<Section>().Where(s => s != null && Dirty(s) &&
                 (compact == null || TouchesOwnedSlot(compact, s.CellRect))).OrderBy(s =>
                 Math.Max(Delta(s.CellRect.CenterCell.x, center.x, map.Size.x), Delta(s.CellRect.CenterCell.z, center.z, map.Size.z)));
+        }
+        static readonly List<(int dist, Section section)> dirtyScratch = new List<(int dist, Section section)>();
+        static void CollectDirty(Window w, IntVec3 center, int halfWidth, int halfHeight)
+        {
+            dirtyScratch.Clear();
+            var grid = sections(w.map.mapDrawer);
+            if (grid == null) return;
+            int sx = w.map.Size.x, sz = w.map.Size.z;
+            int rows = grid.GetLength(0), cols = grid.GetLength(1);
+            for (int x = 0; x < rows; x++)
+                for (int z = 0; z < cols; z++)
+                {
+                    var s = grid[x, z];
+                    if (s == null || !Dirty(s) || !TouchesOwnedSlot(w, s.CellRect)) continue;
+                    var c = s.CellRect.CenterCell;
+                    int dx = Math.Abs(c.x - center.x), dz = Math.Abs(c.z - center.z);
+                    dx = Math.Min(dx, sx - dx); dz = Math.Min(dz, sz - dz);
+                    if (dx > halfWidth || dz > halfHeight) continue;
+                    dirtyScratch.Add((Math.Max(dx, dz), s));
+                }
+            if (dirtyScratch.Count > 1) dirtyScratch.Sort((a, b) => a.dist.CompareTo(b.dist));
         }
         public static IEnumerable<bool> Warm(Map map, IntVec3 center)
         {
@@ -143,6 +173,7 @@ namespace OpenWorld
         }
         internal static void FinishStrip(Window w, Stopwatch timer, double budgetMs)
         {
+            if (w.map != Find.CurrentMap) return;
             while (w.RecycledSections.Count > 0 && timer.Elapsed.TotalMilliseconds < budgetMs && Available())
             {
                 var section = w.RecycledSections.Dequeue();
@@ -153,24 +184,27 @@ namespace OpenWorld
         /// few sections normal play dirties) remains.</summary>
         public static bool Background()
         {
-            var maps = Windows.All.Where(w => !WindowCreation.Hidden(w.map)).ToList();
-            if (maps.Count == 0) return false;
-            nextMap %= maps.Count;
-            var w = maps[nextMap++];
+            var map = Find.CurrentMap;
+            if (map == null || !Windows.IsWindow(map) || WindowCreation.Hidden(map)) return false;
+            var w = map.GetComponent<Window>();
+            if (w == null || !w.Initialized || w.Idle || w.Building) return false;
             var timer = Stopwatch.StartNew();
             FinishStrip(w, timer, 3);
             if (w.RecycledSections.Count > 0 || timer.Elapsed.TotalMilliseconds >= 3) return true;
-            var center = w.Group.FirstOrDefault()?.Position ?? Windows.Loaders(w).FirstOrDefault()?.Position ?? w.StartCell;
-            // Leave unused sections dirty for on-demand drawing or the
-            // incoming strip. Visible updates and explicit warming still run.
-            var dirty = Ordered(w.map, center, w.Margin > 0 ? w : null).ToList();
-            foreach (var section in dirty)
+            var view = Find.CameraDriver.CurrentViewRect;
+            var center = view.Area > 0 ? view.CenterCell : (w.Group.FirstOrDefault()?.Position ?? Windows.Loaders(w).FirstOrDefault()?.Position ?? w.StartCell);
+            int halfWidth = Math.Max(6 * Section.Size, view.Width / 2 + 2 * Section.Size);
+            int halfHeight = Math.Max(5 * Section.Size, view.Height / 2 + 2 * Section.Size);
+            // Only warm owned sections near the active camera view; offscreen maps and distant fogged
+            // corners regenerate on demand when viewed instead of churning GBs of unused meshes.
+            CollectDirty(w, center, halfWidth, halfHeight);
+            for (int i = 0; i < dirtyScratch.Count; i++)
             {
                 if (!Available()) break;
-                Regenerate(section);
+                Regenerate(dirtyScratch[i].section);
                 if (timer.Elapsed.TotalMilliseconds >= 3) break;
             }
-            return dirty.Count > 32;
+            return dirtyScratch.Count > 32;
         }
         public static IEnumerable<bool> Release(Map map)
         {

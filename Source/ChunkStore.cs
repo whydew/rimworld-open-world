@@ -184,6 +184,7 @@ namespace OpenWorld
         public static ChunkSnapshot Capture(Map map, IEnumerable<IntVec3> cells, bool metadata = true, bool intersecting = false)
             => CaptureInternal(map, cells, null, metadata, intersecting);
 
+        static int[] scratchValues;
         static ChunkSnapshot CaptureInternal(Map map, IEnumerable<IntVec3> cells, CellRect? rectOpt, bool metadata, bool intersecting)
         {
             var s = new ChunkSnapshot { Cells = new List<IntVec3>(rectOpt?.Area ?? 2500), UnloadTick = Find.TickManager.TicksGame };
@@ -214,7 +215,8 @@ namespace OpenWorld
                 if (!palette.TryGetValue(d, out int index)) { index = s.Palette.Count + 1; palette.Add(d, index); s.Palette.Add(d.defName); }
                 return index;
             }
-            var values = new int[s.Cells.Count * 8];
+            int valueCount = s.Cells.Count * 8;
+            var values = valueCount <= 20000 ? (scratchValues ??= new int[20000]) : new int[valueCount];
             var tg = map.terrainGrid; var tgUnder = under(tg); var tgTemp = temp(tg);
             var rg = map.roofGrid; var sg = map.snowGrid; var fg = fog(map.fogGrid); var ci = map.cellIndices;
             Dictionary<Zone, List<int>> zoneCellsMap = metadata && map.zoneManager.AllZones.Count > 0 ? new Dictionary<Zone, List<int>>() : null;
@@ -232,7 +234,7 @@ namespace OpenWorld
                 if (zGrid != null) { var z = zGrid[i]; if (z != null) { if (!zoneCellsMap.TryGetValue(z, out var zl)) zoneCellsMap[z] = zl = new List<int>(); zl.Add(n); } }
                 if (pGrid != null) { var pl = pGrid[i]; if (pl != null) { if (!planCellsMap.TryGetValue(pl, out var pll)) planCellsMap[pl] = pll = new List<int>(); pll.Add(n); } }
             }
-            s.Grids = DataSerializeUtility.SerializeInt(values);
+            s.Grids = DataSerializeUtility.SerializeInt(valueCount, i => values[i]);
             if (metadata)
             {
                 foreach (var d in map.designationManager.AllDesignations) if (Contains(d.target.Cell)) s.Designations.Add(d);
