@@ -27,6 +27,11 @@ namespace OpenWorld
             var settings = new Dialog_ModSettings(LoadedModManager.GetMod<OpenWorldMod>());
             Find.WindowStack.Add(settings);
             foreach (var wait in Screenshot("ui_settings", group[0].Position, 40)) yield return wait;
+            // A changed slider shows that this colony keeps its size.
+            int savedSlots = Window.SettingSlots; Window.SettingSlots = savedSlots == Window.MinRingSlots ? savedSlots + 2 : Window.MinRingSlots;
+            SelfTest.Check(Window.LiveRingSlots() == w.Slots && Window.RingSlots == w.Slots, $"ui: running colony keeps {w.Slots} chunks after the setting changed");
+            foreach (var wait in Screenshot("ui_settings_changed", group[0].Position, 40)) yield return wait;
+            Window.SettingSlots = savedSlots;
             settings.Close(false);
             Destinations.Current.Ensure();
             var home = Destinations.Current.Entries.Single(d => d.Landing);
