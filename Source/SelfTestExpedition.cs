@@ -121,6 +121,29 @@ namespace OpenWorld
         // Installed only in the benchmark process. Leave mining damage to rocks enabled.
         static bool ProtectColonists(Pawn __instance) => __instance.Faction != Faction.OfPlayer || !__instance.IsColonist;
 
+        static void CheckLocationCounts()
+        {
+            var objects = Find.WorldObjects;
+            foreach (var layer in Find.WorldGrid.PlanetLayers.Values)
+            {
+                var tiles = layer.Tiles;
+                void Compare(string name, Predicate<Tile> predicate)
+                {
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    int expected = GenCollection.Count(tiles, predicate);
+                    double full = timer.Elapsed.TotalMilliseconds;
+                    timer.Restart();
+                    int actual = LocationCounts.CountOccupied(tiles, predicate);
+                    double occupied = timer.Elapsed.TotalMilliseconds;
+                    SelfTest.Check(expected == actual, FormattableString.Invariant($"expedition locations layer={layer.LayerID} predicate={name} tiles={tiles.Count} expected={expected} actual={actual} fullMs={full:F2} occupiedMs={occupied:F3}"));
+                }
+                Compare("generated", t => objects.AnyGeneratedWorldLocationAt(t.tile));
+                var example = objects.AllWorldObjects.FirstOrDefault(o => o.Tile.Valid && o.Tile.Layer == layer);
+                if (example != null)
+                    Compare(example.def.defName, t => objects.WorldObjectOfDefAt(example.def, t.tile) != null);
+            }
+        }
+
         public static IEnumerable<Func<bool>> Expedition()
         {
             foreach (var wait in WaitForGame()) yield return wait;
@@ -216,6 +239,8 @@ namespace OpenWorld
             double switchAt = 7.5;
             bool purchased = false, returning = false;
             var meter = new ExpeditionMetrics();
+            bool normalProbe = GenCommandLine.CommandLineArgPassed("openWorldNormalProbe");
+            int normalStart = -1;
             int resumes = 0;
             void Resume(OpenWorldCaravan party)
             {
@@ -252,14 +277,35 @@ namespace OpenWorld
             Camera();
             yield return Until(() =>
             {
-                meter.Frame(returning ? "return" : "outbound", views[view]);
-                Find.TickManager.CurTimeSpeed = TimeSpeed.Ultrafast;
+                meter.Frame(normalStart >= 0 ? "normal" : returning ? "return" : "outbound", views[view]);
+                var dlg = Find.WindowStack.WindowOfType<Dialog_Trade>();
+                // Inspect the arrival before Camera() hides the world and switches maps.
+                if (!purchased && dlg != null)
+                    SelfTest.Check(!meter.QueuedPlanet && !WorldRendererUtility.WorldSelected &&
+                        buyers.Contains(TradeSession.playerNegotiator) && Find.CurrentMap == TradeSession.playerNegotiator.Map,
+                        "expedition trade opened on the negotiator's local map without generating the planet view");
+                Find.TickManager.CurTimeSpeed = normalStart >= 0 ? TimeSpeed.Normal : TimeSpeed.Ultrafast;
                 int now = Find.TickManager.TicksGame;
                 if (now - lastWork >= 15)
                 {
                     KeepAlive(crew);
                     Work();
                     lastWork = now;
+                }
+                if (normalStart >= 0)
+                {
+                    if (now - normalStart >= 180)
+                    {
+                        if (view == views.Length - 1)
+                        {
+                            normalStart = -1;
+                            normalProbe = false;
+                            switchAt = meter.Seconds + 7.5;
+                            Find.TickManager.CurTimeSpeed = TimeSpeed.Ultrafast;
+                        }
+                        else { view++; normalStart = now; }
+                    }
+                    if (normalStart >= 0) { Camera(); return false; }
                 }
                 if (meter.Seconds >= switchAt)
                 {
@@ -269,7 +315,6 @@ namespace OpenWorld
                 }
                 Camera();
                 if (crew.Any(p => !p.Spawned)) return false;
-                var dlg = Find.WindowStack.WindowOfType<Dialog_Trade>();
                 if (!purchased && dlg != null)
                 {
                     var deal = TradeSession.deal;
@@ -301,6 +346,14 @@ namespace OpenWorld
                 {
                     if (!SelfTest.Check(leads.Select(p => p.Map).Distinct().Count() == 4 && !trade.Destroyed && !scout.Destroyed,
                         "expedition: all three groups at their destinations in separate windows")) return true;
+                    if (normalProbe)
+                    {
+                        view = 0;
+                        normalStart = now;
+                        Find.TickManager.CurTimeSpeed = TimeSpeed.Normal;
+                        Camera();
+                        return false;
+                    }
                     returning = true;
                     foreach (var p in scouts.Concat(buyers)) p.drafter.Drafted = false;
                     trade.OrderToCell(tile, origin, CaravanArrivalKind.Travel, null);
@@ -315,6 +368,17 @@ namespace OpenWorld
             SelfTest.Check(returning && purchased && peak >= 4 && mined >= 20 && crew.All(p => p.Spawned && p.Map == miners[0].Map && !p.Dead),
                 $"expedition merged workers={miners.Count} mined={mined} peak={peak} resumes={resumes}");
             TravelInvariant("merged", "expedition");
+            CheckLocationCounts();
+            if (GenCommandLine.CommandLineArgPassed("openWorldNormalProbe"))
+            {
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                CameraJumper.TryShowWorld();
+                yield return Frames(5);
+                SelfTest.Check(WorldRendererUtility.WorldSelected && !LongEventHandler.ShouldWaitForEvent,
+                    $"expedition first manual planet view after trade opened in {timer.Elapsed.TotalMilliseconds:F1} ms");
+                CameraJumper.TryHideWorld();
+                yield return Frames(2);
+            }
         }
     }
 }

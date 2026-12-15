@@ -20,10 +20,10 @@ namespace OpenWorld
     public static class SelfTest
     {
         public const string Tag = "[OWTEST]";
-        public static string Mode => GenCommandLine.TryGetCommandLineArg("openWorldSelfTest", out var m) ? m : null;
-        public static bool Enabled => Mode != null;
-        public static bool NoPerf => GenCommandLine.CommandLineArgPassed("openWorldNoPerf");
-        public static int Size => GenCommandLine.TryGetCommandLineArg("openWorldSize", out var s) && int.TryParse(s, out int n) ? n : 750;
+        public static readonly string Mode = GenCommandLine.TryGetCommandLineArg("openWorldSelfTest", out var m) ? m : null;
+        public static readonly bool Enabled = Mode != null;
+        public static readonly bool NoPerf = GenCommandLine.CommandLineArgPassed("openWorldNoPerf");
+        public static readonly int Size = GenCommandLine.TryGetCommandLineArg("openWorldSize", out var s) && int.TryParse(s, out int n) ? n : 750;
         public static int Passed, Failed, Errors;
         public static volatile bool PatchesReady;
         public static double MapGenSeconds;
@@ -32,6 +32,7 @@ namespace OpenWorld
 
         public static void InitLog(Harmony harmony)
         {
+            if (Mode == "expedition") ExpeditionMetrics.Install(harmony);
             if (!GenCommandLine.TryGetCommandLineArg("openWorldLog", out string path) || string.IsNullOrWhiteSpace(path)) return;
             try
             {
@@ -144,6 +145,7 @@ namespace OpenWorld
                     "droppods" => SelfTestScripts.DropPods(),
                     "caravan" => SelfTestScripts.Caravan(),
                     "expedition" => SelfTestScripts.Expedition(),
+                    "autosave" => SelfTestScripts.Autosave(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }

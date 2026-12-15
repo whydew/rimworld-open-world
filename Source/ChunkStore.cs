@@ -18,7 +18,7 @@ namespace OpenWorld
         {
             Scribe_Values.Look(ref X, "x");
             Scribe_Values.Look(ref Z, "z");
-            DataExposeUtility.LookByteArray(ref Jpg, "jpg");
+            SnapshotSave.Bytes(ref Jpg, "jpg", alreadyCompressed: true);
         }
     }
 
@@ -46,7 +46,10 @@ namespace OpenWorld
             int cx = CanonicalX(x);
             EnsureFrozenLookup();
             if (frozenLookup.TryGetValue((cx, z), out int idx))
+            {
+                ExpeditionMetrics.Active?.ReplacingImage(FrozenTiles[idx].Jpg, jpg);
                 FrozenTiles[idx].Jpg = jpg;
+            }
             else
             {
                 frozenLookup[(cx, z)] = FrozenTiles.Count;
@@ -119,6 +122,8 @@ namespace OpenWorld
         public List<string> Palette = new List<string>();
         // Eight int channels: top, under, foundation, temp, color, roof, exact snow float bits, fog.
         public byte[] Grids;
+        byte[] cachedIndices, cachedGrids, cachedThings, cachedDesignations;
+        int cachedStride;
         static readonly AccessTools.FieldRef<TerrainGrid, TerrainDef[]> under = AccessTools.FieldRefAccess<TerrainGrid, TerrainDef[]>("underGrid");
         static readonly AccessTools.FieldRef<TerrainGrid, TerrainDef[]> temp = AccessTools.FieldRefAccess<TerrainGrid, TerrainDef[]>("tempGrid");
         static readonly AccessTools.FieldRef<TerrainGrid, HashSet<IntVec3>> water = AccessTools.FieldRefAccess<TerrainGrid, HashSet<IntVec3>>("waterCells");
@@ -149,21 +154,30 @@ namespace OpenWorld
             Scribe_Values.Look(ref cellCount, "cellCount");
             // Legacy snapshots have no stride field. Coordinates belong to the source map,
             // which can be wider than the window that eventually restores this snapshot.
-            int stride = 750;
-            if (Scribe.mode == LoadSaveMode.Saving && Cells.Any(c => c.x >= stride))
+            int stride = cachedIndices != null && Scribe.mode == LoadSaveMode.Saving ? cachedStride : 750;
+            if (Scribe.mode == LoadSaveMode.Saving && cachedIndices == null && Cells.Any(c => c.x >= stride))
                 stride = Cells.Max(c => c.x) + 1;
             Scribe_Values.Look(ref stride, "cellStride", 750);
-            byte[] indices = Scribe.mode == LoadSaveMode.Saving ? DataSerializeUtility.SerializeInt(cellCount, i => Cells[i].z * stride + Cells[i].x) : null;
-            DataExposeUtility.LookByteArray(ref indices, "cellIndices");
+            byte[] indices = Scribe.mode == LoadSaveMode.Saving && cachedIndices == null
+                ? DataSerializeUtility.SerializeInt(cellCount, i => Cells[i].z * stride + Cells[i].x)
+                : null;
+            SnapshotSave.Bytes(ref indices, "cellIndices", ref cachedIndices);
+            if (Scribe.mode == LoadSaveMode.Saving) cachedStride = stride;
             if (Scribe.mode == LoadSaveMode.LoadingVars)
             {
+                cachedStride = stride;
                 Cells = new List<IntVec3>(cellCount);
                 DataSerializeUtility.LoadInt(indices, cellCount, (i, index) => Cells.Add(new IntVec3(index % stride, 0, index / stride)));
             }
             Scribe_Collections.Look(ref Palette, "palette", LookMode.Value);
-            DataExposeUtility.LookByteArray(ref Grids, "grids");
-            SnapshotSave.Look(ref Things, "things");
-            SnapshotSave.Look(ref Designations, "designations");
+            SnapshotSave.Bytes(ref Grids, "grids", ref cachedGrids);
+            bool usedThingsCache = Scribe.mode == LoadSaveMode.Saving && cachedThings != null;
+            SnapshotSave.Look(ref Things, "things", ref cachedThings);
+            if (usedThingsCache && Prefs.DevMode)
+                for (int i = 0; i < Things.Count; i++)
+                    if (Things[i] is not Plant && Things[i].def.HasThingIDNumber)
+                        Scribe.saver.loadIDsErrorsChecker.RegisterDeepSaved(Things[i], "li");
+            SnapshotSave.Look(ref Designations, "designations", ref cachedDesignations);
             Scribe_Collections.Look(ref Zones, "zones", LookMode.Deep);
             Scribe_Collections.Look(ref Areas, "areas", LookMode.Deep);
             Scribe_Collections.Look(ref Plans, "plans", LookMode.Deep);
@@ -188,6 +202,7 @@ namespace OpenWorld
         static int[] scratchValues;
         static ChunkSnapshot CaptureInternal(Map map, IEnumerable<IntVec3> cells, CellRect? rectOpt, bool metadata, bool intersecting)
         {
+            var sample = ExpeditionMetrics.StartSample();
             var s = new ChunkSnapshot { Cells = new List<IntVec3>(rectOpt?.Area ?? 2500), UnloadTick = Find.TickManager.TicksGame };
             if (rectOpt is CellRect r)
             {
@@ -262,6 +277,7 @@ namespace OpenWorld
                     int index = s.Cells.IndexOf(entry.cell);
                     if (index >= 0) s.TerrainTimers.Add(new CellMembership { Id = Math.Max(0, entry.tick - s.UnloadTick), Cells = new List<int> { index } });
                 }
+            sample?.End("snapshotCapture");
             return s;
         }
 
@@ -664,6 +680,7 @@ namespace OpenWorld
             int oldX = Cells.Min(c => c.x), oldZ = Cells.Min(c => c.z);
             var delta = new IntVec3(rect.minX - oldX, 0, rect.minZ - oldZ);
             if (delta == IntVec3.Zero) return;
+            cachedIndices = cachedThings = cachedDesignations = null;
             foreach (var t in Things) t.Position += delta;
             foreach (var d in Designations) if (!d.target.HasThing) d.target = new LocalTargetInfo(d.target.Cell + delta);
             for (int n = 0; n < Cells.Count; n++) Cells[n] += delta;
@@ -678,9 +695,11 @@ namespace OpenWorld
         // Never retain SnapshotScope across a yield: its patches are process-wide.
         public IEnumerable<string> RestoreSteps(Map map, bool metadata = true)
         {
+            var sample = ExpeditionMetrics.StartSample();
             using (new SnapshotScope()) { RemapMembership(map); RemapBills(map); }
             var values = new int[Cells.Count * 8];
             DataSerializeUtility.LoadInt(Grids, values.Length, (i, v) => values[i] = v);
+            sample?.End("snapshotDecode");
             foreach (var step in RestoreGrids(map, values)) yield return "grids";
             var things = Things.OrderBy(t => t is Building ? 0 : t.def.category == ThingCategory.Item ? 2 : 1).ToList();
             int next = 0;
@@ -786,13 +805,16 @@ namespace OpenWorld
         {
             ISlotGroup Group(ISlotGroup group) => group is SlotGroup slot && slot.parent is Zone_Stockpile zone && zone.Map != map
                 ? ((Zone_Stockpile)Twin(zone, map)).slotGroup : group;
+            bool changed = false;
             foreach (var giver in Things.OfType<IBillGiver>())
                 foreach (var bill in giver.BillStack.Bills.OfType<Bill_Production>())
                 {
                     var store = bill.GetSlotGroup(); var twin = Group(store);
-                    if (store != twin) bill.SetStoreMode(bill.GetStoreMode(), twin);
-                    bill.SetIncludeGroup(Group(bill.GetIncludeSlotGroup()));
+                    if (store != twin) { bill.SetStoreMode(bill.GetStoreMode(), twin); changed = true; }
+                    var include = bill.GetIncludeSlotGroup(); var includeTwin = Group(include);
+                    if (include != includeTwin) { bill.SetIncludeGroup(includeTwin); changed = true; }
                 }
+            if (changed) cachedThings = null;
         }
         public static Zone Twin(Zone source, Map map)
         {
@@ -865,6 +887,7 @@ namespace OpenWorld
         // tracked reveals since. Adopt the live fog so lifting the edge doesn't refog a revealed line.
         public void AdoptFog(Map map)
         {
+            cachedGrids = null;
             var values = new int[Cells.Count * 8]; DataSerializeUtility.LoadInt(Grids, values.Length, (i, v) => values[i] = v);
             for (int n = 0; n < Cells.Count; n++) values[n * 8 + 7] = map.fogGrid.IsFogged(Cells[n]) ? 1 : 0;
             Grids = DataSerializeUtility.SerializeInt(values);

@@ -7,6 +7,7 @@
 #
 # Modes: baseline (vanilla map with shared FPS, TPS, memory and save/load probe),
 #        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md),
+#        autosave (replay an Open World save with -FixtureSave <path.rws> in isolated data),
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
 #        travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
@@ -42,6 +43,8 @@ param(
     [string]$Seed = "openworld",
     [string]$GameDir = "C:\Program Files (x86)\Steam\steamapps\common\RimWorld",
     [switch]$Visible,
+    [switch]$NormalProbe,
+    [string]$FixtureSave,
     [switch]$CoreOnly,
     [string[]]$ExtraMods = @(),
     [string]$CompareTo = ""
@@ -118,6 +121,13 @@ if ($Modes.Count -gt 0) {
 }
 
 $useNoPerf = $NoPerf.IsPresent -or ($Modes.Count -gt 0 -and -not $Perf.IsPresent)
+if ($modeList -contains 'autosave') {
+    if ($modeList.Count -ne 1 -or !$FixtureSave -or !(Test-Path -LiteralPath $FixtureSave -PathType Leaf)) {
+        throw "Run autosave alone with -FixtureSave <path.rws>"
+    }
+    $useNoPerf = $true
+    if (!$PSBoundParameters.ContainsKey('Size')) { $Size = 550 }
+}
 if ($modeList -contains 'expedition') {
     if ($modeList.Count -ne 1 -or $NoPerf) { throw "Run expedition alone with performance logging enabled" }
     if (!$PSBoundParameters.ContainsKey('Size')) { $Size = 550 }
@@ -185,6 +195,13 @@ try {
             $dataDir = Join-Path $modeDir "data"
             $cfgDir = Join-Path $dataDir "Config"
             New-Item -ItemType Directory -Force $cfgDir | Out-Null
+            if ($nextMode -eq 'autosave') {
+                $saves = Join-Path $dataDir 'Saves'
+                if (Test-Path -LiteralPath $saves) { throw "Choose a fresh autosave -OutDir" }
+                New-Item -ItemType Directory -Path $saves | Out-Null
+                Copy-Item -LiteralPath $FixtureSave -Destination (Join-Path $saves 'OpenWorldFixture.rws')
+                (Get-FileHash -LiteralPath $FixtureSave).Hash | Set-Content (Join-Path $modeDir 'fixture.sha256')
+            }
             if (Test-Path $userPrefs) { Copy-Item $userPrefs (Join-Path $cfgDir "Prefs.xml") -Force }
             if ($nextMode -eq "expedition" -and (Test-Path $userPrefs)) {
                 $prefsPath = Join-Path $cfgDir "Prefs.xml"
@@ -206,6 +223,7 @@ try {
             if ($nextMode -eq 'baseline') {
                 $gameArgs += '-openWorldBaseline'
             } else {
+                if ($NormalProbe -and $nextMode -eq 'expedition') { $gameArgs += '-openWorldNormalProbe' }
                 $gameArgs += '-quicktest'
                 $gameArgs += "-openWorldLog=$logPath"
                 if ($useNoPerf) { $gameArgs += '-openWorldNoPerf' }

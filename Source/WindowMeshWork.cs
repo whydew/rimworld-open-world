@@ -15,6 +15,7 @@ namespace OpenWorld
         static readonly AccessTools.FieldRef<Section, List<SectionLayer>> sectionLayers = AccessTools.FieldRefAccess<Section, List<SectionLayer>>("layers");
         static readonly AccessTools.FieldRef<Section, List<SectionLayer_Dynamic>> sectionDynamic = AccessTools.FieldRefAccess<Section, List<SectionLayer_Dynamic>>("dynamic");
         static readonly Queue<Mesh> pendingMeshes = new Queue<Mesh>();
+        internal static int PendingMeshCount => pendingMeshes.Count;
         // During a strip's visual pass retain invalidations even if the camera
         // draws the changed section and clears its dirty flags before unload.
         internal static Dictionary<Section, bool> PreparedImages;
@@ -106,7 +107,9 @@ namespace OpenWorld
             // affected layer's Dirty bit. A nonzero flag gets past the early return
             // so TryUpdate can consume those bits without rebuilding every layer.
             if (section.dirtyFlags == 0) section.dirtyFlags = (ulong)RimWorld.MapMeshFlagDefOf.FogOfWar;
+            var sample = ExpeditionMetrics.StartSample();
             section.TryUpdate(section.CellRect);
+            sample?.End("meshRegenerate");
         }
         // A 17-cell section can intersect at most two 50-cell slots on
         // each axis. Keep shared sections if even one corner is live.
