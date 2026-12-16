@@ -31,4 +31,15 @@
 - Verification:
   - Legacy `origin/main` `.rws` save (`autosave` on `OpenWorld_perf_expedition.rws`): `14/0/0` (`clean=True`, `fileMB=126.13`, `save=1.78 s`).
   - Functional `-NoPerf` suite (`chunks,catchup,windows,recycle,travel`): `541/0/0`, `186/0/0`, `163/0/0`, `178/0/0`, `96/0/0` (`all clean=True`), `perf snapshotKB=19.4`.
-  - Release `expedition` (`diag` with `storeHeap`): `535/0/0`, `all.seconds=257.424` (`-22.81%`), `all.tps=177.30` (`+32.07%`), `all.fps=16.60` (`+4.27%`), `all.p99Ms=103.25` (`-16.75%`), `all.over300=0`, `all.excessMsPer10kTicks=0.000`, `post.saveS=2.38 s` (`-48.37%`), `post.loadS=10.85 s` (`-44.64%`), `post.saveMB=96.76` (`-25.54%`), `perChunkMB=0.139`.
+  - Release `expedition` (`maintenance/2026-12-15/step1-shrink-chunks/after`): `532/0/0`, `all.seconds=291.94`, `all.tps=181.97` (`+35.55%`), `all.p99Ms=111.82`, `all.over300=1`, `all.excessMsPer10kTicks=11.723`, `all.peakPrivateMB=10223.9`, `post.saveS=2.39 s`, `post.loadS=10.93 s`, `post.saveMB=98.02`, `perChunkMB=0.139` (`576` snapshots = `79.9 MB`).
+
+## PR 3 — Step 2a: Animal Spawner & Simulation Category Fixes (`t3/perf-step2a-sim-fixes`)
+- `Source/VoidEnvironment.cs`: added `VoidEnvironment.Enabled` toggle with cached `VoidTerrain` lookup, skipping `SteadyEnvironmentEffects.DoCellSteadyEffects`, `TempTerrainManager.DoCellSteadyEffects`, `WildPlantSpawner.GetDesiredPlantsCountAt`, and `WildPlantSpawner.CanRegrowAt` on `OpenWorld_Void` cells.
+- `Source/SimulationPerformance.cs`:
+  - Added `WildAnimalScalingEnabled` toggle scaling `WildAnimalSpawner.DesiredTotalAnimalWeight` by live non-void chunk ratio (`LiveChunks(w) * 2500 / map.Area`) and skipping `WildAnimalSpawnerTick` when `LiveChunks(w) == 0`. Note: initial ~2.2 wild animals/chunk are generated at chunk creation (`ChunkGenerator.GenerateAnimals`), so active multi-window routes still hold ~1,075 live animals across 484 live chunks (`animalsMs=88,464 ms`, `plantsMs=28,468 ms` = ~59.7% of `simulation`), directly motivating Step 2b (slot dormancy) in PR 6.
+  - Added `PlantMatureSkipEnabled` toggle (`Plant.TickLong` transpiler skipping `PlantUtility.GrowthSeasonNow` when `LifeStage != PlantLifeStage.Growing`).
+- Verification:
+  - Functional `-NoPerf` checks (`catchup,windows`): `186/0/0`, `154/0/0` (`clean=True`).
+  - Release `expedition` (`maintenance/2026-12-15/step2a-sim-fixes/after` vs `step1-shrink-chunks/after`): `526/0/0` (`clean=True`, `externalMB=16471.5`, `peakLoadMB=25170.2`, `highExternalLoad=False`).
+  - Deltas: `all.seconds=281.588` (`-3.55%`), `all.excessMsPer10kTicks=0.000` (`-100%`), `all.over300=0` (`-100%`), `all.worstMs=286.12` (`-21.02%`), `all.p99Ms=105.83` (`-5.36%`), `all.peakPrivateMB=9964.9` (`-259 MB`), `post.hitchWorstFrameMs=231.18` (`-36.19%`), `perChunkMB=0.139` (`573` snapshots = `79.8 MB`, `535` frozen = `17.9 MB`).
+  - Simulation breakdown (`simTotal` over `141,061` mapTicks): `simulation=195.91 s`, `animals=88.46 s`, `plants=28.47 s`, `env=22.14 s` (`steadyEnv=14.03 s`), `colonists=16.16 s`, `mapPre=13.61 s`, `buildings=6.22 s`, `wildSpawns=5`.
