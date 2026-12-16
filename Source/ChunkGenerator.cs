@@ -24,7 +24,7 @@ namespace OpenWorld
         public int GeneratedChunks, GeneratedThings;
         public readonly Dictionary<IntVec3, ulong> InitialHashes = new Dictionary<IntVec3, ulong>();
         public readonly Dictionary<IntVec3, HashSet<TerrainDef>> AllowedTerrains = new Dictionary<IntVec3, HashSet<TerrainDef>>();
-        struct Link { public Vector2 a, b; public float width; public RiverDef river; public RoadDef road; }
+        struct Link { public int lo, hi; public Vector2 a, b; public float width; public RiverDef river; public RoadDef road; }
 
         public ChunkGenerator(GlobalGrid grid)
         {
@@ -145,25 +145,52 @@ namespace OpenWorld
                 if (!seen.Add(lo + ":" + hi + ":" + (river != null ? "r" : "d"))) return;
                 var a = grid.CellOfTile(lo); var b = grid.CellOfTile(hi);
                 b.x = a.x + Mathf.Repeat(b.x - a.x + grid.CircumferenceCells / 2f, grid.CircumferenceCells) - grid.CircumferenceCells / 2f;
-                result.Add(new Link { a = a, b = b, width = width, river = river, road = road });
+                result.Add(new Link { lo = lo, hi = hi, a = a, b = b, width = width, river = river, road = road });
             }
         }
-        float LinkDistance(Link link, int x, int z)
+        static readonly List<Link> emptyLinks = new List<Link>();
+        List<Link> ChunkLinks(int canonicalX, int cz)
         {
-            float px = link.a.x + Mathf.Repeat(x - link.a.x + grid.CircumferenceCells / 2f, grid.CircumferenceCells) - grid.CircumferenceCells / 2f;
-            Vector2 point = new Vector2(px, z), delta = link.b - link.a;
-            float t = Mathf.Clamp01(Vector2.Dot(point - link.a, delta) / Math.Max(1, delta.sqrMagnitude));
+            int x0 = canonicalX * GlobalGrid.ChunkSize, z0 = cz * GlobalGrid.ChunkSize;
+            float midX = x0 + (GlobalGrid.ChunkSize - 1) * 0.5f, c = grid.CircumferenceCells, halfC = c * 0.5f;
+            var tiles = new HashSet<int>();
+            var seen = new HashSet<(int lo, int hi, bool river)>();
+            List<Link> result = null;
+            for (int dz = 0; dz <= 2; dz++)
+                for (int dx = 0; dx <= 2; dx++)
+                {
+                    int sx = x0 + (dx == 0 ? 0 : dx == 1 ? 25 : 49);
+                    int sz = z0 + (dz == 0 ? 0 : dz == 1 ? 25 : 49);
+                    int tile = grid.TileAtCell(sx, sz);
+                    if (!tiles.Add(tile)) continue;
+                    foreach (var link in LinksAt(tile))
+                    {
+                        if (!seen.Add((link.lo, link.hi, link.river != null))) continue;
+                        float ax = midX + Mathf.Repeat(link.a.x - midX + halfC, c) - halfC;
+                        float bx = ax + (link.b.x - link.a.x);
+                        float margin = (link.river != null ? link.width * 0.5f + 3f : link.width * 0.5f) + 0.5f;
+                        if (Math.Max(ax, bx) + margin < x0 || Math.Min(ax, bx) - margin > x0 + 49) continue;
+                        if (Math.Max(link.a.y, link.b.y) + margin < z0 || Math.Min(link.a.y, link.b.y) - margin > z0 + 49) continue;
+                        (result ??= new List<Link>()).Add(new Link { lo = link.lo, hi = link.hi, a = new Vector2(ax, link.a.y), b = new Vector2(bx, link.b.y), width = link.width, river = link.river, road = link.road });
+                    }
+                }
+            return result ?? emptyLinks;
+        }
+        static float SegmentDistance(Link link, int x, int z)
+        {
+            Vector2 point = new Vector2(x, z), delta = link.b - link.a;
+            float t = Mathf.Clamp01(Vector2.Dot(point - link.a, delta) / Math.Max(1f, delta.sqrMagnitude));
             return Vector2.Distance(point, link.a + t * delta);
         }
 
         // Tile borders are straight Voronoi edges: a smooth three-octave warp makes them meander.
         // Per-cell dither would checker the two tiles' rock types and patches along the border.
-        Vector2 Warped(int x, int z) => new Vector2(
+        internal Vector2 Warped(int x, int z) => new Vector2(
             x + (Noise(x, z, 80, 30) - 0.5f) * 110 + (Noise(x, z, 27, 32) - 0.5f) * 36 + (Noise(x, z, 8, 34) - 0.5f) * 10,
             z + (Noise(x, z, 80, 31) - 0.5f) * 110 + (Noise(x, z, 27, 33) - 0.5f) * 36 + (Noise(x, z, 8, 35) - 0.5f) * 10);
         const float PatchFadeCells = 30;
 
-        TerrainDef TerrainAt(int x, int z, Vector2 at, int tile, ThingDef rock, float elevation, out bool clearRock, float? suppliedFertility = null)
+        TerrainDef TerrainAt(int x, int z, Vector2 at, int tile, ThingDef rock, float elevation, List<Link> chunkLinks, out bool clearRock, float? suppliedFertility = null)
         {
             var data = Find.WorldGrid[tile]; var biome = data.PrimaryBiome;
             // Patches (swamp water, marsh) fade out towards a tile of another biome, which lacks them, instead of being cut off.
@@ -204,23 +231,44 @@ namespace OpenWorld
                 else if (data.swampiness > 0.3f && Noise(x, z, 38, 77) < data.swampiness * 0.25f)
                     terrain = biome.mudTerrain ?? terrain;
             }
-            foreach (var link in LinksAt(tile))
+            if (chunkLinks.Count > 0)
             {
-                float distance = LinkDistance(link, x, z);
-                if (link.river != null)
+                // Resolve river water across all links before riverbanks and roads so one segment's bank cannot bridge another's water.
+                bool riverWater = false, riverBank = false;
+                for (int i = 0; i < chunkLinks.Count; i++)
                 {
-                    float half = link.width / 2f;
-                    if (distance < half) { terrain = biome.waterMovingShallowTerrain ?? TerrainDefOf.WaterMovingShallow; clearRock = true; }
-                    else if (distance < half + 3) { terrain = biome.riverbankTerrain ?? TerrainDefOf.Sand; clearRock = true; }
+                    var link = chunkLinks[i];
+                    if (link.river == null) continue;
+                    float distance = SegmentDistance(link, x, z);
+                    float half = link.width * 0.5f;
+                    if (distance < half) { riverWater = true; break; }
+                    if (distance < half + 3f) riverBank = true;
                 }
-                else if (distance < link.width / 2 && !data.WaterCovered)
+                if (riverWater)
                 {
-                    foreach (var step in link.road.roadGenSteps ?? new List<RoadDefGenStep>())
-                        if (step is RoadDefGenStep_Place place && place.place is TerrainDef roadTerrain &&
-                            (roadTerrain.bridge ? terrain.IsWater : !terrain.IsWater && !terrain.bridge) &&
-                            (step.chancePerPositionCurve == null || RandomAt(x, z, 88) < step.chancePerPositionCurve.Evaluate(distance)))
-                            terrain = roadTerrain;
+                    terrain = biome.waterMovingShallowTerrain ?? TerrainDefOf.WaterMovingShallow;
                     clearRock = true;
+                }
+                else if (riverBank && !data.WaterCovered && !terrain.IsWater)
+                {
+                    terrain = biome.riverbankTerrain ?? TerrainDefOf.Sand;
+                    clearRock = true;
+                }
+                if (!data.WaterCovered)
+                {
+                    for (int i = 0; i < chunkLinks.Count; i++)
+                    {
+                        var link = chunkLinks[i];
+                        if (link.road == null) continue;
+                        float distance = SegmentDistance(link, x, z);
+                        if (distance >= link.width * 0.5f) continue;
+                        foreach (var step in link.road.roadGenSteps ?? new List<RoadDefGenStep>())
+                            if (step is RoadDefGenStep_Place place && place.place is TerrainDef roadTerrain &&
+                                (roadTerrain.bridge ? terrain.IsWater : !terrain.IsWater && !terrain.bridge) &&
+                                (step.chancePerPositionCurve == null || RandomAt(x, z, 88) < step.chancePerPositionCurve.Evaluate(distance)))
+                                terrain = roadTerrain;
+                        clearRock = true;
+                    }
                 }
             }
             return terrain;
@@ -279,6 +327,8 @@ namespace OpenWorld
             var rg = map.roofGrid; var sg = map.snowGrid; var rd = map.regionDirtyer;
             bool fastDirty = false;
             int processed = 0;
+            bool polar = grid.IsPolar(cz);
+            var chunkLinks = !landmarkThings && !polar ? ChunkLinks(canonicalX, cz) : emptyLinks;
             var plants = new List<(IntVec3 cell, Plant plant)>();
             Rand.PushState(seed);
             try
@@ -306,9 +356,9 @@ namespace OpenWorld
                     var rock = RockAt(tile, x, z);
                     bool cavern = !landmarkTerrain && !landmarkThings && IsCavern(biome);
                     float elevation = landmarkTerrain ? MapGenerator.Elevation[cell] : cavern ? CavernElevation(x, z) : Elevation(x, z);
-                    bool polar = grid.IsPolar(cz), clearRock;
+                    bool clearRock;
                     bool settlement = clearing.HasValue && clearing.Value.Contains(cell);
-                    TerrainDef terrain = TerrainAt(x, z, at, tile, rock, elevation, out clearRock, landmarkTerrain ? MapGenerator.Fertility[cell] : null);
+                    TerrainDef terrain = TerrainAt(x, z, at, tile, rock, elevation, chunkLinks, out clearRock, landmarkTerrain ? MapGenerator.Fertility[cell] : null);
                     if (polar) terrain = TerrainDefOf.Ice;
                     if (collectAllowed)
                     {
