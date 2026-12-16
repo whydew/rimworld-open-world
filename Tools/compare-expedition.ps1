@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$After,
     [string]$Before,
-    [double]$MaxExcessMsPer10kTicks = -1
+    [double]$MaxExcessMsPer10kTicks = -1,
+    [switch]$RequireCleanMachine
 )
 $ErrorActionPreference = 'Stop'
 
@@ -14,12 +15,12 @@ function Read-Expedition([string]$Directory) {
         !($lines -match '\[OWTEST\] DONE mode=expedition .* failed=0 errors=0$')) {
         throw "Incomplete or failed expedition in $Directory"
     }
-    $result = @{ metrics = [ordered]@{} }
+    $result = @{ metrics = [ordered]@{}; machineClean = $true; memoryGateInfo = $null }
     $stalls = @{}
     $worst = 0.0
     $excess = 0.0
     foreach ($line in $lines) {
-        if ($line -match 'INFO: expedition stall from=(\d+) to=(\d+) ms=([\d.]+) phase=(\w+) view=(\w+) tick=\d+ ticks=\d+ windows=\d+ ops=([^ ]+) allocatedBytes=-?\d+ gcPauseMs=[\d.]+ gen2=\d+ simulationMs=[\d.]+ mapMs=[\d.]+ loadingMs=[\d.]+$') {
+        if ($line -match 'INFO: expedition stall from=(\d+) to=(\d+) ms=([\d.]+) phase=(\w+) view=(\w+) tick=\d+ ticks=\d+ windows=\d+ ops=([^ ]+) allocatedBytes=-?\d+ gcPauseMs=[\d.]+ gen2=\d+ simulationMs=[\d.]+ mapMs=[\d.]+ loadingMs=[\d.]+(?: gen2PauseMs=[\d.]+)?$') {
             $frame = [int]$Matches[2]
             $duration = [double]$Matches[3]
             if ($frame -le [int]$Matches[1] -or $stalls.ContainsKey($frame) -or $duration -lt 300) {
@@ -53,6 +54,14 @@ function Read-Expedition([string]$Directory) {
             $result.metrics['all.mined'] = [int]$Matches[1]
             $result.metrics['all.peakWindows'] = [int]$Matches[2]
             $result.metrics['all.resumes'] = [int]$Matches[3]
+        }
+        if ($line -match 'INFO: expedition machineMemory (.*)$') {
+            $result.machineMemory = $Matches[1]
+            if ($Matches[1] -match 'highExternalLoad=True') { $result.machineClean = $false }
+        }
+        if ($line -match 'INFO: expedition memoryGate (.*)$') {
+            $result.memoryGateInfo = $Matches[1]
+            if ($Matches[1] -match 'clean=False') { $result.machineClean = $false }
         }
         if ($line -match 'INFO: expedition (?:metrics|smoothness|cost) scope=(\w+) (.*)$') {
             $scope = $Matches[1]
@@ -94,8 +103,20 @@ function Read-Expedition([string]$Directory) {
 }
 
 $current = Read-Expedition $After
+if (!$current.machineClean) {
+    $memDetail = if ($current.memoryGateInfo) { $current.memoryGateInfo } else { $current.machineMemory }
+    $msg = "Expedition run in $After flagged for high external machine memory load ($memDetail)"
+    if ($RequireCleanMachine) { throw $msg }
+    Write-Warning $msg
+}
 if ($Before) {
     $previous = Read-Expedition $Before
+    if (!$previous.machineClean) {
+        $memDetail = if ($previous.memoryGateInfo) { $previous.memoryGateInfo } else { $previous.machineMemory }
+        $msg = "Baseline expedition run in $Before flagged for high external machine memory load ($memDetail)"
+        if ($RequireCleanMachine) { throw $msg }
+        Write-Warning $msg
+    }
     if ($previous.normal -ne $current.normal) { throw 'Normal probe setting differs between runs' }
     if ($previous.route -cne $current.route -or $previous.structures -ne $current.structures -or
         $previous.workload -ne $current.workload) {

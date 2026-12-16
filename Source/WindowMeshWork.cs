@@ -20,7 +20,7 @@ namespace OpenWorld
         // draws the changed section and clears its dirty flags before unload.
         internal static Dictionary<Section, bool> PreparedImages;
         static int budgetFrame = -1, regenerated, deferred, totalGen2;
-        static double frameMs, netFrameMs, worstFrameMs, worstNetFrameMs, worstSectionMs, totalGcMs;
+        static double frameMs, netFrameMs, worstFrameMs, worstNetFrameMs, worstSectionMs, totalGcMs, totalGen2Ms;
         static void Frame()
         {
             if (budgetFrame == Time.frameCount) return;
@@ -41,22 +41,23 @@ namespace OpenWorld
         static void End(TimingSample state)
         {
             if (state.Started == 0) return;
-            state.Stop(out double ms, out double netMs, out double gcMs, out int gen2);
+            state.Stop(out double ms, out double netMs, out double gcMs, out double gen2Ms, out int gen2);
             frameMs += ms; netFrameMs += netMs; regenerated++;
             worstSectionMs = Math.Max(worstSectionMs, ms);
             worstFrameMs = Math.Max(worstFrameMs, frameMs);
             worstNetFrameMs = Math.Max(worstNetFrameMs, netFrameMs);
-            if (gen2 > 0) { totalGen2 += gen2; totalGcMs += gcMs; }
+            totalGcMs += gcMs;
+            if (gen2 > 0) { totalGen2 += gen2; totalGen2Ms += gen2Ms; }
         }
         public static void ReportBudget()
         {
-            Log.Message($"[OWTEST] perf meshBudget sections={regenerated} deferred={deferred} worstFrameMs={worstFrameMs:F1} worstNetFrameMs={worstNetFrameMs:F1} worstSectionMs={worstSectionMs:F1} gcPauseMs={totalGcMs:F1} gen2={totalGen2}");
+            Log.Message($"[OWTEST] perf meshBudget sections={regenerated} deferred={deferred} worstFrameMs={worstFrameMs:F1} worstNetFrameMs={worstNetFrameMs:F1} worstSectionMs={worstSectionMs:F1} gen2={totalGen2} gen2PauseMs={totalGen2Ms:F1} gcPauseMs={totalGcMs:F1}");
             if (SelfTest.Enabled)
             {
-                string detail = worstFrameMs > worstNetFrameMs + 0.1 ? $" (wall {worstFrameMs:F1} ms, gen2 {totalGen2}, gc {totalGcMs:F1} ms)" : "";
+                string detail = worstFrameMs > worstNetFrameMs + 0.1 || totalGcMs > 0.1 ? $" (wall {worstFrameMs:F1} ms, gen2 {totalGen2}, gen2Pause {totalGen2Ms:F1} ms, gc {totalGcMs:F1} ms)" : "";
                 SelfTest.CheckTiming(worstNetFrameMs <= 351, $"loading: section regeneration worst frame {worstNetFrameMs:F1} ms <= 351 ms{detail}");
             }
-            regenerated = deferred = totalGen2 = 0; worstFrameMs = worstNetFrameMs = worstSectionMs = totalGcMs = 0;
+            regenerated = deferred = totalGen2 = 0; worstFrameMs = worstNetFrameMs = worstSectionMs = totalGcMs = totalGen2Ms = 0;
         }
         // Both paths regenerate visible meshes: TryUpdate during MapUpdate, and dirty layers
         // during DrawSection (including wrap ghosts). Keep one budget across all maps and passes.

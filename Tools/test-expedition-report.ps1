@@ -48,6 +48,11 @@ try {
     $probe = Write-Fixture probe (@($all,$total,$gap,$merge) + $normal)
     Assert-Rejected 'Normal probe setting' { & $reader -Before $valid -After $probe }
     Assert-Rejected 'Incomplete normal probe' { & $reader -After (Write-Fixture partial @($all,$normal[0])) }
+    $gen2Stall = "[OWTEST] INFO: expedition stall from=9 to=10 ms=500.0000 phase=return view=home tick=10 ticks=1 windows=1 ops=recycle $tail gen2PauseMs=180.00"
+    $withGen2Pause = Write-Fixture gen2pause @($all.Replace('900.00 over300=2','500.00 over300=1'),$total.Replace('700','200').Replace('350','100'),$gen2Stall,'[OWTEST] INFO: expedition memoryGate clean=True externalMB=4000.0 peakLoadMB=14000.0 thresholdMB=28674.9 highLoadGen2=0')
+    & $reader -After $withGen2Pause -RequireCleanMachine | Out-Null
+    $dirtyMachine = Write-Fixture dirtymachine @($all,$total,$gap,$merge,'[OWTEST] INFO: expedition memoryGate clean=False externalMB=21000.0 peakLoadMB=29000.0 thresholdMB=28674.9 highLoadGen2=1')
+    Assert-Rejected 'high external machine memory load' { & $reader -After $dirtyMachine -RequireCleanMachine }
     Write-Output 'Expedition report checks passed'
 } finally {
     $parent = (Resolve-Path "$PSScriptRoot/../maintenance").Path

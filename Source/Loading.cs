@@ -21,25 +21,42 @@ namespace OpenWorld
         public readonly long Started;
         readonly TimeSpan pauseBefore;
         readonly int gen2Before;
+        readonly long fbIndexBefore;
+        readonly long bgIndexBefore;
         readonly double cpuBefore;
 
-        TimingSample(long started, TimeSpan pauseBefore, int gen2Before, double cpuBefore)
+        TimingSample(long started, TimeSpan pauseBefore, int gen2Before, long fbIndexBefore, long bgIndexBefore, double cpuBefore)
         {
-            Started = started; this.pauseBefore = pauseBefore; this.gen2Before = gen2Before; this.cpuBefore = cpuBefore;
+            Started = started; this.pauseBefore = pauseBefore; this.gen2Before = gen2Before;
+            this.fbIndexBefore = fbIndexBefore; this.bgIndexBefore = bgIndexBefore; this.cpuBefore = cpuBefore;
         }
 
         public static TimingSample Start() => new TimingSample(
             Stopwatch.GetTimestamp(),
             GC.GetTotalPauseDuration(),
             GC.CollectionCount(2),
+            GC.GetGCMemoryInfo(GCKind.FullBlocking).Index,
+            GC.GetGCMemoryInfo(GCKind.Background).Index,
             SelfTest.Enabled ? ThreadCpuMs() : -1);
 
-        public void Stop(out double wallMs, out double workMs, out double gcMs, out int gen2)
+        public void Stop(out double wallMs, out double workMs, out double gcMs, out double gen2Ms, out int gen2)
         {
             wallMs = Stopwatch.GetElapsedTime(Started).TotalMilliseconds;
             gcMs = (GC.GetTotalPauseDuration() - pauseBefore).TotalMilliseconds;
             gen2 = GC.CollectionCount(2) - gen2Before;
-            double netMs = gen2 > 0 ? Math.Max(0, wallMs - gcMs) : wallMs;
+            gen2Ms = 0;
+            if (gen2 > 0)
+            {
+                var fb = GC.GetGCMemoryInfo(GCKind.FullBlocking);
+                if (fb.Index > fbIndexBefore && fb.Generation == 2)
+                    foreach (var d in fb.PauseDurations) gen2Ms += d.TotalMilliseconds;
+                var bg = GC.GetGCMemoryInfo(GCKind.Background);
+                if (bg.Index > bgIndexBefore && bg.Generation == 2)
+                    foreach (var d in bg.PauseDurations) gen2Ms += d.TotalMilliseconds;
+                gen2Ms = Math.Min(gcMs, gen2Ms);
+            }
+            // Subtract only Gen2 pauses so Gen0/Gen1 allocations remain attributed to the step.
+            double netMs = gen2 > 0 ? Math.Max(0, wallMs - gen2Ms) : wallMs;
             // GetTotalPauseDuration omits time spent waiting on a concurrent background GC or OS paging;
             // when a step/section exceeds the budget, cross-check thread CPU time so only real CPU
             // or main-thread Gen0/1 GC work fails the check.
@@ -48,7 +65,7 @@ namespace OpenWorld
                 double cpuAfter = ThreadCpuMs();
                 if (cpuAfter >= cpuBefore)
                 {
-                    double netCpuMs = Math.Max(0, (cpuAfter - cpuBefore) - (gen2 > 0 ? gcMs : 0));
+                    double netCpuMs = Math.Max(0, (cpuAfter - cpuBefore) - (gen2 > 0 ? gen2Ms : 0));
                     workMs = Math.Min(netMs, netCpuMs);
                     return;
                 }
@@ -69,7 +86,7 @@ namespace OpenWorld
             public Action<int, double> Finished;
             public readonly Stopwatch Wall = Stopwatch.StartNew();
             public int Count, Frames, LastFrame = -1, Gen2;
-            public double Worst, WorstNet, Total, GcPauseMs;
+            public double Worst, WorstNet, Total, GcPauseMs, Gen2PauseMs;
         }
         readonly Queue<Job> jobs = new Queue<Job>();
         static Loading Instance => Current.Game?.GetComponent<Loading>();
@@ -91,10 +108,11 @@ namespace OpenWorld
             PerfProbe.Hitch(job.Op);
             var sample = TimingSample.Start();
             bool more = job.Steps.MoveNext();
-            sample.Stop(out double ms, out double netMs, out double gcMs, out int g2);
+            sample.Stop(out double ms, out double netMs, out double gcMs, out double gen2Ms, out int g2);
             job.Worst = Math.Max(job.Worst, ms); job.WorstNet = Math.Max(job.WorstNet, netMs); job.Total += ms;
-            if (g2 > 0) { job.Gen2 += g2; job.GcPauseMs += gcMs; }
-            if (ms > 100) Log.Message($"[OWTEST] perf slowstep op={job.Op} step={job.Count} ms={ms:F1}");
+            job.GcPauseMs += gcMs;
+            if (g2 > 0) { job.Gen2 += g2; job.Gen2PauseMs += gen2Ms; }
+            if (ms > 100) Log.Message($"[OWTEST] perf slowstep op={job.Op} step={job.Count} ms={ms:F1} netMs={netMs:F1} gen2={g2} gen2PauseMs={gen2Ms:F1} gcPauseMs={gcMs:F1}");
             if (more) job.Count++;
             else
             {
@@ -102,16 +120,18 @@ namespace OpenWorld
                 // Completion callbacks carry self-test hooks; that frame is script work, not a loading hitch.
                 if (SelfTest.Enabled) PerfProbe.ScriptWorkThisFrame();
                 job.Finished?.Invoke(job.Count, job.WorstNet);
-                if (job.Op != "recycle") Log.Message($"[OWTEST] perf {job.Op} ms={job.Total:F1} steps={job.Count} worstStepMs={job.Worst:F1}");
+                if (job.Op != "recycle") Log.Message($"[OWTEST] perf {job.Op} ms={job.Total:F1} steps={job.Count} worstStepMs={job.Worst:F1} worstNetMs={job.WorstNet:F1} gen2={job.Gen2} gen2PauseMs={job.Gen2PauseMs:F1} gcPauseMs={job.GcPauseMs:F1}");
                 if (SelfTest.Enabled)
                 {
                     WindowMeshes.ReportBudget();
-                    string detail = job.Worst > job.WorstNet + 0.1 ? $" (wall {job.Worst:F1} ms, gen2 {job.Gen2}, gc {job.GcPauseMs:F1} ms)" : "";
+                    string detail = job.Worst > job.WorstNet + 0.1 || job.GcPauseMs > 0.1 ? $" (wall {job.Worst:F1} ms, gen2 {job.Gen2}, gen2Pause {job.Gen2PauseMs:F1} ms, gc {job.GcPauseMs:F1} ms)" : "";
                     SelfTest.CheckTiming(job.WorstNet <= 351, $"loading: {job.Op} worst step {job.WorstNet:F1} ms <= 351 ms{detail}");
+                    var ownSample = ExpeditionMetrics.StartSample();
                     string errors = Windows.CheckOwnership();
+                    ownSample?.EndCheckOwnership();
                     SelfTest.Check(errors.Length == 0, $"loading: {job.Op} ownership " + (errors.Length == 0 ? "OK" : errors));
                 }
-                Log.Message($"[OWTEST] perf job op={job.Op} steps={job.Count} frames={job.Frames} wallMs={job.Wall.Elapsed.TotalMilliseconds:F1} worstStepMs={job.Worst:F1}");
+                Log.Message($"[OWTEST] perf job op={job.Op} steps={job.Count} frames={job.Frames} wallMs={job.Wall.Elapsed.TotalMilliseconds:F1} worstStepMs={job.Worst:F1} worstNetMs={job.WorstNet:F1} gen2={job.Gen2} gen2PauseMs={job.Gen2PauseMs:F1} gcPauseMs={job.GcPauseMs:F1}");
             }
             return more && job.Steps.Current;
         }
