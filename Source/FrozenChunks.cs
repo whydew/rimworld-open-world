@@ -35,6 +35,8 @@ namespace OpenWorld
             AccessTools.FieldRefAccess<MapDrawer, Section[,]>("sections");
         static readonly AccessTools.FieldRef<CellRect> lastViewRect =
             AccessTools.StaticFieldRefAccess<CellRect>(AccessTools.Field(typeof(CameraDriver), "lastViewRect"));
+        static readonly AccessTools.FieldRef<int> lastViewRectGetFrame =
+            AccessTools.StaticFieldRefAccess<int>(AccessTools.Field(typeof(CameraDriver), "lastViewRectGetFrame"));
         static readonly FieldInfo immediateCaptureField =
             AccessTools.Field(typeof(Graphics), "ImmediateCapture");
 
@@ -172,6 +174,11 @@ namespace OpenWorld
             int maxSZ = Math.Clamp(captureRect.maxZ / Section.Size, 0, height - 1);
 
             var realView = lastViewRect();
+            int frameNow = Time.frameCount;
+            int getFrameBefore = lastViewRectGetFrame();
+            var meter = ExpeditionMetrics.Active;
+            bool diag = meter != null && meter.ShouldLogFrozenCull(getFrameBefore == frameNow, map.dynamicDrawManager.DrawThings.Count);
+            if (diag) meter.BeginFrozenCullDiagnostic(captureRect, realView, frameNow, getFrameBefore);
             bool prevCapturing = CylinderRender.CapturingChunk;
             CylinderRender.CapturingChunk = true;
             lastViewRect() = captureRect.ExpandedBy(1);
@@ -181,21 +188,29 @@ namespace OpenWorld
                 PlantFallColors.SetFallShaderGlobals(map);
                 map.waterInfo.SetTextures();
 
+                var trySample = ExpeditionMetrics.StartSample();
                 for (int sx = minSX; sx <= maxSX; sx++)
                     for (int sz = minSZ; sz <= maxSZ; sz++)
                         if (sections[sx, sz] != null && sections[sx, sz].dirtyFlags != 0)
                             sections[sx, sz].TryUpdate(captureRect);
+                trySample?.End("frozenTryUpdate", false);
 
                 using (Waylith.Rendering.MeshDrawSubmission.BeginCapture(captureList))
                 {
+                    var secSample = ExpeditionMetrics.StartSample();
                     for (int sx = minSX; sx <= maxSX; sx++)
                         for (int sz = minSZ; sz <= maxSZ; sz++)
                             sections[sx, sz]?.DrawSection();
+                    secSample?.End("frozenDrawSection", false);
+
+                    var dynSample = ExpeditionMetrics.BeginFrozenDrawDynamic();
                     map.dynamicDrawManager.DrawDynamicThings();
+                    dynSample?.EndFrozenDrawDynamic();
                 }
             }
             finally
             {
+                if (diag) meter.FinishFrozenCullDiagnostic(map.dynamicDrawManager.DrawThings.Count);
                 lastViewRect() = realView;
                 CylinderRender.CapturingChunk = prevCapturing;
             }

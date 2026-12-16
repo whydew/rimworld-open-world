@@ -58,4 +58,3 @@ For a separate normal-speed experiment, run the same command with `-NormalProbe`
 The expedition checks that the trade dialog opens on the negotiator's map before the camera script resumes. A queued planet render before the purchase fails that check. The normal probe also opens the planet manually after travel. Its opening time includes five frames and any intervening long event.
 
 Search for `expedition location count` to see the actual ticks and timings of location generation checks. Their schedule depends on the planet layer's hash. After travel, `expedition locations layer=` compares occupied-tile counts with full scans for generated locations and a representative object definition on each populated layer. The full scans run outside the travel timer.
->>>>>>> 9a8f66b (Optimize trade arrival, location counts, autosave and frozen chunk rendering)
