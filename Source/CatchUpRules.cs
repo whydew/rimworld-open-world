@@ -28,8 +28,9 @@ namespace OpenWorld
             return total > 0 ? (rain / total, snow / total) : (0f, 0f);
         }
 
-        static void ApplySnow(Map map, ChunkSnapshot snapshot, float[] temperatures, float[] snowRates, int elapsed)
+        static bool ApplySnow(Map map, ChunkSnapshot snapshot, float[] temperatures, float[] snowRates, int elapsed)
         {
+            bool changed = false;
             // Vanilla's spatial noise uses a random map seed; use a chunk seed so slot reuse cannot change the result.
             var noise = new Perlin(.03999999910593033, 2, .5, 5,
                 Gen.HashCombineInt(Gen.HashCombineInt(snapshot.X, snapshot.Z), snapshot.UnloadTick), QualityMode.Medium);
@@ -39,15 +40,17 @@ namespace OpenWorld
                 if (c.Roofed(map)) continue;
                 var edifice = c.GetEdifice(map);
                 if (!c.GetTerrain(map).holdSnowOrSand || (edifice != null && !SnowGrid.CanCoexistWithSnow(edifice.def))) continue;
-                float depth = map.snowGrid.GetDepth(c), noiseFactor = Mathf.Max(.5f, (noise.GetValue(c) + 1) * .5f);
+                float startDepth = map.snowGrid.GetDepth(c), depth = startDepth, noiseFactor = Mathf.Max(.5f, (noise.GetValue(c) + 1) * .5f);
                 for (int i = 0; i < temperatures.Length; i++)
                 {
                     float temp = temperatures[i];
                     float melt = temp < 0 ? 0 : temp < 10 ? temp * temp * .0058f * .1f : temp * .0058f;
                     depth = Mathf.Clamp01(depth + checks * ((snowRates[i] > .001f ? .046f * snowRates[i] * noiseFactor : 0) - melt));
                 }
+                if (depth != startDepth) changed = true;
                 map.snowGrid.SetDepth(c, depth);
             }
+            return changed;
         }
 
         static int Regrow(Map map, ChunkSnapshot snapshot, int elapsed)

@@ -111,6 +111,8 @@ namespace OpenWorld
                     }
                 }
                 w.SetOwned(c.x, c.z, true); w.Pending.Remove(slot);
+                if (snapshot != null) w.SetSlotRestoredClean(c.x, c.z, !CatchUp.LastChangedVisuals);
+                else w.SetSlotVersionDirty(c.x, c.z);
                 if (settlement) w.Pending.Add(slot);
                 timer.Restart(); w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                 if (info != null) info.RegionsMs += timer.Elapsed.TotalMilliseconds;
@@ -197,6 +199,8 @@ namespace OpenWorld
                     }
                     w.SetOwned(c.x, c.z, true);
                     w.Pending.Remove(slot);
+                    if (snapshot != null) w.SetSlotRestoredClean(c.x, c.z, !CatchUp.LastChangedVisuals);
+                    else w.SetSlotVersionDirty(c.x, c.z);
                     if (settlement) { w.Pending.Add(slot); settlements.Add((c, slot, rect)); }
                     else revealed.Add(c);
                     if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }

@@ -98,6 +98,7 @@ namespace OpenWorld
         public static void Draw(Window w)
         {
             if (w == null || !w.Initialized || w.Building || !WorldRendererUtility.DrawingMap) return;
+            FrozenChunks.DrainCompleted();
             EnsureAssets();
 
             CylinderRender.GetActiveBase(w, out int baseX, out int baseZ);

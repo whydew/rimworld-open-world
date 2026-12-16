@@ -14,13 +14,16 @@ namespace OpenWorld
 {
     public sealed class FrozenTile : IExposable
     {
+        public const int CurrentFormatVersion = 1;
         public int X, Z;
         public byte[] Jpg;
+        public int FormatVersion;
         public void ExposeData()
         {
             Scribe_Values.Look(ref X, "x");
             Scribe_Values.Look(ref Z, "z");
             SnapshotSave.Bytes(ref Jpg, "jpg", alreadyCompressed: true);
+            Scribe_Values.Look(ref FormatVersion, "format", 0);
         }
     }
 
@@ -51,7 +54,7 @@ namespace OpenWorld
             frozenLookup = new Dictionary<(int x, int z), int>(FrozenTiles.Count);
             for (int i = 0; i < FrozenTiles.Count; i++) frozenLookup[(FrozenTiles[i].X, FrozenTiles[i].Z)] = i;
         }
-        public void PutFrozen(int x, int z, byte[] jpg)
+        public void PutFrozen(int x, int z, byte[] jpg, int formatVersion = 0)
         {
             if (jpg == null || jpg.Length == 0) return;
             int cx = CanonicalX(x);
@@ -60,12 +63,25 @@ namespace OpenWorld
             {
                 ExpeditionMetrics.Active?.ReplacingImage(FrozenTiles[idx].Jpg, jpg);
                 FrozenTiles[idx].Jpg = jpg;
+                FrozenTiles[idx].FormatVersion = formatVersion;
             }
             else
             {
                 frozenLookup[(cx, z)] = FrozenTiles.Count;
-                FrozenTiles.Add(new FrozenTile { X = cx, Z = z, Jpg = jpg });
+                FrozenTiles.Add(new FrozenTile { X = cx, Z = z, Jpg = jpg, FormatVersion = formatVersion });
             }
+        }
+        public bool TryGetFrozenTile(int x, int z, out FrozenTile tile)
+        {
+            int cx = CanonicalX(x);
+            EnsureFrozenLookup();
+            if (frozenLookup.TryGetValue((cx, z), out int idx))
+            {
+                tile = FrozenTiles[idx];
+                return tile.Jpg != null && tile.Jpg.Length > 0;
+            }
+            tile = null;
+            return false;
         }
         public bool TryGetFrozen(int x, int z, out byte[] jpg)
         {
@@ -131,6 +147,7 @@ namespace OpenWorld
         }
         public override void ExposeData()
         {
+            if (Scribe.mode == LoadSaveMode.Saving) FrozenChunks.FlushPending();
             Scribe_Collections.Look(ref Snapshots, "openWorldChunks", LookMode.Deep);
             Scribe_Collections.Look(ref Sites, "chunkSites", LookMode.Deep);
             Scribe_Collections.Look(ref BuiltLandmarks, "builtLandmarks", LookMode.Value);

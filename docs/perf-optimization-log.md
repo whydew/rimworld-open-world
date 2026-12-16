@@ -52,3 +52,14 @@
   - Functional `-NoPerf` suite: `chunks` (`541/0/0`), `catchup` (`186/0/0`), `windows` (`148/0/0`), `recycle` (`178/0/0`), `travel` (`97/0/0`), all `clean=True`.
   - Release `expedition` (`maintenance/2026-12-15/step3-bulk-rock/after` vs `step2a-sim-fixes/after`): `521/0/0` (`clean=True`, `externalMB=16595.2`, `peakLoadMB=25488.8`, `highExternalLoad=False`).
   - Deltas: `all.tps=176.47` (`+6.76%`), `all.wallMsPerTick=5.667` (`-6.33%`), `all.allocatedMBPer10kTicks=1925.21` (`-15.12%`), `all.p95Ms=81.63` (`-3.56%`), `all.p99Ms=103.68` (`-2.03%`), `all.peakManagedMB=5076.7` (`-259.8 MB`), `post.saveS=1.30 s` (`-42.48%`), `perChunkMB=0.140` (`573` snapshots = `80.0 MB`).
+
+## PR 5 — Step 4: `FrozenChunks` Overhaul (`t3/perf-step4-frozen-chunks`)
+- `Source/FrozenChunks.cs`, `Source/Window.cs`, `Source/WindowJobs.cs`, `Source/Windows.cs`, `Source/CatchUp.cs`, `Source/CatchUpRules.cs`, `Source/BorderFogDrawer.cs`:
+  - Added `ContentVersioningEnabled` toggle: tracks per-slot `slotContentVersions` (bumped on `MapDrawer.MapMeshDirty`, preserved across clean restores/handovers when `CatchUp.LastChangedVisuals == false`) and skips recapturing unchanged chunks (`598` captures vs `703`; `frozenImages replaced=100` vs `146`).
+  - Added `FrozenTile.FormatVersion` (`CurrentFormatVersion = 1`) + `PreGreyEnabled` toggle: applies AoE2 fog greying directly in RGBA bytes before JPEG encoding (`FormatVersion = 1`) while preserving `ApplyGreyOvertone` decode for legacy saves (`FormatVersion = 0`).
+  - Added `PoolTexturesEnabled` toggle: pools `Texture2D`, `Material`, and `1 MB` RGBA pixel buffers across `InvalidateTile` and LRU evictions.
+  - Added `AsyncEncodeEnabled` toggle: offloads greying + `stb.dll` (`stbi_write_jpg_to_func`) JPEG encoding onto a single dedicated background worker thread behind monotonic chunk version stamps, draining on the main thread in `GetMaterial`/`BorderFogDrawer.Draw` and flushing synchronously before `ChunkStore.ExposeData` (`Scribe.mode == Saving`) and `ClearCache`.
+- Verification:
+  - `chunks` (`541/0/0`), `autosave` on legacy `origin/main` `.rws` (`14/0/0`, `clean=True`), `stream` (`bulk frozen image matches vanilla readback byte for byte` and `private frozen readback uses reusable pixels` passed, 6/6 strips ready `-818` to `-2897 ms` early; pre-existing `no fog frontier or pending slots` 1 failure unchanged).
+  - Release `expedition` (`maintenance/2026-12-15/step4-frozen-chunks/after` vs `step3-bulk-rock/after`): `525/0/0` (`clean=True`, `externalMB=16553.2`, `peakLoadMB=26126.0`, `highExternalLoad=False`).
+  - Deltas: **`frozenJpg=5.13 ms / 0.00 MB`** (down from `2,279.38 ms / 102.86 MB`, `-99.8%`), `frozenRead=271.86 ms` (from `458.89 ms`), `frozenMB=10.4 MB` (from `17.7 MB`), `all.excessMsPer10kTicks=0.000` (`over300=0`, `worstMs=260.20`), `all.allocatedMB=9922.9` (`-487.5 MB`), `all.peakPrivateMB=9971.1`, `post.saveMB=88.36 MB`, `post.hitchWorstFrameMs=248.42` (`-34.5%`).
