@@ -313,7 +313,7 @@ namespace OpenWorld
             var scratch = window.SlotRect(testX, testZ);
             ulong first = generator.InitialHashes[address];
             // Steam geysers can't be destroyed, only despawned.
-            void ClearScratch() { foreach (var t in map.listerThings.AllThings.Where(t => scratch.Contains(t.Position)).ToList()) { if (t.def.destroyable) t.Destroy(DestroyMode.Vanish); else t.DeSpawn(); } }
+            void ClearScratch() { foreach (var c in scratch) foreach (var t in c.GetThingList(map).ToList()) if (t.Spawned && scratch.Contains(t.Position)) { if (t.def.destroyable) t.Destroy(DestroyMode.Vanish); else t.DeSpawn(); } }
             ClearScratch();
             generator.Generate(map, testX, testZ, scratch);
             SelfTest.Check(first == ChunkGenerator.ContentHash(map, scratch), $"gen: deterministic terrain/roof/thing-def+relative-position hash {first:X16}");
@@ -322,6 +322,94 @@ namespace OpenWorld
             generator.Generate(map, testX, grid.LatitudeChunks + 1, scratch);
             SelfTest.Check(scratch.Cells.All(c => c.GetTerrain(map) == TerrainDefOf.Ice && c.GetRoof(map) == RoofDefOf.RoofRockThick &&
                 c.GetEdifice(map)?.def.IsNonResourceNaturalRock == true && !c.Standable(map)), "gen: past-pole chunk is solid rock, thick roof and ice");
+            // River seams: check river junctions and coastal river mouths for unintended landbridges or ocean sandbars.
+            {
+                var worldGrid = Find.WorldGrid;
+                float halfC = grid.CircumferenceCells * 0.5f;
+                int junctions = 0, mouths = 0, seamGaps = 0, mouthBars = 0;
+                string firstGap = null, firstMouthBar = null;
+                float SegDist(int lo, int hi, int gx, int gz)
+                {
+                    var a = grid.CellOfTile(lo); var b = grid.CellOfTile(hi);
+                    b.x = a.x + Mathf.Repeat(b.x - a.x + halfC, grid.CircumferenceCells) - halfC;
+                    float px = a.x + Mathf.Repeat(gx - a.x + halfC, grid.CircumferenceCells) - halfC;
+                    Vector2 point = new Vector2(px, gz), delta = b - a;
+                    float t = Mathf.Clamp01(Vector2.Dot(point - a, delta) / Math.Max(1f, delta.sqrMagnitude));
+                    return Vector2.Distance(point, a + t * delta);
+                }
+                void CheckChunkRiver(int cx, int cz, List<(int lo, int hi, float half)> riverLinks, bool checkOceanBank)
+                {
+                    if (grid.IsPolar(cz) || Settlements.Clearing(cx, cz, scratch).HasValue) return;
+                    ClearScratch();
+                    generator.Generate(map, cx, cz, scratch);
+                    int x0 = GlobalGrid.Mod(cx, grid.CircumferenceChunks) * GlobalGrid.ChunkSize, z0 = cz * GlobalGrid.ChunkSize;
+                    foreach (var c in scratch)
+                    {
+                        int gx = x0 + c.x - scratch.minX, gz = z0 + c.z - scratch.minZ;
+                        bool insideRiver = false;
+                        foreach (var (lo, hi, half) in riverLinks)
+                            if (SegDist(lo, hi, gx, gz) < half - 0.5f) { insideRiver = true; break; }
+                        var terrain = c.GetTerrain(map);
+                        bool isBridge = terrain.bridge || map.terrainGrid.FoundationAt(c)?.bridge == true;
+                        if (insideRiver && (!terrain.IsWater && !isBridge || c.GetEdifice(map) != null))
+                        {
+                            seamGaps++;
+                            firstGap ??= $"({gx},{gz}) in chunk ({cx},{cz}) terrain={terrain.defName} edifice={c.GetEdifice(map)?.def.defName ?? "none"}";
+                        }
+                        if (checkOceanBank && !insideRiver)
+                        {
+                            var at = generator.Warped(gx, gz);
+                            if (worldGrid[grid.TileAtCell(at.x, at.y)].WaterCovered && !terrain.IsWater)
+                            {
+                                mouthBars++;
+                                firstMouthBar ??= $"({gx},{gz}) in chunk ({cx},{cz}) terrain={terrain.defName}";
+                            }
+                        }
+                    }
+                }
+                for (int t = 0; t < worldGrid.TilesCount && (junctions < 2 || mouths < 2); t++)
+                {
+                    var td = worldGrid[t];
+                    if (td.WaterCovered || td.Rivers == null || td.Rivers.Count == 0) continue;
+                    var center = grid.CellOfTile(t);
+                    int tcz = GlobalGrid.FloorDiv(Mathf.FloorToInt(center.y), GlobalGrid.ChunkSize);
+                    if (grid.IsPolar(tcz) || grid.IsPolar(tcz - 1) || grid.IsPolar(tcz + 1)) continue;
+                    if (td.Rivers.Count >= 2 && junctions < 2)
+                    {
+                        junctions++;
+                        var links = td.Rivers.Select(r => (Math.Min(t, r.neighbor.tileId), Math.Max(t, r.neighbor.tileId), r.river.widthOnMap * 0.5f)).ToList();
+                        int minCx = GlobalGrid.FloorDiv(Mathf.FloorToInt(center.x - 20f), GlobalGrid.ChunkSize);
+                        int maxCx = GlobalGrid.FloorDiv(Mathf.FloorToInt(center.x + 20f), GlobalGrid.ChunkSize);
+                        int minCz = GlobalGrid.FloorDiv(Mathf.FloorToInt(center.y - 20f), GlobalGrid.ChunkSize);
+                        int maxCz = GlobalGrid.FloorDiv(Mathf.FloorToInt(center.y + 20f), GlobalGrid.ChunkSize);
+                        for (int cz = minCz; cz <= maxCz; cz++)
+                            for (int cx = minCx; cx <= maxCx; cx++)
+                                CheckChunkRiver(cx, cz, links, false);
+                    }
+                    if (mouths < 2)
+                    {
+                        var mouth = td.Rivers.FirstOrDefault(r => worldGrid[r.neighbor.tileId].WaterCovered);
+                        if (mouth.river != null)
+                        {
+                            mouths++;
+                            int oc = mouth.neighbor.tileId;
+                            var ocCell = grid.CellOfTile(oc);
+                            var mid = new Vector2(center.x + (Mathf.Repeat(ocCell.x - center.x + halfC, grid.CircumferenceCells) - halfC) * 0.5f, (center.y + ocCell.y) * 0.5f);
+                            var links = new List<(int, int, float)> { (Math.Min(t, oc), Math.Max(t, oc), mouth.river.widthOnMap * 0.5f) };
+                            int midCx = GlobalGrid.FloorDiv(Mathf.FloorToInt(mid.x), GlobalGrid.ChunkSize);
+                            int midCz = GlobalGrid.FloorDiv(Mathf.FloorToInt(mid.y), GlobalGrid.ChunkSize);
+                            CheckChunkRiver(midCx, midCz, links, true);
+                            int ocCx = GlobalGrid.FloorDiv(Mathf.FloorToInt(ocCell.x), GlobalGrid.ChunkSize);
+                            int ocCz = GlobalGrid.FloorDiv(Mathf.FloorToInt(ocCell.y), GlobalGrid.ChunkSize);
+                            if (ocCx != midCx || ocCz != midCz)
+                                CheckChunkRiver(ocCx, ocCz, links, true);
+                        }
+                    }
+                }
+                SelfTest.Check(junctions > 0 && mouths > 0, $"gen: sampled {junctions} river junctions and {mouths} river mouths");
+                SelfTest.Check(seamGaps == 0, $"gen: river junctions have no riverbank landbridges across water (gaps={seamGaps} {firstGap})");
+                SelfTest.Check(mouthBars == 0, $"gen: river mouths have no riverbank sandbars on ocean tiles (bars={mouthBars} {firstMouthBar})");
+            }
             ClearScratch();
             generator.Generate(map, testX, testZ, scratch);
 
