@@ -206,7 +206,7 @@ namespace OpenWorld
 
         public int X, Z, UnloadTick;
         public int OriginX, OriginZ, CellCount;
-        List<IntVec3> customCells;
+        internal List<IntVec3> customCells;
         public CellCollection Cells => new CellCollection(this);
         public List<Thing> Things = new List<Thing>();
         public PackedPlant[] PackedPlants;
@@ -769,6 +769,7 @@ namespace OpenWorld
                 if (!set.Contains(t) && !owner[t.Position].HasPacked(t) && !(t is Fire) && t.def.category != ThingCategory.Mote) owner[t.Position].Things.Add(t);
 
             static bool IsPurePlant(Thing t) => t is Plant plant && !plant.Blighted && (plant.AllComps == null || plant.AllComps.Count == 0) && !t.def.receivesSignals;
+            static bool IsPureFastClosing(Thing t) => IsPurePlant(t) || (BulkRock.Enabled && BulkRock.IsPureRock(t));
 
             if (closingMap)
             {
@@ -776,7 +777,7 @@ namespace OpenWorld
                 var otherThings = new List<Thing>();
                 foreach (var t in all)
                 {
-                    if (IsPurePlant(t)) purePlants.Add(t);
+                    if (IsPureFastClosing(t)) purePlants.Add(t);
                     else otherThings.Add(t);
                 }
                 if (otherThings.Count > 0)
@@ -849,10 +850,12 @@ namespace OpenWorld
             if (clearToVoid && all.Count > 256)
             {
                 var purePlants = new List<Thing>(all.Count);
+                var pureRocks = new List<Thing>();
                 var otherThings = new List<Thing>();
                 foreach (var t in all)
                 {
                     if (IsPurePlant(t)) purePlants.Add(t);
+                    else if (BulkRock.Enabled && BulkRock.IsPureRock(t)) pureRocks.Add(t);
                     else otherThings.Add(t);
                 }
                 if (otherThings.Count > 0)
@@ -919,6 +922,8 @@ namespace OpenWorld
                     }
                     BatchRemoval.AddDespawnMs(plantTimer.Elapsed.TotalMilliseconds);
                 }
+                if (pureRocks.Count > 0)
+                    foreach (var _ in BulkRock.DespawnBatchSteps(map, pureRocks, snapshots)) yield return true;
             }
             else
             {
@@ -1153,30 +1158,37 @@ namespace OpenWorld
             foreach (var step in RestoreGrids(map, values, terrains, colors, roofs)) yield return "grids";
             if (PackedRocks != null && PackedRocks.Length > 0)
             {
-                int rockNext = 0;
-                while (rockNext < PackedRocks.Length)
+                if (BulkRock.Enabled)
                 {
-                    var timer = System.Diagnostics.Stopwatch.StartNew();
-                    using (new SnapshotScope())
-                    do
+                    foreach (var step in BulkRock.RestoreRocksSteps(map, this, thingDefs, colors)) yield return step;
+                }
+                else
+                {
+                    int rockNext = 0;
+                    while (rockNext < PackedRocks.Length)
                     {
-                        ref readonly var pr = ref PackedRocks[rockNext++];
-                        var def = thingDefs[pr.DefIndex];
-                        if (def == null) continue;
-                        var pos = CellAt(pr.CellIndex);
-                        Rand.PushState(0);
-                        Building rock;
-                        try
+                        var timer = System.Diagnostics.Stopwatch.StartNew();
+                        using (new SnapshotScope())
+                        do
                         {
-                            rock = (Building)ThingMaker.MakeThing(def);
-                            if (pr.PaintColorIndex > 0) buildingPaintColor(rock) = colors[pr.PaintColorIndex];
-                            rock.canChangeTerrainOnDestroyed = (pr.Flags & 1) != 0;
-                            GenSpawn.Spawn(rock, pos, map, Rot4.North, WipeMode.Vanish, respawningAfterLoad: true);
+                            ref readonly var pr = ref PackedRocks[rockNext++];
+                            var def = thingDefs[pr.DefIndex];
+                            if (def == null) continue;
+                            var pos = CellAt(pr.CellIndex);
+                            Rand.PushState(0);
+                            Building rock;
+                            try
+                            {
+                                rock = (Building)ThingMaker.MakeThing(def);
+                                if (pr.PaintColorIndex > 0) buildingPaintColor(rock) = colors[pr.PaintColorIndex];
+                                rock.canChangeTerrainOnDestroyed = (pr.Flags & 1) != 0;
+                                GenSpawn.Spawn(rock, pos, map, Rot4.North, WipeMode.Vanish, respawningAfterLoad: true);
+                            }
+                            finally { Rand.PopState(); }
                         }
-                        finally { Rand.PopState(); }
+                        while (rockNext < PackedRocks.Length && timer.Elapsed.TotalMilliseconds < 6);
+                        yield return "things";
                     }
-                    while (rockNext < PackedRocks.Length && timer.Elapsed.TotalMilliseconds < 6);
-                    yield return "things";
                 }
             }
             var nonItems = new List<Thing>();
