@@ -67,7 +67,34 @@ namespace OpenWorld
             public List<Thing> Unloaded = new List<Thing>();
         }
         public static bool PlayerPawn(Thing thing) => thing is Pawn p && ((p.RaceProps.Humanlike && p.Faction == Faction.OfPlayer) || p.IsPrisonerOfColony);
-        public List<Pawn> Group => map.mapPawns.AllPawnsSpawned.Where(p => PlayerPawn(p)).ToList();
+        public static bool GroupCacheEnabled = true;
+        List<Pawn> cachedGroup;
+        int cachedGroupTick = -1, cachedGroupFrame = -1, cachedGroupSpawned = -1;
+        public List<Pawn> Group
+        {
+            get
+            {
+                if (!GroupCacheEnabled)
+                    return map.mapPawns.AllPawnsSpawned.Where(p => PlayerPawn(p)).ToList();
+                var spawned = map.mapPawns.AllPawnsSpawned;
+                int tick = Current.Game != null && Find.TickManager != null ? Find.TickManager.TicksGame : -1;
+                int frame = UnityEngine.Time.frameCount;
+                int count = spawned.Count;
+                if (cachedGroup != null && cachedGroupTick == tick && cachedGroupFrame == frame && cachedGroupSpawned == count)
+                    return cachedGroup;
+                var list = new List<Pawn>(cachedGroup?.Count ?? 4);
+                for (int i = 0; i < count; i++)
+                {
+                    var p = spawned[i];
+                    if (PlayerPawn(p)) list.Add(p);
+                }
+                cachedGroup = list;
+                cachedGroupTick = tick;
+                cachedGroupFrame = frame;
+                cachedGroupSpawned = count;
+                return cachedGroup;
+            }
+        }
         public IntVec3 GlobalCell(IntVec3 cell)
         {
             int index = cell.z / 50 * Slots + cell.x / 50;
