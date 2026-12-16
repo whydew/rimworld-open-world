@@ -1,4 +1,6 @@
 using System;
+using System.Buffers.Binary;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using HarmonyLib;
@@ -25,15 +27,24 @@ namespace OpenWorld
     // Only unloaded chunks live here. Loaded things are owned and saved by the map, exactly once.
     public sealed class ChunkStore : GameComponent
     {
+        public static bool IndexEnabled = true;
         public List<SiteRecord> Sites = new List<SiteRecord>();
         public HashSet<int> BuiltLandmarks = new HashSet<int>();
         public List<ChunkSnapshot> Snapshots = new List<ChunkSnapshot>();
         public List<FrozenTile> FrozenTiles = new List<FrozenTile>();
         Dictionary<(int x, int z), int> frozenLookup;
+        Dictionary<(int x, int z), int> snapshotLookup;
+        public int SnapshotVersion { get; private set; }
         public ChunkStore(Game game) { }
         public static ChunkStore Current => CurrentGame.GetComponent<ChunkStore>();
         static Game CurrentGame => Verse.Current.Game;
         int CanonicalX(int x) => GlobalGrid.Mod(x, GlobalGrid.Current.CircumferenceChunks);
+        void EnsureSnapshotLookup()
+        {
+            if (snapshotLookup != null) return;
+            snapshotLookup = new Dictionary<(int x, int z), int>(Snapshots.Count);
+            for (int i = 0; i < Snapshots.Count; i++) snapshotLookup[(Snapshots[i].X, Snapshots[i].Z)] = i;
+        }
         void EnsureFrozenLookup()
         {
             if (frozenLookup != null) return;
@@ -67,23 +78,56 @@ namespace OpenWorld
         public bool HasSnapshot(int x, int z)
         {
             int cx = CanonicalX(x);
-            return Snapshots.Any(s => s.X == cx && s.Z == z);
+            if (!IndexEnabled) return Snapshots.Any(s => s.X == cx && s.Z == z);
+            EnsureSnapshotLookup();
+            return snapshotLookup.ContainsKey((cx, z));
         }
         public ChunkSnapshot Peek(int x, int z)
         {
             int cx = CanonicalX(x);
-            return Snapshots.FirstOrDefault(s => s.X == cx && s.Z == z);
+            if (!IndexEnabled) return Snapshots.FirstOrDefault(s => s.X == cx && s.Z == z);
+            EnsureSnapshotLookup();
+            return snapshotLookup.TryGetValue((cx, z), out int idx) ? Snapshots[idx] : null;
         }
         public ChunkSnapshot Take(int x, int z)
         {
-            var snapshot = Snapshots.FirstOrDefault(s => s.X == CanonicalX(x) && s.Z == z);
-            if (snapshot != null) Snapshots.Remove(snapshot);
+            int cx = CanonicalX(x);
+            if (!IndexEnabled)
+            {
+                var fallback = Snapshots.FirstOrDefault(s => s.X == cx && s.Z == z);
+                if (fallback != null) { Snapshots.Remove(fallback); snapshotLookup = null; SnapshotVersion++; }
+                return fallback;
+            }
+            EnsureSnapshotLookup();
+            if (!snapshotLookup.TryGetValue((cx, z), out int idx)) return null;
+            var snapshot = Snapshots[idx];
+            int last = Snapshots.Count - 1;
+            if (idx != last)
+            {
+                var moved = Snapshots[last];
+                Snapshots[idx] = moved;
+                snapshotLookup[(moved.X, moved.Z)] = idx;
+            }
+            Snapshots.RemoveAt(last);
+            snapshotLookup.Remove((cx, z));
+            SnapshotVersion++;
             return snapshot;
         }
         public void Put(int x, int z, ChunkSnapshot snapshot)
         {
-            if (Snapshots.Any(s => s.X == CanonicalX(x) && s.Z == z)) throw new InvalidOperationException("Duplicate chunk snapshot");
-            snapshot.X = CanonicalX(x); snapshot.Z = z; Snapshots.Add(snapshot);
+            int cx = CanonicalX(x);
+            if (!IndexEnabled)
+            {
+                if (Snapshots.Any(s => s.X == cx && s.Z == z)) throw new InvalidOperationException("Duplicate chunk snapshot");
+                snapshot.X = cx; snapshot.Z = z; Snapshots.Add(snapshot); snapshotLookup = null; SnapshotVersion++;
+                return;
+            }
+            EnsureSnapshotLookup();
+            if (snapshotLookup.ContainsKey((cx, z))) throw new InvalidOperationException("Duplicate chunk snapshot");
+            snapshot.X = cx; snapshot.Z = z;
+            snapshotLookup[(cx, z)] = Snapshots.Count;
+            Snapshots.Add(snapshot);
+            SnapshotVersion++;
         }
         public override void ExposeData()
         {
@@ -93,10 +137,13 @@ namespace OpenWorld
             Scribe_Collections.Look(ref FrozenTiles, "frozenTiles", LookMode.Deep);
             if (Scribe.mode == LoadSaveMode.PostLoadInit)
             {
+                Snapshots ??= new List<ChunkSnapshot>();
                 Sites ??= new List<SiteRecord>();
                 BuiltLandmarks ??= new HashSet<int>();
                 FrozenTiles ??= new List<FrozenTile>();
                 frozenLookup = null;
+                snapshotLookup = null;
+                SnapshotVersion++;
             }
         }
     }
@@ -114,9 +161,56 @@ namespace OpenWorld
 
     public sealed class ChunkSnapshot : IExposable
     {
+        public static bool PackThingsEnabled = true;
+
+        public struct PackedPlant
+        {
+            public ushort DefIndex;
+            public ushort CellIndex;
+            public float Growth;
+            public int Age;
+            public int UnlitTicks;
+            public int MadeLeaflessTick;
+        }
+
+        public struct PackedRock
+        {
+            public ushort DefIndex;
+            public ushort CellIndex;
+            public ushort PaintColorIndex;
+            public byte Flags;
+        }
+
+        public readonly struct CellCollection : IReadOnlyList<IntVec3>
+        {
+            readonly ChunkSnapshot owner;
+            public CellCollection(ChunkSnapshot owner) => this.owner = owner;
+            public int Count => owner.CellCount;
+            public IntVec3 this[int index] => owner.CellAt(index);
+            public Enumerator GetEnumerator() => new Enumerator(owner);
+            IEnumerator<IntVec3> IEnumerable<IntVec3>.GetEnumerator() => GetEnumerator();
+            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+            public struct Enumerator : IEnumerator<IntVec3>
+            {
+                readonly ChunkSnapshot owner;
+                int index;
+                public Enumerator(ChunkSnapshot owner) { this.owner = owner; index = -1; }
+                public IntVec3 Current => owner.CellAt(index);
+                object IEnumerator.Current => Current;
+                public bool MoveNext() => ++index < owner.CellCount;
+                public void Reset() => index = -1;
+                public void Dispose() { }
+            }
+        }
+
         public int X, Z, UnloadTick;
-        public List<IntVec3> Cells = new List<IntVec3>();
+        public int OriginX, OriginZ, CellCount;
+        List<IntVec3> customCells;
+        public CellCollection Cells => new CellCollection(this);
         public List<Thing> Things = new List<Thing>();
+        public PackedPlant[] PackedPlants;
+        public PackedRock[] PackedRocks;
         public List<Designation> Designations = new List<Designation>();
         public List<CellMembership> Zones = new List<CellMembership>(), Areas = new List<CellMembership>(), Plans = new List<CellMembership>(), TerrainTimers = new List<CellMembership>();
         public List<string> Palette = new List<string>();
@@ -124,6 +218,66 @@ namespace OpenWorld
         public byte[] Grids;
         byte[] cachedIndices, cachedGrids, cachedThings, cachedDesignations;
         int cachedStride;
+
+        public IntVec3 CellAt(int n) => customCells != null
+            ? customCells[n]
+            : new IntVec3(OriginX + (n % GlobalGrid.ChunkSize), 0, OriginZ + (n / GlobalGrid.ChunkSize));
+
+        public int IndexOfCell(IntVec3 c)
+        {
+            if (customCells != null) return customCells.IndexOf(c);
+            int lx = c.x - OriginX, lz = c.z - OriginZ;
+            return (uint)lx < GlobalGrid.ChunkSize && (uint)lz < GlobalGrid.ChunkSize && lz * GlobalGrid.ChunkSize + lx < CellCount
+                ? lz * GlobalGrid.ChunkSize + lx : -1;
+        }
+
+        bool HasPackedPlant(int cellIdx, ThingDef def)
+        {
+            if (PackedPlants == null || cellIdx < 0) return false;
+            int lo = 0, hi = PackedPlants.Length - 1;
+            while (lo <= hi)
+            {
+                int mid = (lo + hi) >> 1;
+                int c = PackedPlants[mid].CellIndex;
+                if (c < cellIdx) lo = mid + 1;
+                else if (c > cellIdx) hi = mid - 1;
+                else
+                {
+                    for (int i = mid; i >= 0 && PackedPlants[i].CellIndex == cellIdx; i--)
+                        if (Palette[PackedPlants[i].DefIndex - 1] == def.defName) return true;
+                    for (int i = mid + 1; i < PackedPlants.Length && PackedPlants[i].CellIndex == cellIdx; i++)
+                        if (Palette[PackedPlants[i].DefIndex - 1] == def.defName) return true;
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        bool HasPackedRock(int cellIdx, ThingDef def)
+        {
+            if (PackedRocks == null || cellIdx < 0) return false;
+            int lo = 0, hi = PackedRocks.Length - 1;
+            while (lo <= hi)
+            {
+                int mid = (lo + hi) >> 1;
+                int c = PackedRocks[mid].CellIndex;
+                if (c < cellIdx) lo = mid + 1;
+                else if (c > cellIdx) hi = mid - 1;
+                else
+                {
+                    for (int i = mid; i >= 0 && PackedRocks[i].CellIndex == cellIdx; i--)
+                        if (Palette[PackedRocks[i].DefIndex - 1] == def.defName) return true;
+                    for (int i = mid + 1; i < PackedRocks.Length && PackedRocks[i].CellIndex == cellIdx; i++)
+                        if (Palette[PackedRocks[i].DefIndex - 1] == def.defName) return true;
+                    return false;
+                }
+            }
+            return false;
+        }
+
+        internal bool HasPacked(Thing t) => t is Plant plant
+            ? HasPackedPlant(IndexOfCell(t.Position), plant.def)
+            : t is Mineable rock && HasPackedRock(IndexOfCell(t.Position), rock.def);
         static readonly AccessTools.FieldRef<TerrainGrid, TerrainDef[]> under = AccessTools.FieldRefAccess<TerrainGrid, TerrainDef[]>("underGrid");
         static readonly AccessTools.FieldRef<TerrainGrid, TerrainDef[]> temp = AccessTools.FieldRefAccess<TerrainGrid, TerrainDef[]>("tempGrid");
         static readonly AccessTools.FieldRef<TerrainGrid, HashSet<IntVec3>> water = AccessTools.FieldRefAccess<TerrainGrid, HashSet<IntVec3>>("waterCells");
@@ -146,28 +300,75 @@ namespace OpenWorld
             AccessTools.FieldRefAccess<Verse.AI.Pathing, Dictionary<PathGridDef, Verse.AI.PathingContext>>("contexts");
         static readonly AccessTools.FieldRef<TickManager, TickList> tickListLong = AccessTools.FieldRefAccess<TickManager, TickList>("tickListLong");
         static readonly AccessTools.FieldRef<TickManager, TickList> tickListRare = AccessTools.FieldRefAccess<TickManager, TickList>("tickListRare");
+        static readonly AccessTools.FieldRef<Plant, int> plantUnlitTicks = AccessTools.FieldRefAccess<Plant, int>("unlitTicks");
+        static readonly AccessTools.FieldRef<Plant, int> plantMadeLeaflessTick = AccessTools.FieldRefAccess<Plant, int>("madeLeaflessTick");
+        static readonly AccessTools.FieldRef<Mineable, float> rockYieldPct = AccessTools.FieldRefAccess<Mineable, float>("yieldPct");
+        static readonly AccessTools.FieldRef<Building, ColorDef> buildingPaintColor = AccessTools.FieldRefAccess<Building, ColorDef>("paintColorDef");
+
+        const int PackedPlantBytes = 20;
+        const int PackedRockBytes = 7;
 
         public void ExposeData()
         {
             Scribe_Values.Look(ref X, "x"); Scribe_Values.Look(ref Z, "z"); Scribe_Values.Look(ref UnloadTick, "unloadTick");
-            int cellCount = Cells.Count;
-            Scribe_Values.Look(ref cellCount, "cellCount");
-            // Legacy snapshots have no stride field. Coordinates belong to the source map,
-            // which can be wider than the window that eventually restores this snapshot.
-            int stride = cachedIndices != null && Scribe.mode == LoadSaveMode.Saving ? cachedStride : 750;
-            if (Scribe.mode == LoadSaveMode.Saving && cachedIndices == null && Cells.Any(c => c.x >= stride))
-                stride = Cells.Max(c => c.x) + 1;
-            Scribe_Values.Look(ref stride, "cellStride", 750);
-            byte[] indices = Scribe.mode == LoadSaveMode.Saving && cachedIndices == null
-                ? DataSerializeUtility.SerializeInt(cellCount, i => Cells[i].z * stride + Cells[i].x)
-                : null;
-            SnapshotSave.Bytes(ref indices, "cellIndices", ref cachedIndices);
-            if (Scribe.mode == LoadSaveMode.Saving) cachedStride = stride;
-            if (Scribe.mode == LoadSaveMode.LoadingVars)
+            if (Scribe.mode == LoadSaveMode.Saving)
             {
-                cachedStride = stride;
-                Cells = new List<IntVec3>(cellCount);
-                DataSerializeUtility.LoadInt(indices, cellCount, (i, index) => Cells.Add(new IntVec3(index % stride, 0, index / stride)));
+                if (customCells == null && CellCount == GlobalGrid.ChunkSize * GlobalGrid.ChunkSize)
+                {
+                    Scribe_Values.Look(ref OriginX, "originX", 0, forceSave: true);
+                    Scribe_Values.Look(ref OriginZ, "originZ", 0, forceSave: true);
+                    Scribe_Values.Look(ref CellCount, "cellCount", 0, forceSave: true);
+                }
+                else
+                {
+                    int cellCount = CellCount;
+                    Scribe_Values.Look(ref cellCount, "cellCount", 0, forceSave: true);
+                    int stride = cachedIndices != null ? cachedStride : 750;
+                    if (cachedIndices == null && customCells != null && customCells.Any(c => c.x >= stride))
+                        stride = customCells.Max(c => c.x) + 1;
+                    Scribe_Values.Look(ref stride, "cellStride", 750);
+                    byte[] indices = cachedIndices == null
+                        ? DataSerializeUtility.SerializeInt(cellCount, i => CellAt(i).z * stride + CellAt(i).x)
+                        : null;
+                    SnapshotSave.Bytes(ref indices, "cellIndices", ref cachedIndices);
+                    cachedStride = stride;
+                }
+            }
+            else if (Scribe.mode == LoadSaveMode.LoadingVars)
+            {
+                var cellParent = Scribe.loader.curXmlParent;
+                bool hasOrigin = cellParent?["originX"] != null || cellParent?["originZ"] != null ||
+                    (cellParent?["cellIndices"] == null && cellParent?["cellIndicesDeflate"] == null);
+                if (hasOrigin)
+                {
+                    Scribe_Values.Look(ref OriginX, "originX");
+                    Scribe_Values.Look(ref OriginZ, "originZ");
+                    Scribe_Values.Look(ref CellCount, "cellCount");
+                    customCells = null;
+                    cachedIndices = null;
+                }
+                else
+                {
+                    int cellCount = 0, stride = 750;
+                    Scribe_Values.Look(ref cellCount, "cellCount");
+                    Scribe_Values.Look(ref stride, "cellStride", 750);
+                    byte[] indices = null;
+                    SnapshotSave.Bytes(ref indices, "cellIndices", ref cachedIndices);
+                    var decoded = new List<IntVec3>(cellCount);
+                    DataSerializeUtility.LoadInt(indices, cellCount, (i, index) => decoded.Add(new IntVec3(index % stride, 0, index / stride)));
+                    CellCount = cellCount;
+                    if (IsStandardChunkRect(decoded, out int ox, out int oz))
+                    {
+                        OriginX = ox; OriginZ = oz;
+                        customCells = null;
+                        cachedIndices = null;
+                    }
+                    else
+                    {
+                        cachedStride = stride;
+                        customCells = decoded;
+                    }
+                }
             }
             Scribe_Collections.Look(ref Palette, "palette", LookMode.Value);
             SnapshotSave.Bytes(ref Grids, "grids", ref cachedGrids);
@@ -177,11 +378,109 @@ namespace OpenWorld
                 for (int i = 0; i < Things.Count; i++)
                     if (Things[i] is not Plant && Things[i].def.HasThingIDNumber)
                         Scribe.saver.loadIDsErrorsChecker.RegisterDeepSaved(Things[i], "li");
+            ExposePacked(ref PackedPlants, ref PackedRocks);
             SnapshotSave.Look(ref Designations, "designations", ref cachedDesignations);
             Scribe_Collections.Look(ref Zones, "zones", LookMode.Deep);
             Scribe_Collections.Look(ref Areas, "areas", LookMode.Deep);
             Scribe_Collections.Look(ref Plans, "plans", LookMode.Deep);
             Scribe_Collections.Look(ref TerrainTimers, "terrainTimers", LookMode.Deep);
+        }
+
+        static bool IsStandardChunkRect(List<IntVec3> cells, out int ox, out int oz)
+        {
+            const int N = GlobalGrid.ChunkSize;
+            if (cells == null || cells.Count != N * N) { ox = oz = 0; return false; }
+            ox = cells[0].x; oz = cells[0].z;
+            for (int n = 0; n < cells.Count; n++)
+            {
+                var c = cells[n];
+                if (c.x != ox + (n % N) || c.z != oz + (n / N)) return false;
+            }
+            return true;
+        }
+
+        static void ExposePacked(ref PackedPlant[] plants, ref PackedRock[] rocks)
+        {
+            if (Scribe.mode == LoadSaveMode.Saving)
+            {
+                if (plants != null && plants.Length > 0)
+                {
+                    var buf = new byte[plants.Length * PackedPlantBytes];
+                    for (int i = 0; i < plants.Length; i++)
+                    {
+                        var span = buf.AsSpan(i * PackedPlantBytes, PackedPlantBytes);
+                        ref readonly var p = ref plants[i];
+                        BinaryPrimitives.WriteUInt16LittleEndian(span, p.DefIndex);
+                        BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(2), p.CellIndex);
+                        BinaryPrimitives.WriteSingleLittleEndian(span.Slice(4), p.Growth);
+                        BinaryPrimitives.WriteInt32LittleEndian(span.Slice(8), p.Age);
+                        BinaryPrimitives.WriteInt32LittleEndian(span.Slice(12), p.UnlitTicks);
+                        BinaryPrimitives.WriteInt32LittleEndian(span.Slice(16), p.MadeLeaflessTick);
+                    }
+                    SnapshotSave.Bytes(ref buf, "packedPlants");
+                }
+                if (rocks != null && rocks.Length > 0)
+                {
+                    var buf = new byte[rocks.Length * PackedRockBytes];
+                    for (int i = 0; i < rocks.Length; i++)
+                    {
+                        var span = buf.AsSpan(i * PackedRockBytes, PackedRockBytes);
+                        ref readonly var r = ref rocks[i];
+                        BinaryPrimitives.WriteUInt16LittleEndian(span, r.DefIndex);
+                        BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(2), r.CellIndex);
+                        BinaryPrimitives.WriteUInt16LittleEndian(span.Slice(4), r.PaintColorIndex);
+                        span[6] = r.Flags;
+                    }
+                    SnapshotSave.Bytes(ref buf, "packedRocks");
+                }
+            }
+            else if (Scribe.mode == LoadSaveMode.LoadingVars)
+            {
+                var xml = Scribe.loader.curXmlParent;
+                byte[] pBuf = null;
+                if (xml?["packedPlantsDeflate"] != null || xml?["packedPlants"] != null)
+                    SnapshotSave.Bytes(ref pBuf, "packedPlants");
+                if (pBuf != null && pBuf.Length >= PackedPlantBytes)
+                {
+                    int count = pBuf.Length / PackedPlantBytes;
+                    plants = new PackedPlant[count];
+                    for (int i = 0; i < count; i++)
+                    {
+                        var span = pBuf.AsSpan(i * PackedPlantBytes, PackedPlantBytes);
+                        plants[i] = new PackedPlant
+                        {
+                            DefIndex = BinaryPrimitives.ReadUInt16LittleEndian(span),
+                            CellIndex = BinaryPrimitives.ReadUInt16LittleEndian(span.Slice(2)),
+                            Growth = BinaryPrimitives.ReadSingleLittleEndian(span.Slice(4)),
+                            Age = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(8)),
+                            UnlitTicks = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(12)),
+                            MadeLeaflessTick = BinaryPrimitives.ReadInt32LittleEndian(span.Slice(16))
+                        };
+                    }
+                }
+                else plants = null;
+
+                byte[] rBuf = null;
+                if (xml?["packedRocksDeflate"] != null || xml?["packedRocks"] != null)
+                    SnapshotSave.Bytes(ref rBuf, "packedRocks");
+                if (rBuf != null && rBuf.Length >= PackedRockBytes)
+                {
+                    int count = rBuf.Length / PackedRockBytes;
+                    rocks = new PackedRock[count];
+                    for (int i = 0; i < count; i++)
+                    {
+                        var span = rBuf.AsSpan(i * PackedRockBytes, PackedRockBytes);
+                        rocks[i] = new PackedRock
+                        {
+                            DefIndex = BinaryPrimitives.ReadUInt16LittleEndian(span),
+                            CellIndex = BinaryPrimitives.ReadUInt16LittleEndian(span.Slice(2)),
+                            PaintColorIndex = BinaryPrimitives.ReadUInt16LittleEndian(span.Slice(4)),
+                            Flags = span[6]
+                        };
+                    }
+                }
+                else rocks = null;
+            }
         }
 
         public static bool HasUnfoggedCell(Map map, CellRect rect)
@@ -200,30 +499,115 @@ namespace OpenWorld
             => CaptureInternal(map, cells, null, metadata, intersecting);
 
         static int[] scratchValues;
+        static readonly List<PackedPlant> packedPlantsScratch = new List<PackedPlant>(1200);
+        static readonly List<PackedRock> packedRocksScratch = new List<PackedRock>(400);
+
+        static HashSet<Thing> CollectReferencedThings(Map map)
+        {
+            var refs = new HashSet<Thing>(ReferenceEqualityComparer.Instance);
+            foreach (var d in map.designationManager.AllDesignations)
+                if (d.target.HasThing && d.target.Thing != null) refs.Add(d.target.Thing);
+            foreach (var t in map.reservationManager.AllReservedThings())
+                if (t != null) refs.Add(t);
+            var pawns = map.mapPawns.AllPawnsSpawned;
+            for (int i = 0; i < pawns.Count; i++)
+            {
+                var job = pawns[i].jobs?.curJob;
+                if (job == null) continue;
+                if (job.targetA.HasThing && job.targetA.Thing != null) refs.Add(job.targetA.Thing);
+                if (job.targetB.HasThing && job.targetB.Thing != null) refs.Add(job.targetB.Thing);
+                if (job.targetC.HasThing && job.targetC.Thing != null) refs.Add(job.targetC.Thing);
+                if (job.targetQueueA != null) for (int k = 0; k < job.targetQueueA.Count; k++) if (job.targetQueueA[k].HasThing && job.targetQueueA[k].Thing != null) refs.Add(job.targetQueueA[k].Thing);
+                if (job.targetQueueB != null) for (int k = 0; k < job.targetQueueB.Count; k++) if (job.targetQueueB[k].HasThing && job.targetQueueB[k].Thing != null) refs.Add(job.targetQueueB[k].Thing);
+            }
+            var projectiles = map.listerThings.ThingsInGroup(ThingRequestGroup.Projectile);
+            for (int i = 0; i < projectiles.Count; i++)
+            {
+                var proj = (Projectile)projectiles[i];
+                if (proj.usedTarget.HasThing && proj.usedTarget.Thing != null) refs.Add(proj.usedTarget.Thing);
+                if (proj.intendedTarget.HasThing && proj.intendedTarget.Thing != null) refs.Add(proj.intendedTarget.Thing);
+            }
+            var lords = map.lordManager.lords;
+            for (int i = 0; i < lords.Count; i++)
+                if (lords[i].LordJob is LordJob_FormAndSendCaravan form)
+                    for (int j = 0; j < form.transferables.Count; j++)
+                        for (int k = 0; k < form.transferables[j].things.Count; k++)
+                            refs.Add(form.transferables[j].things[k]);
+            var transporters = map.listerThings.ThingsInGroup(ThingRequestGroup.Transporter);
+            for (int i = 0; i < transporters.Count; i++)
+            {
+                var left = transporters[i].TryGetComp<CompTransporter>()?.leftToLoad;
+                if (left == null) continue;
+                for (int j = 0; j < left.Count; j++)
+                    for (int k = 0; k < left[j].things.Count; k++)
+                        refs.Add(left[j].things[k]);
+            }
+            var selected = Find.Selector.SelectedObjects;
+            for (int i = 0; i < selected.Count; i++)
+                if (selected[i] is Thing st) refs.Add(st);
+            return refs;
+        }
+
+        static bool CanPackPlant(Plant plant, HashSet<Thing> refs) =>
+            !plant.sown && !plant.Blighted && (plant.AllComps == null || plant.AllComps.Count == 0) &&
+            !plant.def.receivesSignals && (!plant.def.useHitPoints || plant.HitPoints == plant.MaxHitPoints) &&
+            plant.Faction == null && plant.Rotation == Rot4.North && plant.stackCount == 1 &&
+            plant.StyleDef == null && (plant.questTags == null || plant.questTags.Count == 0) &&
+            !refs.Contains(plant);
+
+        static bool CanPackRock(Mineable rock, HashSet<Thing> refs) =>
+            rock.Stuff == null && (rock.AllComps == null || rock.AllComps.Count == 0) &&
+            !rock.def.receivesSignals && rock.HitPoints == rock.MaxHitPoints && rockYieldPct(rock) == 0f &&
+            rock.Faction == null && rock.Rotation == Rot4.North && rock.def.size == IntVec2.One &&
+            rock.StyleDef == null && (rock.questTags == null || rock.questTags.Count == 0) &&
+            !refs.Contains(rock);
+
         static ChunkSnapshot CaptureInternal(Map map, IEnumerable<IntVec3> cells, CellRect? rectOpt, bool metadata, bool intersecting)
         {
             var sample = ExpeditionMetrics.StartSample();
-            var s = new ChunkSnapshot { Cells = new List<IntVec3>(rectOpt?.Area ?? 2500), UnloadTick = Find.TickManager.TicksGame };
+            var s = new ChunkSnapshot { UnloadTick = Find.TickManager.TicksGame };
             if (rectOpt is CellRect r)
             {
-                for (int z = r.minZ; z <= r.maxZ; z++)
-                    for (int x = r.minX; x <= r.maxX; x++) s.Cells.Add(new IntVec3(x, 0, z));
+                if (r.Width == GlobalGrid.ChunkSize && r.Height == GlobalGrid.ChunkSize)
+                {
+                    s.OriginX = r.minX;
+                    s.OriginZ = r.minZ;
+                    s.CellCount = GlobalGrid.ChunkSize * GlobalGrid.ChunkSize;
+                }
+                else
+                {
+                    var list = new List<IntVec3>(r.Area);
+                    for (int z = r.minZ; z <= r.maxZ; z++)
+                        for (int x = r.minX; x <= r.maxX; x++) list.Add(new IntVec3(x, 0, z));
+                    s.customCells = list;
+                    s.CellCount = list.Count;
+                }
             }
-            else s.Cells.AddRange(cells);
+            else
+            {
+                var list = cells as List<IntVec3> ?? cells.ToList();
+                if (IsStandardChunkRect(list, out int ox, out int oz))
+                {
+                    s.OriginX = ox;
+                    s.OriginZ = oz;
+                    s.CellCount = list.Count;
+                }
+                else
+                {
+                    s.customCells = list == cells ? new List<IntVec3>(list) : list;
+                    s.CellCount = s.customCells.Count;
+                }
+            }
 
-            var set = rectOpt.HasValue ? null : new HashSet<IntVec3>(s.Cells);
-            bool Contains(IntVec3 c) => rectOpt is CellRect rect ? rect.Contains(c) : set.Contains(c);
-            var things = new HashSet<Thing>(ReferenceEqualityComparer.Instance);
-            var tgThings = map.thingGrid;
-            foreach (var c in s.Cells)
-                foreach (var t in tgThings.ThingsListAtFast(c))
-                    if ((intersecting || Contains(t.Position)) && !Window.PlayerPawn(t)) things.Add(t);
-            s.Things = new List<Thing>(things.Count);
-            foreach (var t in things) if (!(t is Fire) && t.def.category != ThingCategory.Mote) s.Things.Add(t);
-            if (metadata && !intersecting)
-                foreach (var t in s.Things)
-                    if (t.OccupiedRect().Cells.Any(c => !Contains(c)))
-                        Log.Warning($"[OpenWorld] Known gap: multi-cell thing {t.ThingID} crosses a chunk boundary; ownership follows Position {t.Position}.");
+            var set = s.customCells == null ? null : new HashSet<IntVec3>(s.customCells);
+            bool Contains(IntVec3 c)
+            {
+                if (rectOpt is CellRect rect) return rect.Contains(c);
+                if (set != null) return set.Contains(c);
+                int lx = c.x - s.OriginX, lz = c.z - s.OriginZ;
+                return (uint)lx < GlobalGrid.ChunkSize && (uint)lz < GlobalGrid.ChunkSize;
+            }
+
             var palette = new Dictionary<Def, int>();
             int DefIndex(Def d)
             {
@@ -231,7 +615,59 @@ namespace OpenWorld
                 if (!palette.TryGetValue(d, out int index)) { index = s.Palette.Count + 1; palette.Add(d, index); s.Palette.Add(d.defName); }
                 return index;
             }
-            int valueCount = s.Cells.Count * 8;
+
+            var refs = PackThingsEnabled ? CollectReferencedThings(map) : null;
+            packedPlantsScratch.Clear();
+            packedRocksScratch.Clear();
+            var things = new HashSet<Thing>(ReferenceEqualityComparer.Instance);
+            var tgThings = map.thingGrid;
+            for (int n = 0; n < s.CellCount; n++)
+            {
+                var c = s.CellAt(n);
+                var list = tgThings.ThingsListAtFast(c);
+                for (int k = 0; k < list.Count; k++)
+                {
+                    var t = list[k];
+                    if ((!intersecting && !Contains(t.Position)) || Window.PlayerPawn(t) || t is Fire || t.def.category == ThingCategory.Mote) continue;
+                    if (PackThingsEnabled && n <= ushort.MaxValue)
+                    {
+                        if (t is Plant plant && plant.Position == c && CanPackPlant(plant, refs))
+                        {
+                            packedPlantsScratch.Add(new PackedPlant
+                            {
+                                DefIndex = (ushort)DefIndex(plant.def),
+                                CellIndex = (ushort)n,
+                                Growth = plant.Growth,
+                                Age = plant.Age,
+                                UnlitTicks = plantUnlitTicks(plant),
+                                MadeLeaflessTick = plantMadeLeaflessTick(plant)
+                            });
+                            continue;
+                        }
+                        if (t is Mineable rock && rock.Position == c && CanPackRock(rock, refs))
+                        {
+                            packedRocksScratch.Add(new PackedRock
+                            {
+                                DefIndex = (ushort)DefIndex(rock.def),
+                                CellIndex = (ushort)n,
+                                PaintColorIndex = (ushort)DefIndex(rock.PaintColorDef),
+                                Flags = (byte)(rock.canChangeTerrainOnDestroyed ? 1 : 0)
+                            });
+                            continue;
+                        }
+                    }
+                    things.Add(t);
+                }
+            }
+            s.Things = new List<Thing>(things.Count);
+            foreach (var t in things) s.Things.Add(t);
+            if (packedPlantsScratch.Count > 0) s.PackedPlants = packedPlantsScratch.ToArray();
+            if (packedRocksScratch.Count > 0) s.PackedRocks = packedRocksScratch.ToArray();
+            if (metadata && !intersecting)
+                foreach (var t in s.Things)
+                    if (t.OccupiedRect().Cells.Any(c => !Contains(c)))
+                        Log.Warning($"[OpenWorld] Known gap: multi-cell thing {t.ThingID} crosses a chunk boundary; ownership follows Position {t.Position}.");
+            int valueCount = s.CellCount * 8;
             var values = valueCount <= 20000 ? (scratchValues ??= new int[20000]) : new int[valueCount];
             var tg = map.terrainGrid; var tgUnder = under(tg); var tgTemp = temp(tg);
             var rg = map.roofGrid; var sg = map.snowGrid; var fg = fog(map.fogGrid); var ci = map.cellIndices;
@@ -240,9 +676,9 @@ namespace OpenWorld
             var zGrid = zoneCellsMap != null ? zoneGrid(map.zoneManager) : null;
             var pGrid = planCellsMap != null ? planGrid(map.planManager) : null;
 
-            for (int n = 0; n < s.Cells.Count; n++)
+            for (int n = 0; n < s.CellCount; n++)
             {
-                var c = s.Cells[n]; int i = ci.CellToIndex(c), p = n * 8;
+                var c = s.CellAt(n); int i = ci.CellToIndex(c), p = n * 8;
                 values[p] = DefIndex(tg.topGrid[i]); values[p + 1] = DefIndex(tgUnder[i]);
                 values[p + 2] = DefIndex(tg.foundationGrid[i]); values[p + 3] = DefIndex(tgTemp[i]);
                 values[p + 4] = DefIndex(tg.colorGrid[i]); values[p + 5] = DefIndex(rg.RoofAt(c));
@@ -261,7 +697,7 @@ namespace OpenWorld
                 foreach (var area in map.areaManager.AllAreas)
                 {
                     var m = new CellMembership { Id = area.ID };
-                    for (int i = 0; i < s.Cells.Count; i++) if (area[s.Cells[i]]) m.Cells.Add(i);
+                    for (int i = 0; i < s.CellCount; i++) if (area[s.CellAt(i)]) m.Cells.Add(i);
                     if (m.Cells.Count > 0) s.Areas.Add(m);
                 }
             }
@@ -274,7 +710,7 @@ namespace OpenWorld
             if (pendingQueue != null && (int)pendingQueue.GetType().GetProperty("Count").GetValue(pendingQueue) > 0)
                 foreach (var entry in PendingTerrain(map))
                 {
-                    int index = s.Cells.IndexOf(entry.cell);
+                    int index = s.IndexOfCell(entry.cell);
                     if (index >= 0) s.TerrainTimers.Add(new CellMembership { Id = Math.Max(0, entry.tick - s.UnloadTick), Cells = new List<int> { index } });
                 }
             sample?.End("snapshotCapture");
@@ -330,7 +766,7 @@ namespace OpenWorld
             var owner = new Dictionary<IntVec3, ChunkSnapshot>(cells.Count);
             foreach (var s in snapshots) foreach (var c in s.Cells) owner[c] = s;
             foreach (var t in all)
-                if (!set.Contains(t) && !(t is Fire) && t.def.category != ThingCategory.Mote) owner[t.Position].Things.Add(t);
+                if (!set.Contains(t) && !owner[t.Position].HasPacked(t) && !(t is Fire) && t.def.category != ThingCategory.Mote) owner[t.Position].Things.Add(t);
 
             static bool IsPurePlant(Thing t) => t is Plant plant && !plant.Blighted && (plant.AllComps == null || plant.AllComps.Count == 0) && !t.def.receivesSignals;
 
@@ -677,13 +1113,15 @@ namespace OpenWorld
 
         public void Rebase(CellRect rect)
         {
-            int oldX = Cells.Min(c => c.x), oldZ = Cells.Min(c => c.z);
+            int oldX = customCells == null ? OriginX : customCells.Min(c => c.x);
+            int oldZ = customCells == null ? OriginZ : customCells.Min(c => c.z);
             var delta = new IntVec3(rect.minX - oldX, 0, rect.minZ - oldZ);
             if (delta == IntVec3.Zero) return;
             cachedIndices = cachedThings = cachedDesignations = null;
+            OriginX += delta.x; OriginZ += delta.z;
             foreach (var t in Things) t.Position += delta;
             foreach (var d in Designations) if (!d.target.HasThing) d.target = new LocalTargetInfo(d.target.Cell + delta);
-            for (int n = 0; n < Cells.Count; n++) Cells[n] += delta;
+            if (customCells != null) for (int n = 0; n < customCells.Count; n++) customCells[n] += delta;
         }
 
         public void Restore(Map map, bool metadata = true)
@@ -697,11 +1135,108 @@ namespace OpenWorld
         {
             var sample = ExpeditionMetrics.StartSample();
             using (new SnapshotScope()) { RemapMembership(map); RemapBills(map); }
-            var values = new int[Cells.Count * 8];
+            var values = new int[CellCount * 8];
             DataSerializeUtility.LoadInt(Grids, values.Length, (i, v) => values[i] = v);
             sample?.End("snapshotDecode");
-            foreach (var step in RestoreGrids(map, values)) yield return "grids";
-            var things = Things.OrderBy(t => t is Building ? 0 : t.def.category == ThingCategory.Item ? 2 : 1).ToList();
+            var terrains = new TerrainDef[Palette.Count + 1];
+            var colors = new ColorDef[Palette.Count + 1];
+            var roofs = new RoofDef[Palette.Count + 1];
+            var thingDefs = new ThingDef[Palette.Count + 1];
+            for (int k = 0; k < Palette.Count; k++)
+            {
+                string name = Palette[k];
+                terrains[k + 1] = DefDatabase<TerrainDef>.GetNamedSilentFail(name);
+                colors[k + 1] = DefDatabase<ColorDef>.GetNamedSilentFail(name);
+                roofs[k + 1] = DefDatabase<RoofDef>.GetNamedSilentFail(name);
+                thingDefs[k + 1] = DefDatabase<ThingDef>.GetNamedSilentFail(name);
+            }
+            foreach (var step in RestoreGrids(map, values, terrains, colors, roofs)) yield return "grids";
+            if (PackedRocks != null && PackedRocks.Length > 0)
+            {
+                int rockNext = 0;
+                while (rockNext < PackedRocks.Length)
+                {
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    using (new SnapshotScope())
+                    do
+                    {
+                        ref readonly var pr = ref PackedRocks[rockNext++];
+                        var def = thingDefs[pr.DefIndex];
+                        if (def == null) continue;
+                        var pos = CellAt(pr.CellIndex);
+                        Rand.PushState(0);
+                        Building rock;
+                        try
+                        {
+                            rock = (Building)ThingMaker.MakeThing(def);
+                            if (pr.PaintColorIndex > 0) buildingPaintColor(rock) = colors[pr.PaintColorIndex];
+                            rock.canChangeTerrainOnDestroyed = (pr.Flags & 1) != 0;
+                            GenSpawn.Spawn(rock, pos, map, Rot4.North, WipeMode.Vanish, respawningAfterLoad: true);
+                        }
+                        finally { Rand.PopState(); }
+                    }
+                    while (rockNext < PackedRocks.Length && timer.Elapsed.TotalMilliseconds < 6);
+                    yield return "things";
+                }
+            }
+            var nonItems = new List<Thing>();
+            var items = new List<Thing>();
+            for (int i = 0; i < Things.Count; i++)
+            {
+                var t = Things[i];
+                if (t.def.category == ThingCategory.Item) items.Add(t);
+                else nonItems.Add(t);
+            }
+            nonItems.Sort((a, b) => (a is Building ? 0 : 1).CompareTo(b is Building ? 0 : 1));
+            foreach (var step in SpawnThingsSliced(map, nonItems)) yield return step;
+            if (PackedPlants != null && PackedPlants.Length > 0)
+            {
+                int plantNext = 0;
+                while (plantNext < PackedPlants.Length)
+                {
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    using (new SnapshotScope())
+                    do
+                    {
+                        ref readonly var pp = ref PackedPlants[plantNext++];
+                        var def = thingDefs[pp.DefIndex];
+                        if (def == null) continue;
+                        var pos = CellAt(pp.CellIndex);
+                        Rand.PushState(0);
+                        Plant plant;
+                        try
+                        {
+                            plant = (Plant)ThingMaker.MakeThing(def);
+                            plant.Growth = pp.Growth;
+                            plant.Age = pp.Age;
+                            plantUnlitTicks(plant) = pp.UnlitTicks;
+                            plantMadeLeaflessTick(plant) = pp.MadeLeaflessTick;
+                            GenSpawn.Spawn(plant, pos, map, Rot4.North, WipeMode.Vanish, respawningAfterLoad: true);
+                        }
+                        finally { Rand.PopState(); }
+                    }
+                    while (plantNext < PackedPlants.Length && timer.Elapsed.TotalMilliseconds < 6);
+                    yield return "things";
+                }
+            }
+            foreach (var step in SpawnThingsSliced(map, items)) yield return step;
+            // SpawnSetup clears snow beneath edifices; restore exact non-zero snow cells afterwards.
+            using (new SnapshotScope())
+            {
+                var sg = map.snowGrid;
+                for (int n = 0; n < CellCount; n++)
+                {
+                    float depth = BitConverter.Int32BitsToSingle(values[n * 8 + 6]);
+                    var c = CellAt(n);
+                    if (depth != 0f && sg.GetDepth(c) != depth) sg.SetDepth(c, depth);
+                }
+                RestoreMetadata(map, metadata);
+            }
+            yield return "metadata";
+        }
+
+        static IEnumerable<string> SpawnThingsSliced(Map map, List<Thing> things)
+        {
             int next = 0;
             while (next < things.Count)
             {
@@ -735,18 +1270,6 @@ namespace OpenWorld
                 while (next < things.Count && timer.Elapsed.TotalMilliseconds < 6);
                 yield return "things";
             }
-            // SpawnSetup clears snow beneath edifices; restore exact non-zero snow cells afterwards.
-            using (new SnapshotScope())
-            {
-                var sg = map.snowGrid;
-                for (int n = 0; n < Cells.Count; n++)
-                {
-                    float depth = BitConverter.Int32BitsToSingle(values[n * 8 + 6]);
-                    if (depth != 0f && sg.GetDepth(Cells[n]) != depth) sg.SetDepth(Cells[n], depth);
-                }
-                RestoreMetadata(map, metadata);
-            }
-            yield return "metadata";
         }
 
         void RestoreMetadata(Map map, bool metadata)
@@ -892,30 +1415,20 @@ namespace OpenWorld
             for (int n = 0; n < Cells.Count; n++) values[n * 8 + 7] = map.fogGrid.IsFogged(Cells[n]) ? 1 : 0;
             Grids = DataSerializeUtility.SerializeInt(values);
         }
-        IEnumerable<bool> RestoreGrids(Map map, int[] values)
+        IEnumerable<bool> RestoreGrids(Map map, int[] values, TerrainDef[] terrains, ColorDef[] colors, RoofDef[] roofs)
         {
-            var terrains = new TerrainDef[Palette.Count + 1];
-            var colors = new ColorDef[Palette.Count + 1];
-            var roofs = new RoofDef[Palette.Count + 1];
-            for (int k = 0; k < Palette.Count; k++)
-            {
-                string name = Palette[k];
-                terrains[k + 1] = DefDatabase<TerrainDef>.GetNamedSilentFail(name);
-                colors[k + 1] = DefDatabase<ColorDef>.GetNamedSilentFail(name);
-                roofs[k + 1] = DefDatabase<RoofDef>.GetNamedSilentFail(name);
-            }
             var timer = System.Diagnostics.Stopwatch.StartNew();
-            for (int start = 0; start < Cells.Count; start += Loading.CellsPerStep)
+            for (int start = 0; start < CellCount; start += Loading.CellsPerStep)
             {
-                using (new SnapshotScope()) RestoreRange(map, values, terrains, colors, roofs, start, Math.Min(start + Loading.CellsPerStep, Cells.Count));
+                using (new SnapshotScope()) RestoreRange(map, values, terrains, colors, roofs, start, Math.Min(start + Loading.CellsPerStep, CellCount));
                 if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
             }
-            if (Cells.Count > 0)
+            if (CellCount > 0)
             {
                 int minX = int.MaxValue, minZ = int.MaxValue, maxX = int.MinValue, maxZ = int.MinValue;
-                for (int n = 0; n < Cells.Count; n++)
+                for (int n = 0; n < CellCount; n++)
                 {
-                    var c = Cells[n];
+                    var c = CellAt(n);
                     if (c.x < minX) minX = c.x; if (c.x > maxX) maxX = c.x;
                     if (c.z < minZ) minZ = c.z; if (c.z > maxZ) maxZ = c.z;
                 }
@@ -967,14 +1480,24 @@ namespace OpenWorld
         public List<string> ContentLines(Func<Thing, bool> normalizeId = null)
         {
             var lines = new List<string>();
-            var values = new int[Cells.Count * 8]; DataSerializeUtility.LoadInt(Grids, values.Length, (i, v) => values[i] = v);
-            for (int n = 0; n < Cells.Count; n++)
-                lines.Add($"cell {Cells[n]} " + string.Join(",", Enumerable.Range(0, 8).Select(k => k < 6 && values[n * 8 + k] != 0 ? Palette[values[n * 8 + k] - 1] : values[n * 8 + k].ToString())));
+            var values = new int[CellCount * 8]; DataSerializeUtility.LoadInt(Grids, values.Length, (i, v) => values[i] = v);
+            for (int n = 0; n < CellCount; n++)
+                lines.Add($"cell {CellAt(n)} " + string.Join(",", Enumerable.Range(0, 8).Select(k => k < 6 && values[n * 8 + k] != 0 ? Palette[values[n * 8 + k] - 1] : values[n * 8 + k].ToString())));
             var thingLines = Things.OrderBy(t => t.thingIDNumber).Select(t =>
                 $"thing {(normalizeId?.Invoke(t) == true ? "compressed" : t.ThingID)}:{t.def.defName}:{t.Position}:{t.Rotation.AsInt}:{t.stackCount}:{t.HitPoints}:{(t is Plant plant ? plant.Growth : 0)}");
             // Vanilla regenerates IDs of unreferenced compressible map things on load.
             // Sort their records independently of those IDs only for loaded-map comparisons.
             lines.AddRange(normalizeId == null ? thingLines : thingLines.OrderBy(line => line, StringComparer.Ordinal));
+            if (PackedRocks != null && PackedRocks.Length > 0)
+                lines.AddRange(PackedRocks
+                    .Select(r => (r.CellIndex, def: Palette[r.DefIndex - 1], paint: r.PaintColorIndex > 0 ? Palette[r.PaintColorIndex - 1] : "-", canChange: (r.Flags & 1) != 0))
+                    .OrderBy(x => x.CellIndex).ThenBy(x => x.def, StringComparer.Ordinal)
+                    .Select(x => $"packedRock {x.def}:{CellAt(x.CellIndex)}:{x.paint}:{x.canChange}"));
+            if (PackedPlants != null && PackedPlants.Length > 0)
+                lines.AddRange(PackedPlants
+                    .Select(p => (p.CellIndex, def: Palette[p.DefIndex - 1], p.Growth, p.Age, p.UnlitTicks, p.MadeLeaflessTick))
+                    .OrderBy(x => x.CellIndex).ThenBy(x => x.def, StringComparer.Ordinal)
+                    .Select(x => $"packedPlant {x.def}:{CellAt(x.CellIndex)}:{x.Growth}:{x.Age}:{x.UnlitTicks}:{x.MadeLeaflessTick}"));
             foreach (var d in Designations.OrderBy(d => d.def.defName).ThenBy(d => d.target.Cell.z).ThenBy(d => d.target.Cell.x)) lines.Add($"designation {d.def.defName}:{d.target.Cell}:{d.target.Thing?.ThingID}:{d.colorDef?.defName}");
             foreach (var m in Zones.OrderBy(m => m.Id)) lines.Add($"zone {m.Id}: " + string.Join(",", m.Cells));
             foreach (var m in Areas.OrderBy(m => m.Id)) lines.Add($"area {m.Id}: " + string.Join(",", m.Cells));

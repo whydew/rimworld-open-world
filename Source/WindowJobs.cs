@@ -82,7 +82,7 @@ namespace OpenWorld
                     if (SelfTest.Enabled) SelfTest.Check(w.Transferring && w.Pending.Contains(slot) && !w.Owns(c.x, c.z),
                         "loading: staged restore stayed suspended, pending and unowned");
                     timer.Restart(); Settlements.Defend(w.map, c);
-                    if (info != null) { info.LoadMs += timer.Elapsed.TotalMilliseconds; info.ThingsMoved += snapshot.Things.Count; }
+                    if (info != null) { info.LoadMs += timer.Elapsed.TotalMilliseconds; info.ThingsMoved += snapshot.Things.Count + (snapshot.PackedPlants?.Length ?? 0) + (snapshot.PackedRocks?.Length ?? 0); }
                     yield return "defend";
                     timer.Restart(); w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                     if (info != null) info.RegionsMs += timer.Elapsed.TotalMilliseconds;

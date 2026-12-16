@@ -337,7 +337,8 @@ namespace OpenWorld
                             rect = SlotRect(old.x, old.z);
                             info.Leftovers += rect.Cells.SelectMany(c => c.GetThingList(map)).Distinct().Count(t => rect.Contains(t.Position));
                             ChunkStore.Current.Put(old.x, old.z, snapshot);
-                            info.Unloaded.AddRange(snapshot.Things); info.ThingsMoved += snapshot.Things.Count;
+                            info.Unloaded.AddRange(snapshot.Things);
+                            info.ThingsMoved += snapshot.Things.Count + (snapshot.PackedPlants?.Length ?? 0) + (snapshot.PackedRocks?.Length ?? 0);
                             SetOwned(old.x, old.z, false);
                         }
                         info.UnloadMs += timer.Elapsed.TotalMilliseconds;
