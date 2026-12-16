@@ -58,7 +58,7 @@ namespace OpenWorld
             boundsVersion = -1;
         }
 
-        internal static Window ActiveWindow(Map map) => map != null && !map.Disposed && map.components != null && map.GetComponent<Window>() is { Initialized: true } w ? w : null;
+        internal static Window ActiveWindow(Map map) => map != null && !map.Disposed && Windows.TryGetInitialized(map, out var w) ? w : null;
         static bool TorusOnly(Map map) => Cylinder.On(map) && ActiveWindow(map) == null;
         internal static bool WantedTorus(Map map) => TorusOnly(map) && map == Find.CurrentMap && !inGhost && !CapturingChunk;
 

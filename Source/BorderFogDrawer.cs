@@ -31,8 +31,11 @@ namespace OpenWorld
         public static int LastOpaqueQuads { get; private set; }
         public static int LastFrozenQuads { get; private set; }
 
+        static Vis[] visGrid;
+
         public static void ClearCache()
         {
+            visGrid = null;
             if (opaqueGreyMat != null) { UnityEngine.Object.Destroy(opaqueGreyMat); opaqueGreyMat = null; }
             if (undiscEdgeMat != null) { UnityEngine.Object.Destroy(undiscEdgeMat); undiscEdgeMat = null; }
             if (frozenEdgeMat != null) { UnityEngine.Object.Destroy(frozenEdgeMat); frozenEdgeMat = null; }
@@ -109,7 +112,9 @@ namespace OpenWorld
             int minCZ = GlobalGrid.FloorDiv(gMinZ, 50) - 1, maxCZ = GlobalGrid.FloorDiv(gMaxZ, 50) + 1;
 
             int cw = maxCX - minCX + 1, ch = maxCZ - minCZ + 1;
-            var grid = new Vis[cw * ch];
+            int needed = cw * ch;
+            if (visGrid == null || visGrid.Length < needed) visGrid = new Vis[needed];
+            var grid = visGrid;
             for (int dz = 0; dz < ch; dz++)
                 for (int dx = 0; dx < cw; dx++)
                     grid[dz * cw + dx] = Classify(w, minCX + dx, minCZ + dz);

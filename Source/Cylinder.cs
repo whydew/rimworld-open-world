@@ -165,7 +165,7 @@ namespace OpenWorld
         [HarmonyPatch(typeof(Verse.Profile.MemoryUtility), nameof(Verse.Profile.MemoryUtility.ClearAllMapsAndWorld))]
         static class Patch_ForgetMaps
         {
-            static void Postfix() { Loading.Clear(); maps = Array.Empty<Map>(); CylinderRender.ResetCameraState(); FrozenChunks.ClearCache(); BorderFogDrawer.ClearCache(); }
+            static void Postfix() { Loading.Clear(); maps = Array.Empty<Map>(); CylinderRender.ResetCameraState(); FrozenChunks.ClearCache(); BorderFogDrawer.ClearCache(); Windows.ClearAllCache(); Dormancy.ClearCache(); GcTuning.Reset(); }
         }
 
         static class Patches

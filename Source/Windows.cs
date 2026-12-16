@@ -209,7 +209,47 @@ namespace OpenWorld
         const int SplitCellHysteresis = 25;
         public static IntVec3? SplitCenter;
         public Windows(Game game) { }
-        public static List<Window> All => Find.Maps.Where(m => !WindowCreation.Constructing(m)).Select(m => m.GetComponent<Window>()).Where(w => w.Initialized && !w.Idle).OrderBy(w => w.map.uniqueID).ToList();
+        public static bool AllCacheEnabled = true;
+        static List<Window> cachedAll = new List<Window>();
+        static int cachedAllKey;
+        static int cachedAllCount = -1;
+        internal static void ClearAllCache() { cachedAll = new List<Window>(); cachedAllCount = -1; }
+        public static List<Window> All
+        {
+            get
+            {
+                if (!AllCacheEnabled)
+                    return Find.Maps.Where(m => !WindowCreation.Constructing(m)).Select(m => m.GetComponent<Window>()).Where(w => w.Initialized && !w.Idle).OrderBy(w => w.map.uniqueID).ToList();
+                var maps = Find.Maps;
+                int key = 17;
+                int liveCount = 0;
+                for (int i = 0; i < maps.Count; i++)
+                {
+                    var m = maps[i];
+                    if (WindowCreation.Constructing(m)) continue;
+                    Window w = components.TryGetValue(m, out var cw) ? cw : m.GetComponent<Window>();
+                    if (w != null && w.Initialized && !w.Idle)
+                    {
+                        key = unchecked(key * 31 + m.uniqueID);
+                        liveCount++;
+                    }
+                }
+                if (liveCount == cachedAllCount && key == cachedAllKey) return cachedAll;
+                var list = new List<Window>(liveCount);
+                for (int i = 0; i < maps.Count; i++)
+                {
+                    var m = maps[i];
+                    if (WindowCreation.Constructing(m)) continue;
+                    Window w = components.TryGetValue(m, out var cw) ? cw : m.GetComponent<Window>();
+                    if (w != null && w.Initialized && !w.Idle) list.Add(w);
+                }
+                if (list.Count > 1) list.Sort((a, b) => a.map.uniqueID.CompareTo(b.map.uniqueID));
+                cachedAll = list;
+                cachedAllKey = key;
+                cachedAllCount = liveCount;
+                return cachedAll;
+            }
+        }
         public static List<IntVec3> Addresses(Window w) => Enumerable.Range(0, w.ChunkX.Count).Select(i => new IntVec3(w.ChunkX[i], 0, w.ChunkZ[i])).ToList();
         public static IntVec3 Chunk(Window w, Thing p) { var c = w.GlobalCell(p.Position); return new IntVec3(GlobalGrid.FloorDiv(c.x, 50), 0, GlobalGrid.FloorDiv(c.z, 50)); }
         public static int Distance(IntVec3 a, IntVec3 b)

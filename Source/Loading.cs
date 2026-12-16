@@ -186,6 +186,7 @@ namespace OpenWorld
             var latency = jobs.Count > 0 || (Time.frameCount < backlogUntil && Time.realtimeSinceStartup - backlogStart < 30f)
                 ? GCLatencyMode.SustainedLowLatency : GCLatencyMode.Interactive;
             if (GCSettings.LatencyMode != latency) GCSettings.LatencyMode = latency;
+            GcTuning.Step(jobs.Count == 0);
             if (jobs.Count == 0)
             {
                 WindowMeshes.ReleasePending();

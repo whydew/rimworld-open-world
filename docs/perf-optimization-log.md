@@ -63,3 +63,27 @@
   - `chunks` (`541/0/0`), `autosave` on legacy `origin/main` `.rws` (`14/0/0`, `clean=True`), `stream` (`bulk frozen image matches vanilla readback byte for byte` and `private frozen readback uses reusable pixels` passed, 6/6 strips ready `-818` to `-2897 ms` early; pre-existing `no fog frontier or pending slots` 1 failure unchanged).
   - Release `expedition` (`maintenance/2026-12-15/step4-frozen-chunks/after` vs `step3-bulk-rock/after`): `525/0/0` (`clean=True`, `externalMB=16553.2`, `peakLoadMB=26126.0`, `highExternalLoad=False`).
   - Deltas: **`frozenJpg=5.13 ms / 0.00 MB`** (down from `2,279.38 ms / 102.86 MB`, `-99.8%`), `frozenRead=271.86 ms` (from `458.89 ms`), `frozenMB=10.4 MB` (from `17.7 MB`), `all.excessMsPer10kTicks=0.000` (`over300=0`, `worstMs=260.20`), `all.allocatedMB=9922.9` (`-487.5 MB`), `all.peakPrivateMB=9971.1`, `post.saveMB=88.36 MB`, `post.hitchWorstFrameMs=248.42` (`-34.5%`).
+
+## PR 6 — Step 2b (Slot Dormancy) & Step 5 (GC Tuning, Per-Frame Hygiene & Leak Fix) (`t3/perf-step5-dormancy-gc`)
+- Triggered Step 2b cleanly per Step 1+3 `simTotal` data showing `animals` + `plants` consumed ~61% of `simulation`.
+- `Source/Dormancy.cs`:
+  - Added `Dormancy.Enabled` / `AnimalThrottleEnabled` / `PlantThrottleEnabled` toggles: keeps a 5x5 chunk (`ActiveRadius = 2`) neighborhood around every player pawn, job target, hostile target, colony home zone, and current camera view at 1:1 tick rate, while throttling uninvolved outer wild animals (`1/10` tick cadence aligned with `250`/`2000` hash intervals) and wild plants (`1/5` `TickLong` cadence).
+  - Added `Dormancy.GeyserLeakFixEnabled` toggle calling `Building_SteamGeyser.EndSpray` on `Thing.DeSpawn`, clearing the `TargetInfo.mapInt` reference that pinned closed split maps (`removedMaps alive=0` in `windows` and `travel`; down from `alive=3` to `alive=0-1`).
+- `Source/GcTuning.cs` & `Source/Loading.cs`: added `GcTuning.Enabled` / `UseThresholdGuard` toggles restoring `Interactive` GC latency if machine load hits 88% of threshold and firing non-blocking `GC.Collect(2, GCCollectionMode.Forced, blocking: false)` during idle frames when load exceeds 82%.
+- Per-frame allocation hygiene:
+  - `Source/BorderFogDrawer.cs`: reused `static Vis[] visGrid` across frames instead of allocating per frame.
+  - `Source/Windows.cs` (`Windows.AllCacheEnabled`): cached `Windows.All` list keyed by live map/window IDs.
+  - `Source/Window.cs` (`Window.GroupCacheEnabled`): cached `Window.Group` per `(tick, frame, AllPawnsSpawned.Count)`.
+  - `Source/CylinderRender.cs`: switched `ActiveWindow` to O(1) `Windows.TryGetInitialized`.
+- Verification:
+  - Functional `-NoPerf` suite: `chunks` (`541/0/0`), `catchup` (`186/0/0`), `windows` (`148/0/0`, `removedMaps alive=0`), `recycle` (`178/0/0`), `travel` (`97/0/0`, `tps=875.8`, `removedMaps alive=0`), plus `Tools/test-expedition-report.ps1` passed.
+  - 3 clean Release `expedition` runs (`maintenance/2026-12-15/step5-dormancy-gc/run1..run3`, all `clean=True`):
+    - **Run 1**: `527/0/0`, `all.seconds=232.586` (`tps=208.77`), `excessMsPer10kTicks=0.000`, `over300=0`, `worstMs=256.78`, `gen2=7` (`gen2PauseMs=10.00`), `peakManagedMB=4702.4`, `peakPrivateMB=9461.1`, `perChunkMB=0.138` (`plantsMs=10.94 s`, `animalsMs=61.07 s`).
+    - **Run 2**: `527/0/0`, `all.seconds=218.987` (`tps=211.51`), `excessMsPer10kTicks=0.000`, `over300=0`, `worstMs=289.50`, `gen2=7` (`gen2PauseMs=9.56`), `peakManagedMB=4967.9`, `peakPrivateMB=9303.5`, `perChunkMB=0.137` (`plantsMs=8.91 s`, `animalsMs=56.69 s`).
+    - **Run 3**: `536/0/0`, `all.seconds=243.645` (`tps=223.58`), `excessMsPer10kTicks=1.159`, `over300=1`, `worstMs=306.31`, `gen2=8` (`gen2PauseMs=11.26`), `peakManagedMB=5223.6`, `peakPrivateMB=9524.0`, `perChunkMB=0.138` (`plantsMs=12.76 s`, `animalsMs=63.74 s`).
+  - Roadmap targets vs final 3-run summary (vs `origin/main` `4a5098a` & PR #58):
+    - **Clean-machine gate**: `3/3 clean=True` (`highLoadGen2=0`).
+    - **0 full-blocking Gen2s**: Achieved across all 3 runs (`9.56–11.26 ms` total background Gen2 pause across 7–8 Gen2s; down from `1,978 ms` & `1,528 ms`).
+    - **`over300 <= 1`**: `0`, `0`, `1` (median `0`).
+    - **`excessMsPer10kTicks <= 55 ms`**: `0.000`, `0.000`, `1.159` (**median `0.000 ms`**, down from `555.26 ms` in PR #58).
+    - **`<= 0.3 MB` / stored chunk**: **`0.137–0.138 MB/chunk`** (down from `~2.3 MB/chunk`), `post.saveMB` `130.78 -> 86.53–87.86 MB`, travel TPS `142.04 -> 208.77–223.58 TPS` (`-33.9%` travel duration on Run 2).
