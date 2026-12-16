@@ -43,3 +43,12 @@
   - Release `expedition` (`maintenance/2026-12-15/step2a-sim-fixes/after` vs `step1-shrink-chunks/after`): `526/0/0` (`clean=True`, `externalMB=16471.5`, `peakLoadMB=25170.2`, `highExternalLoad=False`).
   - Deltas: `all.seconds=281.588` (`-3.55%`), `all.excessMsPer10kTicks=0.000` (`-100%`), `all.over300=0` (`-100%`), `all.worstMs=286.12` (`-21.02%`), `all.p99Ms=105.83` (`-5.36%`), `all.peakPrivateMB=9964.9` (`-259 MB`), `post.hitchWorstFrameMs=231.18` (`-36.19%`), `perChunkMB=0.139` (`573` snapshots = `79.8 MB`, `535` frozen = `17.9 MB`).
   - Simulation breakdown (`simTotal` over `141,061` mapTicks): `simulation=195.91 s`, `animals=88.46 s`, `plants=28.47 s`, `env=22.14 s` (`steadyEnv=14.03 s`), `colonists=16.16 s`, `mapPre=13.61 s`, `buildings=6.22 s`, `wildSpawns=5`.
+
+## PR 4 — Step 3: Bulk Rock Spawn / Despawn (`t3/perf-step3-bulk-rock`)
+- Added `Source/BulkRock.cs` (`BulkRock.Enabled` toggle) with cached `ThingListGroupHelper` indices per rock `ThingDef`:
+  - `BulkRock.DespawnBatchSteps`: fast-despawns single-cell unmodified/pure natural rock `Mineable` buildings alongside `purePlants` in `UnloadManySteps`, directly updating `thingGrid`, `edificeGrid`, `coverGrid`, `linkGrid`, `glowGrid`, border `RegionListersUpdater`/`RegionDirtyer`, `reachability`, `exitMapGrid`, and chunk section dirtying without `Thing.DeSpawn`/`Building.DeSpawn` per-rock overhead.
+  - `BulkRock.RestoreRocksSteps`: instantiates `Mineable` directly without `ThingMaker` + `Rand` calls and populates `spawnedThings`, `listerThings`, `thingGrid`, `edificeGrid`, `coverGrid`, `linkGrid`, `glowGrid`, `snowGrid`/`sandGrid`, `pathing`, border regions, and section dirty flags in sliced batches with `GenSpawn` fallback for non-pure or occupied cells.
+- Verification:
+  - Functional `-NoPerf` suite: `chunks` (`541/0/0`), `catchup` (`186/0/0`), `windows` (`148/0/0`), `recycle` (`178/0/0`), `travel` (`97/0/0`), all `clean=True`.
+  - Release `expedition` (`maintenance/2026-12-15/step3-bulk-rock/after` vs `step2a-sim-fixes/after`): `521/0/0` (`clean=True`, `externalMB=16595.2`, `peakLoadMB=25488.8`, `highExternalLoad=False`).
+  - Deltas: `all.tps=176.47` (`+6.76%`), `all.wallMsPerTick=5.667` (`-6.33%`), `all.allocatedMBPer10kTicks=1925.21` (`-15.12%`), `all.p95Ms=81.63` (`-3.56%`), `all.p99Ms=103.68` (`-2.03%`), `all.peakManagedMB=5076.7` (`-259.8 MB`), `post.saveS=1.30 s` (`-42.48%`), `perChunkMB=0.140` (`573` snapshots = `80.0 MB`).
