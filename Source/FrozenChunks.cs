@@ -431,13 +431,13 @@ namespace OpenWorld
         /// <summary>Fallback for snapshots loaded from saves that predate FrozenTile JPG captures.</summary>
         static Texture2D BuildFallbackTexture(ChunkSnapshot s)
         {
-            if (s == null || s.Cells == null || s.Cells.Count != 2500) return null;
+            if (s == null || s.CellCount != 2500) return null;
             var tex = new Texture2D(50, 50, TextureFormat.RGBA32, false);
             var pixels = new Color32[2500];
-            var values = new int[s.Cells.Count * 8];
+            var values = new int[s.CellCount * 8];
             DataSerializeUtility.LoadInt(s.Grids, values.Length, (i, v) => values[i] = v);
             var palette = s.Palette;
-            for (int n = 0; n < s.Cells.Count; n++)
+            for (int n = 0; n < s.CellCount; n++)
             {
                 int p = n * 8;
                 bool fogged = values[p + 7] != 0;
@@ -452,9 +452,19 @@ namespace OpenWorld
                     var terrain = tIdx > 0 && tIdx <= palette.Count ? DefDatabase<TerrainDef>.GetNamedSilentFail(palette[tIdx - 1]) : null;
                     c = terrain != null ? MinimapImage.TerrainColor(terrain) : new Color(0.35f, 0.3f, 0.22f, 1f);
                 }
-                var cell = s.Cells[n];
+                var cell = s.CellAt(n);
                 int lx = GlobalGrid.Mod(cell.x, 50), lz = GlobalGrid.Mod(cell.z, 50);
                 pixels[lz * 50 + lx] = c;
+            }
+            if (s.PackedRocks != null)
+            {
+                Color rockColor = new Color(0.55f, 0.48f, 0.36f, 1f);
+                for (int i = 0; i < s.PackedRocks.Length; i++)
+                {
+                    var cell = s.CellAt(s.PackedRocks[i].CellIndex);
+                    int lx = GlobalGrid.Mod(cell.x, 50), lz = GlobalGrid.Mod(cell.z, 50);
+                    pixels[lz * 50 + lx] = rockColor;
+                }
             }
             foreach (var t in s.Things)
             {

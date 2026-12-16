@@ -29,7 +29,7 @@ namespace OpenWorld
             return area;
         }
         public static bool Generated(IntVec3 c) =>
-            ChunkStore.Current.Snapshots.Any(s => Windows.Distance(c, new IntVec3(s.X, 0, s.Z)) == 0) ||
+            ChunkStore.Current.HasSnapshot(c.x, c.z) ||
             Windows.All.Any(w => Windows.Addresses(w).Any(a => w.Owns(a.x, a.z) && Windows.Distance(a, c) == 0));
         public static IEnumerable<string> EnsureSteps(IntVec3 chunk)
         {

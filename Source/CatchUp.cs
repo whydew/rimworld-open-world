@@ -62,6 +62,47 @@ namespace OpenWorld
             // Plants start at a random age (as vanilla), so many reach their lifespan over a gap; one batched removal
             // instead of a whole-map list scan per plant (5 s for one fixture chunk).
             var deadPlants = new List<Thing>();
+            void UpdatePlant(Plant plant)
+            {
+                if (plant.LifeStage == PlantLifeStage.Sowing) return;
+                plants++; plant.Age += elapsed;
+                if (!plant.Blighted && !plant.Position.Roofed(map) && plant.LifeStage == PlantLifeStage.Growing)
+                {
+                    if (!growthFactors.TryGetValue(plant.def, out float factor))
+                    {
+                        foreach (float temp in temperatures) factor += PlantUtility.GrowthRateFactorFor_Temperature(plant.def, temp) / samples;
+                        growthFactors.Add(plant.def, factor);
+                    }
+                    float before = plant.Growth;
+                    plant.Growth += elapsed / (60000f * plant.def.plant.growDays) * .55f * plant.GrowthRateFactor_Fertility * factor;
+                    if (plant.Growth > before) grown++;
+                }
+                // Vanilla: past its lifespan a plant takes 0.005 HP of rot per tick until it dies.
+                int overshoot = plant.def.plant.LimitedLifespan ? Math.Min(elapsed, plant.Age - plant.def.plant.LifespanTicks) : 0;
+                int dying = overshoot > 0 ? Mathf.CeilToInt(overshoot * .005f) : 0;
+                if (dying >= plant.HitPoints) deadPlants.Add(plant);
+                else { if (dying > 0) plant.HitPoints -= dying; checkMakeLeafless(plant); }
+            }
+            if (snapshot.PackedPlants != null && snapshot.PackedPlants.Length > 0)
+            {
+                var tg = map.thingGrid;
+                var seenPacked = new HashSet<Plant>(ReferenceEqualityComparer.Instance);
+                for (int i = 0; i < snapshot.PackedPlants.Length; i++)
+                {
+                    ref readonly var pp = ref snapshot.PackedPlants[i];
+                    var cell = snapshot.CellAt(pp.CellIndex);
+                    string defName = snapshot.Palette[pp.DefIndex - 1];
+                    var list = tg.ThingsListAtFast(cell);
+                    for (int k = 0; k < list.Count; k++)
+                    {
+                        if (list[k] is Plant plant && plant.Spawned && plant.Map == map && !plant.sown && plant.def.defName == defName && seenPacked.Add(plant))
+                        {
+                            UpdatePlant(plant);
+                            break;
+                        }
+                    }
+                }
+            }
             foreach (var thing in snapshot.Things)
             {
                 if (!thing.Spawned || thing.Map != map) continue;
@@ -86,24 +127,7 @@ namespace OpenWorld
                 if (!thing.Spawned) continue;
                 if (thing is Plant plant)
                 {
-                    if (plant.LifeStage == PlantLifeStage.Sowing) continue;
-                    plants++; plant.Age += elapsed;
-                    if (!plant.Blighted && !plant.Position.Roofed(map) && plant.LifeStage == PlantLifeStage.Growing)
-                    {
-                        if (!growthFactors.TryGetValue(plant.def, out float factor))
-                        {
-                            foreach (float temp in temperatures) factor += PlantUtility.GrowthRateFactorFor_Temperature(plant.def, temp) / samples;
-                            growthFactors.Add(plant.def, factor);
-                        }
-                        float before = plant.Growth;
-                        plant.Growth += elapsed / (60000f * plant.def.plant.growDays) * .55f * plant.GrowthRateFactor_Fertility * factor;
-                        if (plant.Growth > before) grown++;
-                    }
-                    // Vanilla: past its lifespan a plant takes 0.005 HP of rot per tick until it dies.
-                    int overshoot = plant.def.plant.LimitedLifespan ? Math.Min(elapsed, plant.Age - plant.def.plant.LifespanTicks) : 0;
-                    int dying = overshoot > 0 ? Mathf.CeilToInt(overshoot * .005f) : 0;
-                    if (dying >= plant.HitPoints) deadPlants.Add(plant);
-                    else { if (dying > 0) plant.HitPoints -= dying; checkMakeLeafless(plant); }
+                    UpdatePlant(plant);
                     continue;
                 }
                 if (thing is Pawn pawn)

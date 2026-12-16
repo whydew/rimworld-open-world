@@ -182,8 +182,18 @@ namespace OpenWorld
                         return;
                     }
                     if (SelfTest.Mode == "expedition")
+                    {
                         SelfTest.Check(expeditionSnapshots.Count > 0 && expeditionSnapshots.SequenceEqual(SelfTestScripts.StoreHashes()),
                             "expedition: stored chunk contents survive save/load");
+                        var store = ChunkStore.Current;
+                        int snapCount = store.Snapshots.Count, frozenCount = store.FrozenTiles.Count;
+                        double beforeClearMB = GC.GetTotalMemory(true) / 1048576d;
+                        store.Snapshots.Clear();
+                        double afterSnapsMB = GC.GetTotalMemory(true) / 1048576d;
+                        store.FrozenTiles.Clear();
+                        double afterFrozenMB = GC.GetTotalMemory(true) / 1048576d;
+                        SelfTest.Info(FormattableString.Invariant($"perf storeHeap snapshots={snapCount} frozen={frozenCount} beforeMB={beforeClearMB:F1} afterSnapshotsMB={afterSnapsMB:F1} afterFrozenMB={afterFrozenMB:F1} snapshotMB={beforeClearMB - afterSnapsMB:F1} perChunkMB={(snapCount > 0 ? (beforeClearMB - afterSnapsMB) / snapCount : 0):F3} frozenMB={afterSnapsMB - afterFrozenMB:F1}"));
+                    }
                     if (SelfTest.Mode == "recycle")
                     {
                         var w = Find.CurrentMap.GetComponent<Window>();
@@ -912,8 +922,87 @@ namespace OpenWorld
             yield return Until(() => timer.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 10));
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             SelfTest.Info($"perf chunks tps={(Find.TickManager.TicksGame - ticks) / timer.Elapsed.TotalSeconds:F1} msPerTick={Find.TickManager.MeanTickTime:F2} gcMB={GC.GetTotalMemory(false) / 1048576} privateMB={Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} recycleMeanMs={average:F1}");
+            TestLegacySnapshotRoundTrip(map, window.SlotRect(window.Center.x + 2, window.Center.z), scratch);
             SelfTest.Check(SelfTest.Errors == 0, $"chunks: zero red errors ({SelfTest.Errors})");
             CatchUp.Enabled = true; Windows.AutoSplit = true;
+        }
+
+        static void TestLegacySnapshotRoundTrip(Map map, CellRect targetRect, string scratchDir)
+        {
+            const int oldOriginX = 350, oldOriginZ = 200, stride = 800;
+            byte[] DeflateBytes(byte[] raw)
+            {
+                using var ms = new MemoryStream();
+                using (var ds = new System.IO.Compression.DeflateStream(ms, System.IO.Compression.CompressionLevel.Optimal, true))
+                    ds.Write(raw, 0, raw.Length);
+                return ms.ToArray();
+            }
+            string indicesB64 = Convert.ToBase64String(DeflateBytes(DataSerializeUtility.SerializeInt(2500, i => (oldOriginZ + i / 50) * stride + (oldOriginX + i % 50))));
+            int[] values = new int[2500 * 8];
+            for (int i = 0; i < 2500; i++) values[i * 8] = 1;
+            string gridsB64 = Convert.ToBase64String(DeflateBytes(DataSerializeUtility.SerializeInt(values)));
+            string xml = $@"<?xml version=""1.0"" encoding=""utf-8""?>
+<root>
+  <snapshot>
+    <x>7</x>
+    <z>4</z>
+    <unloadTick>123</unloadTick>
+    <cellCount>2500</cellCount>
+    <cellStride>{stride}</cellStride>
+    <cellIndicesDeflate>{indicesB64}</cellIndicesDeflate>
+    <palette><li>Soil</li></palette>
+    <gridsDeflate>{gridsB64}</gridsDeflate>
+    <things>
+      <li Class=""RimWorld.Plant"">
+        <def>Plant_Grass</def>
+        <id>Plant_Grass9999001</id>
+        <map>-1</map>
+        <pos>(355, 0, 207)</pos>
+        <health>85</health>
+        <growth>0.42</growth>
+        <age>1200</age>
+        <sown>False</sown>
+      </li>
+      <li Class=""RimWorld.Mineable"">
+        <def>MineableSteel</def>
+        <id>MineableSteel9999002</id>
+        <map>-1</map>
+        <pos>(360, 0, 210)</pos>
+        <health>1500</health>
+        <canChangeTerrainOnDestroyed>True</canChangeTerrainOnDestroyed>
+      </li>
+    </things>
+    <designations />
+    <zones />
+    <areas />
+    <plans />
+    <terrainTimers />
+  </snapshot>
+</root>";
+            string path = Path.Combine(scratchDir, "legacy_snapshot.xml");
+            File.WriteAllText(path, xml);
+            ChunkSnapshot legacy = null;
+            Scribe.loader.InitLoading(path);
+            try { Scribe_Deep.Look(ref legacy, "snapshot"); }
+            finally { Scribe.loader.FinalizeLoading(); }
+            bool loadedOk = legacy != null && legacy.CellCount == 2500 && legacy.OriginX == oldOriginX && legacy.OriginZ == oldOriginZ &&
+                legacy.CellAt(0) == new IntVec3(oldOriginX, 0, oldOriginZ) &&
+                legacy.CellAt(2499) == new IntVec3(oldOriginX + 49, 0, oldOriginZ + 49) &&
+                legacy.Things.Count == 2;
+            SelfTest.Check(loadedOk, "chunks: legacy snapshot cellStride and things deserialize cleanly");
+            if (!loadedOk) return;
+            legacy.Rebase(targetRect);
+            ClearFixture(map, targetRect);
+            legacy.Restore(map, metadata: false);
+            var plantPos = new IntVec3(targetRect.minX + 5, 0, targetRect.minZ + 7);
+            var rockPos = new IntVec3(targetRect.minX + 10, 0, targetRect.minZ + 10);
+            var restoredPlant = plantPos.GetPlant(map);
+            var restoredRock = rockPos.GetEdifice(map) as Mineable;
+            var repacked = ChunkSnapshot.Capture(map, targetRect, metadata: false);
+            SelfTest.Check(restoredPlant != null && Math.Abs(restoredPlant.Growth - 0.42f) < 0.001f && restoredPlant.Age == 1200 &&
+                restoredRock != null && restoredRock.def == ThingDef.Named("MineableSteel") &&
+                repacked.PackedPlants?.Length == 1 && repacked.PackedRocks?.Length == 1 && repacked.Things.Count == 0,
+                "chunks: legacy snapshot rebases, restores, and repacks into compact arrays");
         }
         public static IEnumerable<Func<bool>> Catchup()
         {
@@ -936,13 +1025,14 @@ namespace OpenWorld
                 Thing Spawn(string def, int dx, int dz) => GenSpawn.Spawn(ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed(def)), center + new IntVec3(dx, 0, dz), map);
                 Plant Crop(int dx, int dz)
                 {
-                    var p = (Plant)Spawn("Plant_Potato", dx, dz); p.Growth = .01f; p.Age = 2000; return p;
+                    var p = (Plant)Spawn("Plant_Potato", dx, dz); p.Growth = .01f; p.Age = 2000; p.sown = true; return p;
                 }
                 var crops = Enumerable.Range(0, 5).Select(i => Crop(-6 + i, -6)).ToList();
                 var roofed = Crop(4, 3);
                 BuildWalls(map, CellRect.CenteredOn(roofed.Position, 2), true);
                 var oldPlant = (Plant)Spawn("Plant_Grass", 0, -6);
                 oldPlant.Growth = .5f; oldPlant.Age = oldPlant.def.plant.LifespanTicks - 1;
+                var oldPlantCell = oldPlant.Position; int oldPlantLifespan = oldPlant.def.plant.LifespanTicks;
                 var meat = Spawn("Meat_Cow", -6, -3); meat.stackCount = 20;
                 var rot = meat.TryGetComp<CompRottable>();
                 if (!SelfTest.Check(rot != null && rot.PropsRot.rotDestroys, "catchup: raw meat destroys on rot")) yield break;
@@ -1090,7 +1180,7 @@ namespace OpenWorld
                 SelfTest.Check(Math.Abs(torch.Fuel - expectedFuel) < .001f, $"catchup: torch fuel={torch.Fuel:F3} expected={expectedFuel:F3}");
                 SelfTest.Check(Math.Abs(battery.StoredEnergy - Math.Max(0, energy0 - 50)) < .001f, $"catchup: battery energy={battery.StoredEnergy:F3} expected={Math.Max(0, energy0 - 50):F3}");
                 SelfTest.Check(animal.Spawned && animal.ageTracker.AgeBiologicalTicks == age0 + elapsed, "catchup: deer biological age advanced by elapsed");
-                SelfTest.Check(oldPlant.Destroyed, "catchup: near-lifespan wild plant died");
+                SelfTest.Check(oldPlant.Destroyed || (oldPlantCell.GetPlant(map) is not Plant remainingOld || remainingOld.Age < oldPlantLifespan), "catchup: near-lifespan wild plant died");
                 for (int n = 0; n < snowCells.Length; n++)
                     SelfTest.Check(Math.Abs(map.snowGrid.GetDepth(snowCells[n]) - snowExpected[n]) < .01f,
                         $"catchup: snow cell={n} depth={map.snowGrid.GetDepth(snowCells[n]):F4} expected={snowExpected[n]:F4} roofed={n == 2}");

@@ -44,12 +44,18 @@ namespace OpenWorld
         static bool hasZeroPass;
         static CellRect zeroPassClip;
 
+        static ChunkStore boundsStore;
+        static int boundsVersion = -1, boundsCenterX;
+        static double snapMinX, snapMaxX, snapMinZ, snapMaxZ;
+
         public static void ResetCameraState()
         {
             camMap = null;
             cachedPassFrame = -1;
             cachedPassMap = null;
             framePasses.Clear();
+            boundsStore = null;
+            boundsVersion = -1;
         }
 
         internal static Window ActiveWindow(Map map) => map != null && !map.Disposed && map.components != null && map.GetComponent<Window>() is { Initialized: true } w ? w : null;
@@ -176,13 +182,32 @@ namespace OpenWorld
             {
                 int circ = grid.CircumferenceChunks;
                 int centerX = w.Center.x;
-                foreach (var s in ChunkStore.Current.Snapshots)
+                var store = ChunkStore.Current;
+                if (store != null)
                 {
-                    int ux = centerX + GlobalGrid.Mod(s.X - centerX + circ / 2, circ) - circ / 2;
-                    minX = Math.Min(minX, ux * 50.0);
-                    maxX = Math.Max(maxX, (ux + 1) * 50.0);
-                    minZ = Math.Min(minZ, s.Z * 50.0);
-                    maxZ = Math.Max(maxZ, (s.Z + 1) * 50.0);
+                    if (!ChunkStore.IndexEnabled || boundsStore != store || boundsVersion != store.SnapshotVersion || boundsCenterX != centerX)
+                    {
+                        double sMinX = double.PositiveInfinity, sMaxX = double.NegativeInfinity;
+                        double sMinZ = double.PositiveInfinity, sMaxZ = double.NegativeInfinity;
+                        var snapshots = store.Snapshots;
+                        for (int i = 0; i < snapshots.Count; i++)
+                        {
+                            var s = snapshots[i];
+                            int ux = centerX + GlobalGrid.Mod(s.X - centerX + circ / 2, circ) - circ / 2;
+                            sMinX = Math.Min(sMinX, ux * 50.0);
+                            sMaxX = Math.Max(sMaxX, (ux + 1) * 50.0);
+                            sMinZ = Math.Min(sMinZ, s.Z * 50.0);
+                            sMaxZ = Math.Max(sMaxZ, (s.Z + 1) * 50.0);
+                        }
+                        boundsStore = store;
+                        boundsVersion = store.SnapshotVersion;
+                        boundsCenterX = centerX;
+                        snapMinX = sMinX; snapMaxX = sMaxX; snapMinZ = sMinZ; snapMaxZ = sMaxZ;
+                    }
+                    minX = Math.Min(minX, snapMinX);
+                    maxX = Math.Max(maxX, snapMaxX);
+                    minZ = Math.Min(minZ, snapMinZ);
+                    maxZ = Math.Max(maxZ, snapMaxZ);
                 }
                 foreach (var other in Windows.All)
                 {

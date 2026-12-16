@@ -436,8 +436,8 @@ namespace OpenWorld
             {
                 int owners = windows.Count(w => w.Owns(w.ResolveChunk(c).x, c.z));
                 bool pending = windows.Any(w => { var rc = w.ResolveChunk(c); return w.InRange(rc.x, rc.z) && w.Pending.Contains(w.SlotIndex(rc.x, rc.z)); });
-                if (owners != 1 && !(owners == 0 && (pending || ChunkStore.Current.Snapshots.Any(s => s.X == c.x && s.Z == c.z)))) errors.Add($"chunk {c}: {owners} owners");
-                if (owners > 0 && ChunkStore.Current.Snapshots.Any(s => s.X == c.x && s.Z == c.z)) errors.Add($"chunk {c}: also stored");
+                if (owners != 1 && !(owners == 0 && (pending || ChunkStore.Current.HasSnapshot(c.x, c.z)))) errors.Add($"chunk {c}: {owners} owners");
+                if (owners > 0 && ChunkStore.Current.HasSnapshot(c.x, c.z)) errors.Add($"chunk {c}: also stored");
             }
             foreach (var w in windows)
                 foreach (var c in Addresses(w).Where(c => !w.Owns(c.x, c.z)))
