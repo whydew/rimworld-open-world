@@ -12,11 +12,13 @@ namespace OpenWorld
     public static partial class CatchUp
     {
         public static bool Enabled = true;
+        internal static bool LastChangedVisuals { get; private set; }
         static readonly Action<Plant> checkMakeLeafless = AccessTools.MethodDelegate<Action<Plant>>(AccessTools.Method(typeof(Plant), "CheckMakeLeafless"));
 
         // Called only for stored chunks, after spawning and rebuilding rooms. Never ticks a map.
         public static void Apply(Map map, ChunkSnapshot snapshot, int elapsed)
         {
+            LastChangedVisuals = false;
             if (!Enabled || elapsed <= 0) return;
             Rand.PushState(Gen.HashCombineInt(Gen.HashCombineInt(snapshot.X, snapshot.Z), snapshot.UnloadTick));
             try { ApplySeeded(map, snapshot, elapsed); }
@@ -74,8 +76,14 @@ namespace OpenWorld
                         growthFactors.Add(plant.def, factor);
                     }
                     float before = plant.Growth;
+                    bool wasMature = plant.LifeStage == PlantLifeStage.Mature;
                     plant.Growth += elapsed / (60000f * plant.def.plant.growDays) * .55f * plant.GrowthRateFactor_Fertility * factor;
-                    if (plant.Growth > before) grown++;
+                    if (plant.Growth > before)
+                    {
+                        grown++;
+                        if ((!wasMature && plant.LifeStage == PlantLifeStage.Mature) || (int)(before * 10f) != (int)(plant.Growth * 10f))
+                            LastChangedVisuals = true;
+                    }
                 }
                 // Vanilla: past its lifespan a plant takes 0.005 HP of rot per tick until it dies.
                 int overshoot = plant.def.plant.LimitedLifespan ? Math.Min(elapsed, plant.Age - plant.def.plant.LifespanTicks) : 0;
@@ -161,9 +169,14 @@ namespace OpenWorld
                 var battery = thing.TryGetComp<CompPowerBattery>();
                 if (battery != null) batteries++;
             }
-            if (deadPlants.Count > 0) BatchRemoval.Run(map, deadPlants, () => { foreach (var p in deadPlants) if (p.Spawned) p.Destroy(DestroyMode.Vanish); });
-            ApplySnow(map, snapshot, temperatures, snowRates, elapsed);
+            if (deadPlants.Count > 0)
+            {
+                LastChangedVisuals = true;
+                BatchRemoval.Run(map, deadPlants, () => { foreach (var p in deadPlants) if (p.Spawned) p.Destroy(DestroyMode.Vanish); });
+            }
+            if (ApplySnow(map, snapshot, temperatures, snowRates, elapsed)) LastChangedVisuals = true;
             int regrown = Regrow(map, snapshot, elapsed);
+            if (rotted > 0 || deteriorated > 0 || regrown > 0) LastChangedVisuals = true;
             FeedAnimals(map, snapshot, elapsed);
             if (SelfTest.Enabled) SelfTest.Info($"catchup chunk=({snapshot.X},{snapshot.Z}) elapsedDays={elapsed / 60000f:F2} meanTemp={meanTemp:F2} plants={plants} grown={grown} died={deadPlants.Count} rotted={rotted} deteriorated={deteriorated} fuel={fuel} batteries={batteries} animals={animals} ms={timer.Elapsed.TotalMilliseconds:F2}");
             if (SelfTest.Enabled && SelfTest.Mode == "catchup") SelfTest.Info($"catchup: regrown={regrown}");

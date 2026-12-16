@@ -83,7 +83,60 @@ namespace OpenWorld
         public IntVec3 ResolveChunk(IntVec3 c) => ResolveChunk(c.x, c.z);
         public int SlotIndex(int x, int z) { var slot = SlotOf(x, z); return slot.z * Slots + slot.x; }
         public bool Owns(int x, int z) => InRange(x, z) && (Owned.Count == 0 || Owned[SlotIndex(x, z)]);
-        public void SetOwned(int x, int z, bool value) { if (Owned.Count == 0) Owned = Enumerable.Repeat(true, Slots * Slots).ToList(); Owned[SlotIndex(x, z)] = value; }
+        static long nextContentVersion = 1;
+        long[] slotContentVersions;
+        internal static long NextContentVersion() => System.Threading.Interlocked.Increment(ref nextContentVersion);
+        void EnsureSlotVersions()
+        {
+            int n = Slots * Slots;
+            if (n > 0 && (slotContentVersions == null || slotContentVersions.Length != n)) slotContentVersions = new long[n];
+        }
+        internal long GetSlotVersion(int x, int z)
+        {
+            EnsureSlotVersions();
+            int idx = SlotIndex(x, z);
+            if (slotContentVersions[idx] == 0) slotContentVersions[idx] = NextContentVersion();
+            return slotContentVersions[idx];
+        }
+        internal void SetSlotRestoredClean(int x, int z, bool cleanCatchUp)
+        {
+            EnsureSlotVersions();
+            int idx = SlotIndex(x, z);
+            slotContentVersions[idx] = cleanCatchUp && FrozenChunks.TryGetCapturedSlotVersion(x, z, out long capVer)
+                ? capVer : NextContentVersion();
+        }
+        internal void SetSlotVersionDirty(int x, int z)
+        {
+            EnsureSlotVersions();
+            slotContentVersions[SlotIndex(x, z)] = NextContentVersion();
+        }
+        internal void BumpSlotVersionAtCell(IntVec3 loc, bool adjacent)
+        {
+            if (!Initialized || Building || Slots <= 0) return;
+            EnsureSlotVersions();
+            int sx = loc.x / 50, sz = loc.z / 50;
+            void Bump(int ix, int iz)
+            {
+                if ((uint)ix >= (uint)Slots || (uint)iz >= (uint)Slots) return;
+                int idx = iz * Slots + ix;
+                if ((Owned.Count == 0 || Owned[idx]) && !Pending.Contains(idx))
+                    slotContentVersions[idx] = NextContentVersion();
+            }
+            Bump(sx, sz);
+            if (adjacent)
+            {
+                int mx = loc.x % 50, mz = loc.z % 50;
+                if (mx == 0) Bump(sx - 1, sz); else if (mx == 49) Bump(sx + 1, sz);
+                if (mz == 0) Bump(sx, sz - 1); else if (mz == 49) Bump(sx, sz + 1);
+            }
+        }
+        public void SetOwned(int x, int z, bool value)
+        {
+            if (Owned.Count == 0) Owned = Enumerable.Repeat(true, Slots * Slots).ToList();
+            int idx = SlotIndex(x, z);
+            Owned[idx] = value;
+            if (!value && slotContentVersions != null) slotContentVersions[idx] = 0;
+        }
         // The caller has already unloaded the slot, including clearing its cell grids.
         public void MakeForeign(int x, int z)
         {
@@ -281,7 +334,7 @@ namespace OpenWorld
                     foreach (var old in leaving.Where(c => Pending.Contains(SlotIndex(c.x, c.z))).ToList())
                     {
                         var snapshot = ChunkStore.Current.Take(old.x, old.z);
-                        if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick); SetOwned(old.x, old.z, true); }
+                        if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick); SetOwned(old.x, old.z, true); SetSlotRestoredClean(old.x, old.z, !CatchUp.LastChangedVisuals); }
                         Pending.Remove(SlotIndex(old.x, old.z));
                         map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                         yield return true;
@@ -362,7 +415,7 @@ namespace OpenWorld
                 foreach (var old in leaving)
                 {
                     var snapshot = ChunkStore.Current.Take(old.x, old.z);
-                    if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick); SetOwned(old.x, old.z, true); }
+                    if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick); SetOwned(old.x, old.z, true); SetSlotRestoredClean(old.x, old.z, !CatchUp.LastChangedVisuals); }
                     Pending.Remove(SlotIndex(old.x, old.z));
                     map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return true;
                 }

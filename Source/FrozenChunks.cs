@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Threading;
 using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
@@ -20,7 +24,14 @@ namespace OpenWorld
     {
         public const int CaptureRes = 512;
         const int MaxCachedTextures = 128;
+        const int MaxPooledPixelBuffers = 16;
         const int JpgQuality = 75;
+
+        public static bool ContentVersioningEnabled = true;
+        public static bool PreGreyEnabled = true;
+        public static bool PoolTexturesEnabled = true;
+        public static bool AsyncEncodeEnabled = true;
+        public static int SkippedCaptures { get; private set; }
 
         sealed class CacheEntry
         {
@@ -29,6 +40,30 @@ namespace OpenWorld
             public Texture2D Texture;
             public Material Material;
             public LinkedListNode<long> Node;
+        }
+
+        struct EncodeJob
+        {
+            public long Key;
+            public int Cx, Cz;
+            public long Stamp;
+            public int FormatVersion;
+            public long SlotVersion;
+            public int Generation;
+            public byte[] Rgba;
+            public ChunkStore Store;
+        }
+
+        struct EncodeResult
+        {
+            public long Key;
+            public int Cx, Cz;
+            public long Stamp;
+            public int FormatVersion;
+            public long SlotVersion;
+            public int Generation;
+            public byte[] Jpg;
+            public ChunkStore Store;
         }
 
         static readonly AccessTools.FieldRef<MapDrawer, Section[,]> drawerSections =
@@ -44,7 +79,6 @@ namespace OpenWorld
         static Camera captureCam;
         static RenderTexture captureRt;
         static Texture2D captureReadTex;
-        static byte[] captureRows;
         static byte[] readPixels;
         [ThreadStatic] static bool readingCapture;
         static bool captureRequested;
@@ -54,8 +88,259 @@ namespace OpenWorld
         static readonly Dictionary<long, CacheEntry> cache = new Dictionary<long, CacheEntry>();
         static readonly LinkedList<long> lru = new LinkedList<long>();
         static readonly Dictionary<long, int> versions = new Dictionary<long, int>();
+        static readonly Stack<Texture2D> texPool = new Stack<Texture2D>();
+        static readonly Stack<Material> matPool = new Stack<Material>();
+        static readonly Dictionary<long, (long SlotVersion, int FormatVersion)> capturedVersions = new Dictionary<long, (long, int)>();
+        static readonly Dictionary<long, long> latestStamps = new Dictionary<long, long>();
+        static readonly HashSet<long> inFlightKeys = new HashSet<long>();
+        static long nextStamp;
         static int lazyCapturesThisFrame;
         static int lazyCaptureFrame = -1;
+        static int lastDrainFrame = -1;
+
+        static readonly object queueLock = new object();
+        static readonly Queue<EncodeJob> pendingQueue = new Queue<EncodeJob>();
+        static readonly Queue<EncodeResult> completedQueue = new Queue<EncodeResult>();
+        static readonly Stack<byte[]> pixelPool = new Stack<byte[]>();
+        static readonly MemoryStream encodeStream = new MemoryStream(65536);
+        static Thread encodeWorker;
+        static bool workerBusy;
+        static int workerGeneration;
+
+        [DllImport("stb", ExactSpelling = true)]
+        static extern unsafe int stbi_write_jpg_to_func(
+            delegate* unmanaged[Cdecl]<void*, void*, int, void> func,
+            void* context, int w, int h, int comp, void* data, int quality);
+
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        static unsafe void AppendToStream(void* context, void* data, int size)
+        {
+            ((MemoryStream)GCHandle.FromIntPtr((nint)context).Target).Write(new ReadOnlySpan<byte>(data, size));
+        }
+
+        static unsafe byte[] EncodeTopDownRgbaToJpg(byte[] rgba, int width, int height, int quality, MemoryStream stream)
+        {
+            stream.SetLength(0);
+            GCHandle handle = GCHandle.Alloc(stream);
+            try
+            {
+                fixed (byte* ptr = rgba)
+                {
+                    if (stbi_write_jpg_to_func(&AppendToStream, (void*)GCHandle.ToIntPtr(handle),
+                        width, height, 4, ptr, Math.Clamp(quality, 1, 100)) == 0)
+                        return Array.Empty<byte>();
+                }
+            }
+            finally { handle.Free(); }
+            return stream.ToArray();
+        }
+
+        static byte[] RentPixelBuffer(int len)
+        {
+            lock (queueLock)
+            {
+                if (pixelPool.Count > 0)
+                {
+                    var buf = pixelPool.Pop();
+                    if (buf.Length == len) return buf;
+                }
+            }
+            return new byte[len];
+        }
+
+        static void ReturnPixelBuffer(byte[] buf)
+        {
+            if (buf == null || buf.Length != CaptureRes * CaptureRes * 4) return;
+            lock (queueLock)
+            {
+                if (pixelPool.Count < MaxPooledPixelBuffers) pixelPool.Push(buf);
+            }
+        }
+
+        static void EnsureWorker()
+        {
+            if (encodeWorker != null) return;
+            encodeWorker = new Thread(WorkerLoop)
+            {
+                Name = "OpenWorld_JpgWorker",
+                IsBackground = true
+            };
+            encodeWorker.Start();
+        }
+
+        static void WorkerLoop()
+        {
+            while (true)
+            {
+                EncodeJob job;
+                lock (queueLock)
+                {
+                    while (pendingQueue.Count == 0)
+                        Monitor.Wait(queueLock);
+                    job = pendingQueue.Dequeue();
+                    workerBusy = true;
+                }
+
+                byte[] jpg = null;
+                bool valid = true;
+                try
+                {
+                    lock (queueLock) valid = job.Generation == workerGeneration;
+                    if (valid)
+                    {
+                        if (job.FormatVersion >= FrozenTile.CurrentFormatVersion)
+                            ApplyGreyOvertoneBytes(job.Rgba);
+                        jpg = EncodeTopDownRgbaToJpg(job.Rgba, CaptureRes, CaptureRes, JpgQuality, encodeStream);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning($"[OpenWorld] FrozenChunks worker failed for ({job.Cx},{job.Cz}): {ex.Message}");
+                }
+                finally
+                {
+                    ReturnPixelBuffer(job.Rgba);
+                }
+
+                lock (queueLock)
+                {
+                    if (valid && job.Generation == workerGeneration && jpg != null && jpg.Length > 0)
+                    {
+                        completedQueue.Enqueue(new EncodeResult
+                        {
+                            Key = job.Key,
+                            Cx = job.Cx,
+                            Cz = job.Cz,
+                            Stamp = job.Stamp,
+                            FormatVersion = job.FormatVersion,
+                            SlotVersion = job.SlotVersion,
+                            Generation = job.Generation,
+                            Jpg = jpg,
+                            Store = job.Store
+                        });
+                    }
+                    workerBusy = false;
+                    Monitor.PulseAll(queueLock);
+                }
+            }
+        }
+
+        internal static bool TryGetCapturedSlotVersion(int cx, int cz, out long version)
+        {
+            if (capturedVersions.TryGetValue(Key(cx, cz), out var info))
+            {
+                version = info.SlotVersion;
+                return true;
+            }
+            version = 0;
+            return false;
+        }
+
+        public static void DrainCompleted()
+        {
+            var store = ChunkStore.Current;
+            while (true)
+            {
+                EncodeResult res;
+                lock (queueLock)
+                {
+                    if (completedQueue.Count == 0) break;
+                    res = completedQueue.Dequeue();
+                    if (res.Generation != workerGeneration) continue;
+                }
+                if (store != null && ReferenceEquals(res.Store, store) &&
+                    latestStamps.TryGetValue(res.Key, out long curStamp) && curStamp == res.Stamp)
+                {
+                    inFlightKeys.Remove(res.Key);
+                    store.PutFrozen(res.Cx, res.Cz, res.Jpg, res.FormatVersion);
+                    InvalidateTile(res.Cx, res.Cz);
+                }
+            }
+        }
+
+        public static void FlushPending(bool discard = false)
+        {
+            lock (queueLock)
+            {
+                if (discard)
+                {
+                    workerGeneration++;
+                    while (pendingQueue.Count > 0)
+                        ReturnPixelBuffer(pendingQueue.Dequeue().Rgba);
+                    completedQueue.Clear();
+                }
+                while (pendingQueue.Count > 0 || workerBusy)
+                    Monitor.Wait(queueLock);
+            }
+            if (!discard) DrainCompleted();
+        }
+
+        static void ApplyGreyOvertoneBytes(byte[] rgba)
+        {
+            for (int i = 0; i < rgba.Length; i += 4)
+            {
+                byte pr = rgba[i], pg = rgba[i + 1], pb = rgba[i + 2];
+                float lum = 0.299f * pr + 0.587f * pg + 0.114f * pb;
+                float r = (pr + lum) * 0.29f + 21.42f;
+                float g = (pg + lum) * 0.29f + 22.68f;
+                float b = (pb + lum) * 0.29f + 23.52f;
+                rgba[i] = (byte)Math.Clamp((int)r, 0, 255);
+                rgba[i + 1] = (byte)Math.Clamp((int)g, 0, 255);
+                rgba[i + 2] = (byte)Math.Clamp((int)b, 0, 255);
+                rgba[i + 3] = 255;
+            }
+        }
+
+        static Texture2D RentTexture(int width, int height)
+        {
+            if (PoolTexturesEnabled && texPool.Count > 0)
+            {
+                var tex = texPool.Pop();
+                if (tex.width != width || tex.height != height)
+                    tex.Reinitialize(width, height, TextureFormat.RGBA32, false);
+                return tex;
+            }
+            return new Texture2D(width, height, TextureFormat.RGBA32, false);
+        }
+
+        static Material RentMaterial(Texture2D tex)
+        {
+            if (PoolTexturesEnabled && matPool.Count > 0)
+            {
+                var mat = matPool.Pop();
+                mat.mainTexture = tex;
+                mat.color = Color.white;
+                return mat;
+            }
+            return new Material(ShaderDatabase.MetaOverlay)
+            {
+                mainTexture = tex,
+                color = Color.white
+            };
+        }
+
+        static void ReturnOrDestroy(Texture2D tex, Material mat)
+        {
+            if (PoolTexturesEnabled)
+            {
+                if (tex != null)
+                {
+                    if (texPool.Count < MaxCachedTextures) texPool.Push(tex);
+                    else UnityEngine.Object.Destroy(tex);
+                }
+                if (mat != null)
+                {
+                    mat.mainTexture = null;
+                    if (matPool.Count < MaxCachedTextures) matPool.Push(mat);
+                    else UnityEngine.Object.Destroy(mat);
+                }
+            }
+            else
+            {
+                if (tex != null) UnityEngine.Object.Destroy(tex);
+                if (mat != null) UnityEngine.Object.Destroy(mat);
+            }
+        }
 
         static long Key(int cx, int cz)
         {
@@ -65,14 +350,23 @@ namespace OpenWorld
 
         public static void ClearCache()
         {
+            FlushPending(discard: true);
             foreach (var entry in cache.Values)
             {
                 if (entry.Texture != null) UnityEngine.Object.Destroy(entry.Texture);
                 if (entry.Material != null) UnityEngine.Object.Destroy(entry.Material);
             }
+            while (texPool.Count > 0) UnityEngine.Object.Destroy(texPool.Pop());
+            while (matPool.Count > 0) UnityEngine.Object.Destroy(matPool.Pop());
+            lock (queueLock) pixelPool.Clear();
             cache.Clear();
             lru.Clear();
             versions.Clear();
+            capturedVersions.Clear();
+            latestStamps.Clear();
+            inFlightKeys.Clear();
+            SkippedCaptures = 0;
+            lastDrainFrame = -1;
         }
 
         public static void InvalidateTile(int cx, int cz)
@@ -83,8 +377,18 @@ namespace OpenWorld
             {
                 lru.Remove(entry.Node);
                 cache.Remove(key);
-                if (entry.Texture != null) UnityEngine.Object.Destroy(entry.Texture);
-                if (entry.Material != null) UnityEngine.Object.Destroy(entry.Material);
+                ReturnOrDestroy(entry.Texture, entry.Material);
+            }
+        }
+
+        [HarmonyPatch(typeof(MapDrawer), nameof(MapDrawer.MapMeshDirty), typeof(IntVec3), typeof(ulong), typeof(bool), typeof(bool))]
+        static class Patch_MapMeshDirtyVersion
+        {
+            static void Postfix(Map ___map, IntVec3 loc, bool regenAdjacentCells)
+            {
+                if (!ContentVersioningEnabled || SnapshotScope.Active) return;
+                if (Windows.TryGetInitialized(___map, out var w))
+                    w.BumpSlotVersionAtCell(loc, regenAdjacentCells);
             }
         }
 
@@ -218,8 +522,20 @@ namespace OpenWorld
 
         public static void Capture(Window w, int cx, int cz, CellRect rect)
         {
-            if (w == null || w.map == null || w.Building || w.LazyMeshes || ChunkStore.Current == null) return;
+            var store = ChunkStore.Current;
+            if (w == null || w.map == null || w.Building || w.LazyMeshes || store == null) return;
             if (drawerSections(w.map.mapDrawer) == null) return;
+            DrainCompleted();
+            long key = Key(cx, cz);
+            long slotVer = w.GetSlotVersion(cx, cz);
+            int targetFormat = PreGreyEnabled ? FrozenTile.CurrentFormatVersion : 0;
+            if (ContentVersioningEnabled && capturedVersions.TryGetValue(key, out var capInfo) &&
+                capInfo.SlotVersion == slotVer && capInfo.FormatVersion == targetFormat &&
+                ((store.TryGetFrozenTile(cx, cz, out var existingTile) && existingTile.FormatVersion == targetFormat) || inFlightKeys.Contains(key)))
+            {
+                SkippedCaptures++;
+                return;
+            }
             try
             {
                 EnsureCaptureSetup();
@@ -234,43 +550,100 @@ namespace OpenWorld
                 captureRequested = false;
                 captureWindow = null;
 
-                // Waylith already has RGBA8 bytes. ReadPixels converts all 262,144
-                // pixels to float colors and back. SetPixelData expects bottom-up rows.
+                // Waylith already has RGBA8 bytes in top-down order.
                 var renderer = UnityStubs.Rendering.CameraTextureRenderer.Current;
                 const int stride = CaptureRes * 4;
+                const int byteCount = stride * CaptureRes;
                 bool bulk = false;
                 byte[] pixels = null;
                 try
                 {
                     readingCapture = true;
                     bulk = renderer != null && renderer.TryReadPixels(captureRt, out pixels) &&
-                        pixels?.Length == stride * CaptureRes;
+                        pixels?.Length == byteCount;
                 }
                 finally { readingCapture = false; }
+
+                byte[] workBuf = RentPixelBuffer(byteCount);
                 if (bulk)
                 {
-                    captureRows ??= new byte[stride * CaptureRes];
-                    for (int y = 0; y < CaptureRes; y++)
-                        Buffer.BlockCopy(pixels, y * stride, captureRows, (CaptureRes - 1 - y) * stride, stride);
-                    captureReadTex.SetPixelData(captureRows, 0);
+                    Buffer.BlockCopy(pixels, 0, workBuf, 0, byteCount);
                 }
-                else ReadCapture();
+                else
+                {
+                    ReadCapture();
+                    var fallbackPx = captureReadTex.GetPixels32();
+                    for (int y = 0; y < CaptureRes; y++)
+                    {
+                        int srcRow = (CaptureRes - 1 - y) * CaptureRes;
+                        int dstRow = y * stride;
+                        for (int x = 0; x < CaptureRes; x++)
+                        {
+                            var c = fallbackPx[srcRow + x];
+                            int o = dstRow + x * 4;
+                            workBuf[o] = c.r;
+                            workBuf[o + 1] = c.g;
+                            workBuf[o + 2] = c.b;
+                            workBuf[o + 3] = c.a;
+                        }
+                    }
+                }
                 sample?.End("frozenRead");
-                sample = ExpeditionMetrics.StartSample();
-                byte[] jpg = captureReadTex.EncodeToJPG(JpgQuality);
-                sample?.End("frozenJpg");
+
                 if (SelfTest.Mode == "stream" && !checkedCapture)
                 {
                     ReadCapture();
-                    SelfTest.Check(bulk && jpg.AsSpan().SequenceEqual(captureReadTex.EncodeToJPG(JpgQuality)),
+                    byte[] rawJpg = EncodeTopDownRgbaToJpg(workBuf, CaptureRes, CaptureRes, JpgQuality, new MemoryStream(65536));
+                    SelfTest.Check(bulk && rawJpg.AsSpan().SequenceEqual(captureReadTex.EncodeToJPG(JpgQuality)),
                         "stream: bulk frozen image matches vanilla readback byte for byte");
                     SelfTest.Check(bulk && ReferenceEquals(pixels, readPixels), "stream: private frozen readback uses reusable pixels");
                     checkedCapture = true;
                 }
-                if (jpg != null && jpg.Length > 0)
+
+                long stamp = Interlocked.Increment(ref nextStamp);
+                latestStamps[key] = stamp;
+                capturedVersions[key] = (slotVer, targetFormat);
+
+                sample = ExpeditionMetrics.StartSample();
+                if (AsyncEncodeEnabled)
                 {
-                    ChunkStore.Current.PutFrozen(cx, cz, jpg);
-                    InvalidateTile(cx, cz);
+                    inFlightKeys.Add(key);
+                    EnsureWorker();
+                    lock (queueLock)
+                    {
+                        pendingQueue.Enqueue(new EncodeJob
+                        {
+                            Key = key,
+                            Cx = cx,
+                            Cz = cz,
+                            Stamp = stamp,
+                            FormatVersion = targetFormat,
+                            SlotVersion = slotVer,
+                            Generation = workerGeneration,
+                            Rgba = workBuf,
+                            Store = store
+                        });
+                        Monitor.Pulse(queueLock);
+                    }
+                    sample?.End("frozenJpg");
+                }
+                else
+                {
+                    inFlightKeys.Remove(key);
+                    byte[] jpg;
+                    try
+                    {
+                        if (targetFormat >= FrozenTile.CurrentFormatVersion)
+                            ApplyGreyOvertoneBytes(workBuf);
+                        jpg = EncodeTopDownRgbaToJpg(workBuf, CaptureRes, CaptureRes, JpgQuality, encodeStream);
+                    }
+                    finally { ReturnPixelBuffer(workBuf); }
+                    sample?.End("frozenJpg");
+                    if (jpg != null && jpg.Length > 0)
+                    {
+                        store.PutFrozen(cx, cz, jpg, targetFormat);
+                        InvalidateTile(cx, cz);
+                    }
                 }
             }
             catch (Exception ex)
@@ -328,6 +701,12 @@ namespace OpenWorld
 
         public static Material GetMaterial(Window viewer, int cx, int cz)
         {
+            int frame = Time.frameCount;
+            if (lastDrainFrame != frame)
+            {
+                lastDrainFrame = frame;
+                DrainCompleted();
+            }
             long key = Key(cx, cz);
             int ver = versions.TryGetValue(key, out int v) ? v : 0;
             if (cache.TryGetValue(key, out var existing) && existing.Version == ver)
@@ -338,11 +717,10 @@ namespace OpenWorld
             }
 
             var store = ChunkStore.Current;
-            byte[] jpg = null;
-            bool hasJpg = store != null && store.TryGetFrozen(cx, cz, out jpg);
-            if (!hasJpg)
+            FrozenTile tile = null;
+            bool hasJpg = store != null && store.TryGetFrozenTile(cx, cz, out tile);
+            if (!hasJpg && !inFlightKeys.Contains(key))
             {
-                int frame = Time.frameCount;
                 if (lazyCaptureFrame != frame) { lazyCaptureFrame = frame; lazyCapturesThisFrame = 0; }
                 if (lazyCapturesThisFrame < 1)
                 {
@@ -353,7 +731,7 @@ namespace OpenWorld
                         {
                             lazyCapturesThisFrame++;
                             Capture(other, cx, cz, other.SlotRect(cx, cz));
-                            hasJpg = store != null && store.TryGetFrozen(cx, cz, out jpg);
+                            hasJpg = store != null && store.TryGetFrozenTile(cx, cz, out tile);
                             ver = versions.TryGetValue(key, out int nv) ? nv : 0;
                             break;
                         }
@@ -361,12 +739,15 @@ namespace OpenWorld
                 }
             }
 
-            Texture2D tex = hasJpg ? DecodeWithGreyOvertone(jpg) : BuildFallbackTexture(store?.Peek(cx, cz));
+            Texture2D tex = hasJpg
+                ? DecodeWithGreyOvertone(tile.Jpg, tile.FormatVersion, existing?.Texture)
+                : BuildFallbackTexture(store?.Peek(cx, cz), existing?.Texture);
             if (tex == null) return null;
 
             if (cache.TryGetValue(key, out existing))
             {
-                if (existing.Texture != null) UnityEngine.Object.Destroy(existing.Texture);
+                if (existing.Texture != null && !ReferenceEquals(existing.Texture, tex))
+                    ReturnOrDestroy(existing.Texture, null);
                 existing.Texture = tex;
                 existing.Material.mainTexture = tex;
                 existing.Version = ver;
@@ -382,30 +763,33 @@ namespace OpenWorld
                 if (cache.TryGetValue(victim, out var old))
                 {
                     cache.Remove(victim);
-                    if (old.Texture != null) UnityEngine.Object.Destroy(old.Texture);
-                    if (old.Material != null) UnityEngine.Object.Destroy(old.Material);
+                    ReturnOrDestroy(old.Texture, old.Material);
                 }
             }
 
-            var mat = new Material(ShaderDatabase.MetaOverlay)
-            {
-                mainTexture = tex,
-                color = Color.white
-            };
+            var mat = RentMaterial(tex);
             var node = lru.AddFirst(key);
             cache[key] = new CacheEntry { Key = key, Version = ver, Texture = tex, Material = mat, Node = node };
             return mat;
         }
 
-        static Texture2D DecodeWithGreyOvertone(byte[] jpg)
+        static Texture2D DecodeWithGreyOvertone(byte[] jpg, int formatVersion, Texture2D reuse)
         {
-            var tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            var tex = reuse ?? RentTexture(CaptureRes, CaptureRes);
             if (!tex.LoadImage(jpg))
             {
-                UnityEngine.Object.Destroy(tex);
+                if (reuse == null) ReturnOrDestroy(tex, null);
                 return null;
             }
-            ApplyGreyOvertone(tex);
+            if (formatVersion < FrozenTile.CurrentFormatVersion)
+            {
+                ApplyGreyOvertone(tex);
+            }
+            else
+            {
+                tex.wrapMode = TextureWrapMode.Clamp;
+                tex.filterMode = FilterMode.Bilinear;
+            }
             return tex;
         }
 
@@ -429,10 +813,12 @@ namespace OpenWorld
         }
 
         /// <summary>Fallback for snapshots loaded from saves that predate FrozenTile JPG captures.</summary>
-        static Texture2D BuildFallbackTexture(ChunkSnapshot s)
+        static Texture2D BuildFallbackTexture(ChunkSnapshot s, Texture2D reuse = null)
         {
             if (s == null || s.CellCount != 2500) return null;
-            var tex = new Texture2D(50, 50, TextureFormat.RGBA32, false);
+            var tex = reuse ?? RentTexture(50, 50);
+            if (tex.width != 50 || tex.height != 50)
+                tex.Reinitialize(50, 50, TextureFormat.RGBA32, false);
             var pixels = new Color32[2500];
             var values = new int[s.CellCount * 8];
             DataSerializeUtility.LoadInt(s.Grids, values.Length, (i, v) => values[i] = v);

@@ -144,6 +144,7 @@ namespace OpenWorld
                                     if (batchTimer.Elapsed.TotalMilliseconds >= 6) { RecordStep(ref restoreMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart(); }
                             Settlements.Defend(to.map, tc);
                             to.SetOwned(tc.x, tc.z, true);
+                            to.SetSlotRestoredClean(tc.x, tc.z, true);
                             to.Pending.Remove(to.SlotIndex(tc.x, tc.z));
                             if (batchTimer.Elapsed.TotalMilliseconds >= 6) { RecordStep(ref restoreMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart(); }
                         }
@@ -186,6 +187,12 @@ namespace OpenWorld
         static readonly ConditionalWeakTable<Map, Window> components = new ConditionalWeakTable<Map, Window>();
         internal static void Register(Window w) { components.Remove(w.map); components.Add(w.map, w); }
         public static bool IsWindow(Map map) => map != null && components.TryGetValue(map, out var w) && w.Initialized;
+        internal static bool TryGetInitialized(Map map, out Window w)
+        {
+            if (map != null && components.TryGetValue(map, out w) && w.Initialized) return true;
+            w = null;
+            return false;
+        }
         internal static bool HasCompactWindow()
         {
             foreach (var map in Find.Maps)
