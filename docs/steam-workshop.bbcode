@@ -2,7 +2,7 @@
 
 [b]Open World[/b] turns the entire RimWorld 1.7 planet into one continuous, walkable world. There are no world-map hops: your colonists and caravans walk toward the horizon, and the land loads seamlessly around them as they go.
 
-[quote][b]Early Prototype (v0.2.1):[/b] Expect rough edges. This mod was built and verified primarily through automated in-game tests, and save compatibility between versions is not guaranteed.[/quote]
+[quote][b]Early Prototype (v0.2.2):[/b] Expect rough edges. This mod was built and verified primarily through automated in-game tests, and save compatibility between versions is not guaranteed.[/quote]
 
 [hr][/hr]
 
@@ -10,8 +10,8 @@
 [list]
 [*][b]One walkable planet:[/b] The planet is split into 50×50-cell chunks, each with a fixed address on a global grid.
 [*][b]A cylinder world:[/b] East and west wrap all the way around—keep walking east and you return from the west. North and south end at impassable polar ice.
-[*][b]Land generates as you explore:[/b] Chunks generate from the world tile underneath—biome, terrain, rock, plants, rivers, roads, wildlife, steam geysers, ruins, and ancient dangers—with smooth biome borders.
-[*][b]Moving windows:[/b] A live map ("window") follows each colonist group (11×11 chunks / 550×550 cells default, 7–19 configurable). New chunks stream in ahead while those behind are saved.
+[*][b]Land generates as you explore:[/b] Chunks generate from the world tile underneath—biome, terrain, rock, plants, continuous rivers, roads, wildlife, steam geysers, ruins, and ancient dangers—with smooth biome borders.
+[*][b]Moving windows:[/b] A live map ("window") follows each group (11×11 chunks / 550×550 cells default, 7–19 configurable), streaming terrain ahead and compacting stored chunks behind.
 [*][b]Fog of war & frozen views:[/b] Beyond your window, unseen land stays under fog of war, while visited chunks show a desaturated last-seen snapshot.
 [*][b]Persistent world & catch-up:[/b] Saved chunks simulate catch-up on return: food rots, plants grow, buildings deteriorate, fuel burns, snow shifts, and penned animals eat or starve.
 [*][b]Multiple groups at once:[/b] A group that walks far enough away (4+ chunks at the default window size) gets its own window; walk back together and the windows merge seamlessly.
@@ -35,7 +35,7 @@ Keep each group together: a window can only stretch so far. A colonist 4+ chunks
 Form a caravan from the world map or a colonist marker's [b]Form caravan...[/b] menu. Pawns pack on the spot and the caravan auto-walks to its target tile or settlement, pausing for meals, sleep, drafts, manual orders, threats and caravan events on the live map. The destination picker and inspect pane show an estimated travel time. Colonists visiting a discovered settlement on foot can right-click its marked trader ([b]?[/b]) to trade or offer gifts.
 
 [h3]Fast Travel (Opt-in)[/h3]
-Turn on [b]Enable fast travel[/b] in mod settings (off by default). Then open the [b]World[/b] screen, click a colonist dot, choose [b]Fast travel...[/b] and click a discovered destination. It is refused near hostiles (100 cells), while carrying a pawn, or with a colonist inside a building such as a cryptosleep casket.
+Turn on [b]Enable fast travel[/b] in mod settings (off by default). Then open the [b]World[/b] screen, click a colonist dot, choose [b]Fast travel...[/b] and click a discovered destination. Refused near hostiles (100 cells), while carrying a pawn, or inside buildings like cryptosleep caskets.
 
 [h3]World Screen, Minimap & Follow Camera[/h3]
 [list]
@@ -49,7 +49,7 @@ Turn on [b]Enable fast travel[/b] in mod settings (off by default). Then open th
 Build a [b]chunk loader[/b] from the [b]Misc[/b] architect tab (100 steel, 4 components; no power or research). When every colonist is far away, it keeps a small 3×3-chunk window running around itself; it merges back when colonists return. Each far-off loader runs an extra map, which costs memory and speed.
 
 [h3]Raids While Away[/h3]
-A saved chunk with your buildings is an outpost. When you return, it may have been raided: some buildings damaged or destroyed and some items stolen. Pawns are never harmed. You get one [b]Raided while away[/b] letter per load.
+Saved chunks with your buildings are outposts and may be raided while away—damaging structures or stealing items (pawns are never harmed). One [b]Raided while away[/b] letter per load.
 
 [hr][/hr]
 
@@ -58,7 +58,7 @@ Configure under [b]Options → Mod settings → Open World[/b]:
 
 [list]
 [*][b]Render distance:[/b] 350–950 cells across (default 550×550, 11×11 chunks), with Light / Balanced / Large presets
-[*][b]Compact travel windows:[/b] on / off (default off). Tightly grouped expeditions run a smaller 5×5-chunk window, for speed
+[*][b]Compact travel windows:[/b] on / off (default off). Tightly grouped expeditions use a smaller 5×5-chunk window for speed
 [*][b]Enable fast travel:[/b] on / off (default off)
 [*][b]Raids on outposts while away:[/b] on / off (default on)
 [*][b]Raid chance per day:[/b] 0–25% (default 4%)
@@ -67,7 +67,7 @@ Configure under [b]Options → Mod settings → Open World[/b]:
 [*][b]Item steal chance:[/b] 0–100% (default 50%)
 [/list]
 
-[i]Render distance applies only to new colonies; a running colony keeps its size. Larger windows use more CPU and memory.[/i]
+[i]Applies to new colonies only; a running colony keeps its size. Larger windows use more CPU and memory, while distant wildlife and plants tick at reduced rate.[/i]
 
 [hr][/hr]
 
@@ -82,7 +82,7 @@ Configure under [b]Options → Mod settings → Open World[/b]:
 
 [h2]Compatibility & Known Limits[/h2]
 [list]
-[*][b]New saves recommended:[/b] Open World replaces standard colony map generation; enable it before starting a new colony. Save compatibility between early prototype versions is not guaranteed.
+[*][b]New saves recommended:[/b] Replaces standard colony map generation; enable before starting a new colony. Save compatibility between prototype versions is not guaranteed.
 [*][b]Other mods:[/b] Includes compatibility for [b]Biomes! Caverns[/b]. Mods that cache cell positions, keep per-map caches, or assume a fixed map edge may misbehave or leak memory.
 [*][b]Map-edge events & quests:[/b] Hostile walk-in raids enter from loaded offscreen cells, while visitors and other non-hostile arrivals still use vanilla edge logic. Quest sites only generate into chunks when their 5×5 area is fresh; ancient complexes and multi-part objectives are only partly covered.
 [*][b]Partial catch-up:[/b] Away weather is an average (no storms, fires or cold snaps). Only your animals get hungry while away. Pregnancy does not progress.
