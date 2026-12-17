@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
 using UnityEngine;
@@ -88,6 +89,50 @@ namespace OpenWorld
             finally { Windows.AutoSplit = split; window.AutoMove = move; }
         }
 
+        // With Perspective Shift loaded, drive the same movement routine that consumes WASD.
+        static IEnumerable<Func<bool>> AvatarWalk(Pawn pawn, Window w, bool north, Func<int, int, IntVec3> cell)
+        {
+            var type = AccessTools.TypeByName("PerspectiveShift.Avatar");
+            if (!SelfTest.Check(type != null, "player: Perspective Shift avatar loaded")) yield break;
+            var avatar = Activator.CreateInstance(type, pawn);
+            var move = (Action)AccessTools.Method(type, "ProcessMovement").CreateDelegate(typeof(Action), avatar);
+            var camera = (Action)AccessTools.Method(type, "UpdateCamera").CreateDelegate(typeof(Action), avatar);
+            var position = AccessTools.Field(type, "physicsPosition");
+            var walkable = (Func<Vector3, bool>)AccessTools.Method(type, "IsWalkableWithMargin")
+                .CreateDelegate(typeof(Func<Vector3, bool>), avatar);
+            var direction = north ? Vector3.forward : Vector3.right;
+            pawn.Position = cell(-1, 0);
+            pawn.Notify_Teleported();
+            var probe = pawn.Position.ToVector3Shifted() + direction * 0.45f;
+            var wall = GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), cell(0, 0), w.map);
+            bool blocked = !walkable(probe);
+            wall.Destroy(DestroyMode.Vanish);
+            SelfTest.Check(blocked && walkable(probe), "player: Perspective Shift collision margin respects a wall across the wrap edge");
+            foreach (int sign in new[] { 1, -1 })
+            {
+                pawn.Position = cell(sign > 0 ? -2 : 1, 0);
+                pawn.Notify_Teleported();
+                position.SetValue(avatar, pawn.Position.ToVector3Shifted());
+                AccessTools.Field(type, "moveInput").SetValue(avatar, direction * sign);
+                Find.CameraDriver.SetRootPosAndSize(pawn.Position.ToVector3Shifted(), 24f);
+                var target = cell(sign > 0 ? 1 : -2, 0);
+                int until = Find.TickManager.TicksGame + 180;
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Normal;
+                float worst = 0;
+                while (pawn.Position != target && Find.TickManager.TicksGame < until)
+                {
+                    yield return Frames(1);
+                    move();
+                    camera();
+                    worst = Math.Max(worst, (float)Distance(Camera, pawn.Position.ToVector3Shifted(), w.map));
+                }
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                var pos = (Vector3?)position.GetValue(avatar);
+                SelfTest.Check(pawn.Position == target && pos.HasValue && pos.Value.ToIntVec3() == target && worst < 5,
+                    $"player: Perspective Shift {(north ? "z" : "x")} direction={sign} pawn={pawn.Position} target={target} physics={pos} cameraMax={worst:F2}");
+            }
+        }
+
         static IEnumerable<Func<bool>> WalkSeams(Pawn pawn, Window window)
         {
             var map = window.map;
@@ -122,6 +167,12 @@ namespace OpenWorld
                     }
                 map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                 pawn.jobs.StopAll();
+                if (ModsConfig.IsActive("ferny.perspectiveshift"))
+                {
+                    FollowCam.Toggle();
+                    foreach (var wait in AvatarWalk(pawn, window, north, C)) yield return wait;
+                    FollowCam.Toggle();
+                }
                 pawn.Position = C(-30, 0);
                 pawn.Notify_Teleported();
                 Find.CameraDriver.SetRootPosAndSize(pawn.DrawPos, 24f);
