@@ -220,6 +220,16 @@ namespace OpenWorld
         static readonly string[] LandVehicles = ("Dirtbike Prowler Roadkill Mule Traveller Wagon BangBus Bunsen " +
             "Highwayman Scytheman Roadrunner Snatcher Bulldog Tango Wisent").Split(' ');
 
+        // A vehicle def's first spawn queues its grid build on Vehicle Framework's worker thread. Until that build
+        // ends, Vehicle Framework's reachability queries throw. Suspending the worker returns once its queue is empty.
+        static void WaitForVehicleGrids(Map map)
+        {
+            var pathing = map.components.FirstOrDefault(c => c.GetType().FullName == "Vehicles.VehiclePathingSystem");
+            if (Traverse.Create(pathing).Field("dedicatedThread").GetValue() is not object thread) return;
+            Traverse.Create(thread).Method("Suspend").GetValue();
+            Traverse.Create(thread).Method("Unsuspend").GetValue();
+        }
+
         static IEnumerable<Func<bool>> Drive(Pawn pawn, Window w, bool north, Func<int, int, IntVec3> cell)
         {
             var control = AccessTools.TypeByName("PerspectiveShift.VehicleControl");
@@ -259,6 +269,7 @@ namespace OpenWorld
                         v = null;
                     }
                     if (!SelfTest.Check(v != null, $"psvehicle: {name} has a crew that can drive")) continue;
+                    WaitForVehicleGrids(map);
                     // Even-width vehicles facing west or south spawn one cell off the lane's center line,
                     // and Perspective Shift may steer a southbound one back by a cell even away from a seam.
                     int Lane(IntVec3 c) => north ? c.x : c.z;
