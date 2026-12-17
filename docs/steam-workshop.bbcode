@@ -2,7 +2,7 @@
 
 [b]Open World[/b] turns the entire RimWorld 1.7 planet into one continuous, walkable world. There are no world-map hops: your colonists and caravans walk toward the horizon, and the land loads seamlessly around them as they go.
 
-[quote][b]Early Prototype (v0.2.2):[/b] Expect rough edges. This mod was built and verified primarily through automated in-game tests, and save compatibility between versions is not guaranteed.[/quote]
+[quote][b]Early Prototype (v0.2.3):[/b] Expect rough edges. This mod was built and verified primarily through automated in-game tests, and save compatibility between versions is not guaranteed.[/quote]
 
 [hr][/hr]
 
@@ -83,7 +83,7 @@ Configure under [b]Options → Mod settings → Open World[/b]:
 [h2]Compatibility & Known Limits[/h2]
 [list]
 [*][b]New saves recommended:[/b] Replaces standard colony map generation; enable before starting a new colony. Save compatibility between prototype versions is not guaranteed.
-[*][b]Other mods:[/b] Includes compatibility for [b]Biomes! Caverns[/b]. Mods that cache cell positions, keep per-map caches, or assume a fixed map edge may misbehave or leak memory.
+[*][b]Other mods:[/b] Includes compatibility for [b]Biomes! Caverns[/b] and [b]Perspective Shift[/b] (walking, interactions, and vehicle steering across wrap edges). Mods that cache cell positions, keep per-map caches, or assume a fixed map edge may misbehave or leak memory.
 [*][b]Map-edge events & quests:[/b] Hostile walk-in raids enter from loaded offscreen cells, while visitors and other non-hostile arrivals still use vanilla edge logic. Quest sites only generate into chunks when their 5×5 area is fresh; ancient complexes and multi-part objectives are only partly covered.
 [*][b]Partial catch-up:[/b] Away weather is an average (no storms, fires or cold snaps). Only your animals get hungry while away. Pregnancy does not progress.
 [*][b]Settlements:[/b] Destroying a faction base in its chunk does not yet remove it from the world map.
