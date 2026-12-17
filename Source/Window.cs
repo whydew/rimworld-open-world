@@ -940,6 +940,9 @@ namespace OpenWorld
         {
             // M0 tests deliberately create/recycle their own synthetic terrain and seam fixtures.
             if (SelfTest.Enabled && SelfTest.Mode == "seam") return;
+            // The open world is the planet surface. A scenario that starts elsewhere (Odyssey's gravship starts at an
+            // orbital relay) keeps its own map; a gravship landing on the surface enters the open world.
+            if (Find.GameInitData.startingTile.Layer != Find.WorldGrid.Surface) return;
             Find.GameInitData.mapSize = Window.RingSlots * GlobalGrid.ChunkSize;
             Find.GameInitData.mapGeneratorDef = DefDatabase<MapGeneratorDef>.GetNamed("OpenWorld_Start");
         }

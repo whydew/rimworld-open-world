@@ -151,6 +151,7 @@ namespace OpenWorld
                     "expedition" => SelfTestScripts.Expedition(),
                     "autosave" => SelfTestScripts.Autosave(),
                     "vehicles" => SelfTestScripts.Vehicles(),
+                    "gravship" => SelfTestScripts.Gravship(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }

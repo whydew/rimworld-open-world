@@ -19,15 +19,17 @@ namespace OpenWorld.Perf
             Game.ClearCaches();
             Current.Game = new Game();
             Current.Game.InitData = new GameInitData();
-            Current.Game.Scenario = ScenarioDefOf.Crashlanded.scenario;
+            // Odyssey's gravship start: its scenario parts add the orbit layer and force the start tile there.
+            bool gravship = GenCommandLine.TryGetCommandLineArg("openWorldSelfTest", out var startMode) && startMode == "gravship";
+            Current.Game.Scenario = gravship ? DefDatabase<ScenarioDef>.GetNamed("TheGravship").scenario : ScenarioDefOf.Crashlanded.scenario;
             Find.Scenario.PreConfigure();
             Current.Game.storyteller = new Storyteller(StorytellerDefOf.Cassandra, DifficultyDefOf.Rough);
             Current.Game.World = WorldGenerator.GenerateWorld(Coverage(selectStart == null ? 0.3f : 1f), Seed, OverallRainfall.Normal,
                 OverallTemperature.Normal, OverallPopulation.Normal, LandmarkDensity.Normal);
-            Find.GameInitData.ChooseRandomStartingTile();
+            if (!gravship) Find.GameInitData.ChooseRandomStartingTile();
             Find.GameInitData.mapSize = Size;
             if (selectStart != null) selectStart();
-            else if (Biome != null)
+            else if (Biome != null && !gravship)
             {
                 bool found = false;
                 var grid = Find.WorldGrid;
