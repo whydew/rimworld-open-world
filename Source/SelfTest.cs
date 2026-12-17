@@ -150,6 +150,7 @@ namespace OpenWorld
                     "caravan" => SelfTestScripts.Caravan(),
                     "expedition" => SelfTestScripts.Expedition(),
                     "autosave" => SelfTestScripts.Autosave(),
+                    "vehicles" => SelfTestScripts.Vehicles(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
