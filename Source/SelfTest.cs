@@ -33,6 +33,8 @@ namespace OpenWorld
         public static void InitLog(Harmony harmony)
         {
             if (Mode == "expedition") ExpeditionMetrics.Install(harmony);
+            if (Mode == "ui") harmony.Patch(AccessTools.Method(typeof(UI), nameof(UI.MouseMapPosition)),
+                postfix: new HarmonyMethod(typeof(SelfTestScripts), nameof(SelfTestScripts.AreaMousePostfix)));
             if (!GenCommandLine.TryGetCommandLineArg("openWorldLog", out string path) || string.IsNullOrWhiteSpace(path)) return;
             try
             {

@@ -14,6 +14,58 @@ namespace OpenWorld
         static FloatMenuOption MarkerTravel(Window w) => WorldMapUi.MarkerOptions(w.map.mapPawns.FreeColonistsSpawned.ToList())
             .FirstOrDefault(o => o.Label.StartsWith("Fast travel"));
 
+        // Feed camera-space positions through the normal mouse, drag preview and placement paths.
+        static UnityEngine.Vector3? areaMouse;
+        internal static void AreaMousePostfix(ref UnityEngine.Vector3 __result)
+        {
+            if (areaMouse.HasValue) __result = areaMouse.Value;
+        }
+
+        static void CheckAreaDrag(Window w, int gx, int gz)
+        {
+            CylinderRender.GetActiveBase(w, out int bx, out int bz);
+            var manager = Find.DesignatorManager;
+            var dragger = manager.Dragger;
+            var expected = new HashSet<IntVec3>();
+            for (int z = gz - 2; z <= gz + 2; z++)
+                for (int x = gx - 2; x <= gx + 2; x++)
+                    expected.Add(w.LocalCell(new IntVec3(x, 0, z)));
+            var home = w.map.areaManager.Home;
+            var saved = expected.Where(c => home[c]).ToList();
+            try
+            {
+                foreach (var c in expected) home[c] = false;
+                var expand = new Designator_AreaHomeExpand();
+                manager.Select(expand);
+                areaMouse = new UnityEngine.Vector3(gx - bx - 1.5f, 0, gz - bz - 1.5f);
+                dragger.StartDrag();
+                areaMouse = new UnityEngine.Vector3(w.OriginX * GlobalGrid.ChunkSize - bx - 1, 0, gz - bz);
+                dragger.DraggerUpdate();
+                var preview = Traverse.Create(dragger).Field<List<IntVec3>>("tmpHighlightCells").Value;
+                SelfTest.Check(dragger.CellBuffer.Count <= 1 && preview.Count == 0,
+                    "ui: dragging into unloaded terrain produces no Home preview or oversized rectangle");
+                areaMouse = new UnityEngine.Vector3(gx - bx + 2.5f, 0, gz - bz + 2.5f);
+                dragger.DraggerUpdate();
+                var cells = dragger.DragCells;
+                SelfTest.Check(preview.Count == expected.Count && expected.SetEquals(preview.Select(c =>
+                    w.LocalCell(new IntVec3(c.x + bx, 0, c.z + bz)))),
+                    $"ui: Home preview spans wrap edge ({preview.Count}/25)");
+                if (SelfTest.Check(cells.Count == expected.Count && expected.SetEquals(cells),
+                    $"ui: Home drag selects exactly 5x5 across wrap edge ({cells.Count}/25)"))
+                {
+                    expand.DesignateMultiCell(cells);
+                    SelfTest.Check(expected.All(c => home[c]), "ui: Home painted on both sides of wrap edge");
+                }
+            }
+            finally
+            {
+                areaMouse = null;
+                manager.Deselect();
+                foreach (var c in expected) home[c] = false;
+                foreach (var c in saved) home[c] = true;
+            }
+        }
+
         public static IEnumerable<Func<bool>> Ui()
         {
             foreach (var wait in WaitForGame()) yield return wait;
@@ -293,6 +345,7 @@ namespace OpenWorld
             SelfTest.Info($"screenshot owtest_ui_overlay_seam.png at global=({seamGx},{seamZ})");
             yield return Frames(5);
             Find.PlaySettings.showFertilityOverlay = false;
+            CheckAreaDrag(w, seamGx, seamZ);
 
             foreach (var (label, set) in new (string, Action<bool>)[]
             {
