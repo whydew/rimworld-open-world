@@ -35,6 +35,7 @@ namespace OpenWorld
             if (Mode == "expedition") ExpeditionMetrics.Install(harmony);
             if (Mode == "ui") harmony.Patch(AccessTools.Method(typeof(UI), nameof(UI.MouseMapPosition)),
                 postfix: new HarmonyMethod(typeof(SelfTestScripts), nameof(SelfTestScripts.AreaMousePostfix)));
+            if (Mode == "player") SelfTestPlayer.Install(harmony);
             if (!GenCommandLine.TryGetCommandLineArg("openWorldLog", out string path) || string.IsNullOrWhiteSpace(path)) return;
             try
             {
@@ -131,6 +132,7 @@ namespace OpenWorld
                     "gen" => SelfTestScripts.Gen(),
                     "features" => SelfTestScripts.Features(),
                     "player" => SelfTestPlayer.Run(),
+                    "psvehicle" => SelfTestPlayer.Run(),
                     "windows" => SelfTestScripts.ManyWindows(),
                     "travel" => SelfTestScripts.Travel(),
                     "trade" => SelfTestScripts.Trade(),

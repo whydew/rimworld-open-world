@@ -73,6 +73,8 @@ namespace OpenWorld
                     GlobalGrid.FloorDiv((int)Math.Floor(cz), w.Size) * w.Size);
         }
 
+        internal static void SyncFromCameraRoot(Window w) => SyncFromLocal(w, camRootPos(Find.CameraDriver));
+
         static void SyncFromLocal(Window w, Vector3 localPos)
         {
             camMap = w.map;
@@ -81,8 +83,9 @@ namespace OpenWorld
             var g = w.GlobalCell(new IntVec3(lx, 0, lz));
             float fx = localPos.x - Mathf.Floor(localPos.x);
             float fz = localPos.z - Mathf.Floor(localPos.z);
-            camGlobalX = g.x + fx;
-            camGlobalZ = g.z + fz;
+            // Adding in float can round 549.999 to the next slot at large global coordinates.
+            camGlobalX = (double)g.x + fx;
+            camGlobalZ = (double)g.z + fz;
             (activeBaseX, activeBaseZ) = ComputeBase(w, camGlobalX, camGlobalZ);
             expectedLocalX = (float)(camGlobalX - activeBaseX);
             expectedLocalZ = (float)(camGlobalZ - activeBaseZ);
