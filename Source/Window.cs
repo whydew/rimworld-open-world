@@ -975,7 +975,12 @@ namespace OpenWorld
         public static void Postfix(IntVec3 loc, Map map)
         {
             if (map.generatorDef?.defName != "OpenWorld_Start") return;
-            foreach (var c in CellRect.CenteredOn(loc, 12).ClipInsideMap(map))
+            WipeBuriedFilth(map, CellRect.CenteredOn(loc, 12).ClipInsideMap(map));
+        }
+        /// <summary>Destroys filth that a building on the same cell would wipe when the cell is next spawned or loaded.</summary>
+        public static void WipeBuriedFilth(Map map, IEnumerable<IntVec3> cells)
+        {
+            foreach (var c in cells)
             {
                 var things = c.GetThingList(map);
                 foreach (var filth in things.OfType<Filth>().ToList())
