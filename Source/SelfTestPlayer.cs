@@ -28,6 +28,83 @@ namespace OpenWorld
 
         static Vector3 Camera => Find.Camera.transform.position;
 
+        static Vector3? mouse;
+        static Pawn vehicleProbe;
+        static IntVec3? firstAim;
+
+        internal static void Install(Harmony harmony)
+        {
+            harmony.Patch(AccessTools.Method(typeof(UI), nameof(UI.MouseMapPosition)),
+                postfix: new HarmonyMethod(typeof(SelfTestPlayer), nameof(TestMouse)));
+            if (ModsConfig.IsActive("ferny.perspectiveshift") && AccessTools.TypeByName("PerspectiveShift.VehicleControl") is Type vehicle)
+                harmony.Patch(AccessTools.Method(vehicle, "TryFindStandableCell"),
+                    prefix: new HarmonyMethod(typeof(SelfTestPlayer), nameof(CaptureAim)));
+        }
+
+        static void TestMouse(ref Vector3 __result)
+        {
+            if (mouse.HasValue) __result = mouse.Value;
+        }
+
+        // Stop at the Vehicle Framework boundary. Only the look-ahead calculation uses this test pawn.
+        static bool CaptureAim(Pawn __0, IntVec3 __1)
+        {
+            if (__0 != vehicleProbe) return true;
+            firstAim ??= __1;
+            return false;
+        }
+
+        static void CheckControls(Pawn pawn, Window w, bool north, Func<int, int, IntVec3> cell)
+        {
+            pawn.Position = cell(-1, 0);
+            pawn.Notify_Teleported();
+            var across = cell(0, 0);
+            var forward = north ? Vector3.forward : Vector3.right;
+            var expected = north ? Rot4.North : Rot4.East;
+            pawn.rotationTracker.FaceCell(across);
+            SelfTest.Check(pawn.Rotation == expected, $"player: drafted pawn faces cell across edge {expected} (got {pawn.Rotation})");
+            pawn.rotationTracker.Face(across.ToVector3Shifted());
+            SelfTest.Check(pawn.Rotation == expected, $"player: drafted pawn faces position across edge {expected} (got {pawn.Rotation})");
+            Traverse.Create(pawn.rotationTracker).Method("FaceAdjacentCell", across).GetValue();
+            SelfTest.Check(pawn.Rotation == expected, $"player: walker faces next step across edge {expected} (got {pawn.Rotation})");
+            var global = w.GlobalCell(across);
+            CylinderRender.JumpCameraGlobal(w, global.x + .5, global.z + .5);
+            CylinderRender.GetActiveBase(w, out int bx, out int bz);
+            var outside = new Vector3(w.LiveX * GlobalGrid.ChunkSize - bx - .5f, 0, global.z - bz + .5f);
+            try
+            {
+                mouse = outside;
+                var options = FloatMenuMakerMap.GetOptions(new List<Pawn> { pawn }, CylinderRender.LocalMouseMapPosition(), out var context);
+                SelfTest.Check(!UI.MouseCell().IsValid && options.Count == 0 && context == null,
+                    "player: drafted orders skip unloaded terrain before building a menu");
+                if (!ModsConfig.IsActive("ferny.perspectiveshift")) return;
+                var type = AccessTools.TypeByName("PerspectiveShift.Avatar");
+                var avatar = Activator.CreateInstance(type, pawn);
+                bool Near(IntVec3 c) => (bool)AccessTools.Method(type, "IsTargetInRange").Invoke(avatar, new object[] { new LocalTargetInfo(c) });
+                SelfTest.Check(Near(across) && Near(cell(-2, 0)) && !Near(cell(10, 0)), "player: Perspective Shift interaction range across edge");
+                mouse = new Vector3(global.x - bx + .5f, 0, global.z - bz + .5f) + forward * 2;
+                AccessTools.Method(type, "RotateTowardsMouse").Invoke(avatar, null);
+                SelfTest.Check(pawn.Rotation == expected, $"player: Perspective Shift faces cursor {expected} (got {pawn.Rotation})");
+                vehicleProbe = pawn;
+                firstAim = null;
+                AccessTools.Method(AccessTools.TypeByName("PerspectiveShift.VehicleControl"), "TryOrderAlong")
+                    .Invoke(null, new object[] { pawn, forward });
+                SelfTest.Check(firstAim == cell(14, 0), $"player: vehicle look-ahead crosses wrap edge (got {firstAim})");
+                mouse = outside;
+                pawn.drafter.Drafted = false;
+                int errors = SelfTest.Errors;
+                AccessTools.Method(type, "MouseOverJobTarget").Invoke(avatar, null);
+                AccessTools.Method(type, "HandleLeftClick").Invoke(avatar, null);
+                SelfTest.Check(errors == SelfTest.Errors, "player: Perspective Shift ignores unloaded hover and click");
+            }
+            finally
+            {
+                vehicleProbe = null;
+                mouse = null;
+                pawn.drafter.Drafted = true;
+            }
+        }
+
         public static IEnumerable<Func<bool>> Run()
         {
             yield return () => Current.ProgramState == ProgramState.Playing && Find.CurrentMap != null &&
@@ -41,6 +118,12 @@ namespace OpenWorld
             var pawn = map.mapPawns.FreeColonistsSpawned.First();
             Find.Selector.ClearSelection();
             Find.Selector.Select(pawn, false);
+            if (SelfTest.Mode == "psvehicle")
+            {
+                Windows.AutoSplit = window.AutoMove = false;
+                foreach (var wait in WalkSeams(pawn, window)) yield return wait;
+                yield break;
+            }
             SelfTest.Check(!FollowCam.Enabled, "player: follow camera starts off");
             SelfTest.Check(!pawn.GetGizmos().Any(Caravans.IsFormCommand) && !CaravanFormingUtility.GetGizmos(pawn).Any(),
                 "player: selected colonist has no idle caravan-forming gizmos");
@@ -133,6 +216,43 @@ namespace OpenWorld
             }
         }
 
+        static IEnumerable<Func<bool>> Drive(Pawn pawn, Window w, bool north, Func<int, int, IntVec3> cell)
+        {
+            var control = AccessTools.TypeByName("PerspectiveShift.VehicleControl");
+            var spawner = AccessTools.TypeByName("Vehicles.VehicleSpawner");
+            var def = DefDatabase<ThingDef>.GetNamedSilentFail("VVE_Dirtbike");
+            if (!SelfTest.Check(control != null && spawner != null && def != null, "psvehicle: driving mods loaded")) yield break;
+            pawn.Position = cell(-24, 0);
+            pawn.Notify_Teleported();
+            var heading = north ? Vector3.back : Vector3.right;
+            var facing = north ? Rot4.South : Rot4.East;
+            var target = cell(north ? -14 : 13, 0);
+            var bike = (Pawn)AccessTools.Method(spawner, "SpawnVehicleRandomized").Invoke(null,
+                new object[] { def, cell(north ? 3 : -4, 0), w.map, Faction.OfPlayer, facing, true });
+            var drive = (Action<Pawn, Vector3>)AccessTools.Method(control, "Drive").CreateDelegate(typeof(Action<Pawn, Vector3>));
+            var wall = GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), cell(north ? 2 : -3, 0), w.map);
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Normal;
+            yield return Frames(50);
+            drive(bike, heading);
+            SelfTest.Check(bike.CurJobDef != JobDefOf.Goto, "psvehicle: blocked approach does not order a crossing");
+            wall.Destroy(DestroyMode.Vanish);
+            yield return Frames(20);
+            int until = Find.TickManager.TicksGame + 600;
+            float worst = 0;
+            bool aligned = true;
+            while (bike.Spawned && bike.Position != target && Find.TickManager.TicksGame < until)
+            {
+                drive(bike, heading);
+                aligned &= bike.Rotation == facing;
+                worst = Math.Max(worst, (float)Distance(bike.DrawPos, bike.Position.ToVector3Shifted(), w.map));
+                yield return Frames(1);
+            }
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            SelfTest.Check(bike.Spawned && bike.Position == target && aligned && worst < 3,
+                $"psvehicle: dirtbike crosses {(north ? "z" : "x")} edge at {bike.Position}, aligned={aligned}, max draw offset={worst:F2}");
+            AccessTools.Method(control, "StopDriving").Invoke(null, new object[] { bike });
+        }
+
         static IEnumerable<Func<bool>> WalkSeams(Pawn pawn, Window window)
         {
             var map = window.map;
@@ -148,7 +268,7 @@ namespace OpenWorld
                 yield return () => !Loading.Busy;
             }
             pawn.drafter.Drafted = true;
-            FollowCam.Toggle();
+            if (SelfTest.Mode != "psvehicle") FollowCam.Toggle();
             foreach (bool north in new[] { false, true })
             {
                 // A narrow, flat test lane across each physical map seam. Leave the rest of the window intact.
@@ -167,12 +287,18 @@ namespace OpenWorld
                     }
                 map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                 pawn.jobs.StopAll();
+                if (SelfTest.Mode == "psvehicle")
+                {
+                    foreach (var wait in Drive(pawn, window, north, C)) yield return wait;
+                    continue;
+                }
+                FollowCam.Toggle();
+                CheckControls(pawn, window, north, C);
                 if (ModsConfig.IsActive("ferny.perspectiveshift"))
                 {
-                    FollowCam.Toggle();
                     foreach (var wait in AvatarWalk(pawn, window, north, C)) yield return wait;
-                    FollowCam.Toggle();
                 }
+                FollowCam.Toggle();
                 pawn.Position = C(-30, 0);
                 pawn.Notify_Teleported();
                 Find.CameraDriver.SetRootPosAndSize(pawn.DrawPos, 24f);
@@ -226,6 +352,7 @@ namespace OpenWorld
                     $"player: {(north ? "z" : "x")} follow camera distance={Distance(Camera, pawn.DrawPos, map):F2}, max torus step={maxCameraStep:F2}");
             }
             yield return Frames(10);
+            if (SelfTest.Mode == "psvehicle") yield break;
             ScreenshotTaker.TakeNonSteamShot("owtest_followcam");
             SelfTest.Info("screenshot owtest_followcam.png");
             yield return Frames(20);

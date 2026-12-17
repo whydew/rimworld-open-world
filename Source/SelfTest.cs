@@ -33,6 +33,7 @@ namespace OpenWorld
         public static void InitLog(Harmony harmony)
         {
             if (Mode == "expedition") ExpeditionMetrics.Install(harmony);
+            if (Mode == "player") SelfTestPlayer.Install(harmony);
             if (!GenCommandLine.TryGetCommandLineArg("openWorldLog", out string path) || string.IsNullOrWhiteSpace(path)) return;
             try
             {
@@ -129,6 +130,7 @@ namespace OpenWorld
                     "gen" => SelfTestScripts.Gen(),
                     "features" => SelfTestScripts.Features(),
                     "player" => SelfTestPlayer.Run(),
+                    "psvehicle" => SelfTestPlayer.Run(),
                     "windows" => SelfTestScripts.ManyWindows(),
                     "travel" => SelfTestScripts.Travel(),
                     "trade" => SelfTestScripts.Trade(),
