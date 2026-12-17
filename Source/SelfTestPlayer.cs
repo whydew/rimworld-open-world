@@ -216,41 +216,97 @@ namespace OpenWorld
             }
         }
 
+        // Every Vanilla Vehicles Expanded land vehicle, from the 1x1 Dirtbike to the 3x6 Wisent.
+        static readonly string[] LandVehicles = ("Dirtbike Prowler Roadkill Mule Traveller Wagon BangBus Bunsen " +
+            "Highwayman Scytheman Roadrunner Snatcher Bulldog Tango Wisent").Split(' ');
+
         static IEnumerable<Func<bool>> Drive(Pawn pawn, Window w, bool north, Func<int, int, IntVec3> cell)
         {
             var control = AccessTools.TypeByName("PerspectiveShift.VehicleControl");
-            var spawner = AccessTools.TypeByName("Vehicles.VehicleSpawner");
-            var def = DefDatabase<ThingDef>.GetNamedSilentFail("VVE_Dirtbike");
-            if (!SelfTest.Check(control != null && spawner != null && def != null, "psvehicle: driving mods loaded")) yield break;
-            pawn.Position = cell(-24, 0);
-            pawn.Notify_Teleported();
-            var heading = north ? Vector3.back : Vector3.right;
-            var facing = north ? Rot4.South : Rot4.East;
-            var target = cell(north ? -14 : 13, 0);
-            var bike = (Pawn)AccessTools.Method(spawner, "SpawnVehicleRandomized").Invoke(null,
-                new object[] { def, cell(north ? 3 : -4, 0), w.map, Faction.OfPlayer, facing, true });
+            var spawn = AccessTools.Method(AccessTools.TypeByName("Vehicles.VehicleSpawner"), "SpawnVehicleRandomized");
+            var defs = LandVehicles.Select(n => DefDatabase<ThingDef>.GetNamedSilentFail("VVE_" + n)).ToList();
+            if (!SelfTest.Check(control != null && spawn != null && defs.All(d => d != null), "psvehicle: driving mods loaded")) yield break;
             var drive = (Action<Pawn, Vector3>)AccessTools.Method(control, "Drive").CreateDelegate(typeof(Action<Pawn, Vector3>));
-            var wall = GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), cell(north ? 2 : -3, 0), w.map);
-            Find.TickManager.CurTimeSpeed = TimeSpeed.Normal;
-            yield return Frames(50);
-            drive(bike, heading);
-            SelfTest.Check(bike.CurJobDef != JobDefOf.Goto, "psvehicle: blocked approach does not order a crossing");
-            wall.Destroy(DestroyMode.Vanish);
-            yield return Frames(20);
-            int until = Find.TickManager.TicksGame + 600;
-            float worst = 0;
-            bool aligned = true;
-            while (bike.Spawned && bike.Position != target && Find.TickManager.TicksGame < until)
-            {
-                drive(bike, heading);
-                aligned &= bike.Rotation == facing;
-                worst = Math.Max(worst, (float)Distance(bike.DrawPos, bike.Position.ToVector3Shifted(), w.map));
-                yield return Frames(1);
-            }
-            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-            SelfTest.Check(bike.Spawned && bike.Position == target && aligned && worst < 3,
-                $"psvehicle: dirtbike crosses {(north ? "z" : "x")} edge at {bike.Position}, aligned={aligned}, max draw offset={worst:F2}");
-            AccessTools.Method(control, "StopDriving").Invoke(null, new object[] { bike });
+            var stop = (Action<Pawn>)AccessTools.Method(control, "StopDriving").CreateDelegate(typeof(Action<Pawn>));
+            var map = w.map;
+            pawn.Position = cell(-30, 3);
+            pawn.Notify_Teleported();
+            var seam = w.GlobalCell(cell(0, 0));
+            CylinderRender.JumpCameraGlobal(w, seam.x + .5, seam.z + .5);
+            string axis = north ? "z" : "x";
+            foreach (var def in defs)
+                foreach (int sign in new[] { 1, -1 })
+                {
+                    // The seam lies between across -1 and 0. Drive 20 cells, starting 9 cells before it.
+                    var heading = (north ? Vector3.forward : Vector3.right) * sign;
+                    var facing = Rot4.FromAngleFlat(heading.AngleFlat());
+                    var target = cell(sign > 0 ? 11 : -12, 0);
+                    var wallCell = cell(sign > 0 ? 0 : -1, 0);
+                    int Along(IntVec3 c) => sign * (north ? w.GlobalCell(c).z - w.GlobalCell(wallCell).z : w.GlobalCell(c).x - w.GlobalCell(wallCell).x);
+                    string name = $"{def.defName} {def.size.x}x{def.size.z} {(north ? (sign > 0 ? "N" : "S") : (sign > 0 ? "E" : "W"))}";
+                    int errors = SelfTest.Errors;
+                    var present = new HashSet<Pawn>(map.mapPawns.AllPawnsSpawned);
+                    var start = cell(sign > 0 ? -9 : 8, 0);
+                    // The spawner generates a random crew, which sometimes can't operate the vehicle.
+                    Pawn v = null;
+                    for (int tries = 1; tries <= 5 && v == null; tries++)
+                    {
+                        v = (Pawn)spawn.Invoke(null, new object[] { def, start, map, Faction.OfPlayer, facing, true });
+                        if ((bool)Traverse.Create(v).Property("CanMoveFinal").GetValue()) break;
+                        SelfTest.Info($"psvehicle: {name} crew can't drive, respawning");
+                        v.Destroy(DestroyMode.Vanish);
+                        foreach (var crew in map.mapPawns.AllPawnsSpawned.Where(p => !present.Contains(p)).ToList()) crew.Destroy(DestroyMode.Vanish);
+                        v = null;
+                    }
+                    if (!SelfTest.Check(v != null, $"psvehicle: {name} has a crew that can drive")) continue;
+                    // Even-width vehicles facing west or south spawn one cell off the lane's center line,
+                    // and Perspective Shift may steer a southbound one back by a cell even away from a seam.
+                    int Lane(IntVec3 c) => north ? c.x : c.z;
+                    int lane = Lane(v.Position);
+                    var spawned = v.Position;
+                    // A wall just past the seam blocks every footprint that straddles or crosses it.
+                    var wall = GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), wallCell, map);
+                    Find.TickManager.CurTimeSpeed = TimeSpeed.Fast;
+                    int until = Find.TickManager.TicksGame + 240;
+                    while (Find.TickManager.TicksGame < until)
+                    {
+                        drive(v, heading);
+                        yield return Frames(1);
+                    }
+                    SelfTest.Check(v.Spawned && v.Position != spawned && !v.OccupiedRect().Contains(wallCell) && Along(v.Position) < 0,
+                        $"psvehicle: {name} stops at {v.Position} before a wall past the {axis} seam");
+                    wall.Destroy(DestroyMode.Vanish);
+                    // A cross-edge step spans the whole footprint, so judge progress by the drawn position.
+                    int begin = Find.TickManager.TicksGame, moved = begin;
+                    var lastDraw = v.DrawPos;
+                    double offset = 0, step = 0;
+                    bool straight = true;
+                    while (v.Spawned && Along(v.Position) < Along(target) && Find.TickManager.TicksGame - moved < 210)
+                    {
+                        drive(v, heading);
+                        if (straight && (v.Rotation == facing.Opposite || Math.Abs(Lane(v.Position) - lane) > 1))
+                        {
+                            SelfTest.Info($"psvehicle: {name} turned {v.Rotation} at {v.Position} toward {v.CurJob?.targetA.Cell}");
+                            straight = false;
+                        }
+                        offset = Math.Max(offset, Distance(v.DrawPos, v.Position.ToVector3Shifted(), map));
+                        double frame = Distance(v.DrawPos, lastDraw, map);
+                        if (frame > 0.01) moved = Find.TickManager.TicksGame;
+                        step = Math.Max(step, frame);
+                        lastDraw = v.DrawPos;
+                        yield return Frames(1);
+                    }
+                    Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                    int length = Math.Max(def.size.x, def.size.z);
+                    SelfTest.Check(v.Spawned && Along(v.Position) >= Along(target) && straight && offset < length + 2 && step < 2 && SelfTest.Errors == errors,
+                        $"psvehicle: {name} crosses {axis} seam to {v.Position}, straight={straight}, draw offset={offset:F2}, " +
+                        $"frame step={step:F2}, ticks={Find.TickManager.TicksGame - begin}, errors={SelfTest.Errors - errors}");
+                    stop(v);
+                    v.Destroy(DestroyMode.Vanish);
+                    // Remove the generated crew, which the vehicle leaves behind.
+                    foreach (var crew in map.mapPawns.AllPawnsSpawned.Where(p => !present.Contains(p)).ToList()) crew.Destroy(DestroyMode.Vanish);
+                    yield return Frames(2);
+                }
         }
 
         static IEnumerable<Func<bool>> WalkSeams(Pawn pawn, Window window)

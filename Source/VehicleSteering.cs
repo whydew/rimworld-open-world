@@ -13,6 +13,8 @@ namespace OpenWorld
     // Vehicle Framework's region search cannot connect opposite sides of the
     // local grid. Supply a checked straight segment only for manual steering
     // across a wrap edge. Its follower still owns timing, fuel and collisions.
+    // A footprint can't straddle the edge, so a multi-cell vehicle steps from
+    // its last in-bounds cell to its first one on the far side.
     static class VehicleSteering
     {
         // Job instances can return to RimWorld's pool before a queued order starts.
@@ -40,7 +42,7 @@ namespace OpenWorld
             var follower = AccessTools.TypeByName("Vehicles.VehiclePathFollower");
             var ext = AccessTools.TypeByName("Vehicles.Ext_Vehicles");
             if (vehicleType == null || pathType == null || follower == null || ext == null) return false;
-            standable = AccessTools.Method(ext, "CellRectStandable", new[] { vehicleType, typeof(Map), typeof(IntVec3?), typeof(Rot4?) });
+            standable = AccessTools.Method(AccessTools.TypeByName("Vehicles.GenGridVehicles"), "Standable", new[] { typeof(IntVec3), vehicleType, typeof(Map) });
             add = AccessTools.Method(pathType, "AddNode");
             init = AccessTools.Method(pathType, "Init", new[] { typeof(bool) });
             costs = AccessTools.Method(follower, "CalculatePathCosts");
@@ -49,7 +51,8 @@ namespace OpenWorld
             controller = AccessTools.Field(follower, "controller");
             accelerate = controller?.FieldType.GetMethod("Accelerate");
             var start = AccessTools.Method(follower, "StartPath", new[] { typeof(LocalTargetInfo), typeof(PathEndMode), typeof(bool) });
-            if (standable == null || add == null || init == null || costs == null || pathField == null ||
+            var cost = AccessTools.Method(follower, "CostToMoveIntoCell", new[] { typeof(IntVec3), typeof(IntVec3) });
+            if (cost == null || standable == null || add == null || init == null || costs == null || pathField == null ||
                 lastTarget == null || accelerate == null || start == null) return false;
             var tween = AccessTools.TypeByName("Vehicles.VehicleTweener");
             pather = AccessTools.Field(vehicleType, "vehiclePather");
@@ -71,6 +74,7 @@ namespace OpenWorld
             harmony.Patch(order, prefix: Patch(nameof(Order)));
             harmony.Patch(start, prefix: Patch(nameof(Begin)), postfix: Patch(nameof(UseSegment)));
             harmony.Patch(root, postfix: Patch(nameof(TweenRoot)));
+            harmony.Patch(cost, postfix: Patch(nameof(HopCost)));
             harmony.Patch(draw, prefix: Patch(nameof(AlignSpring)));
             var delta = new HarmonyMethod(typeof(PerspectiveShiftCompat), nameof(PerspectiveShiftCompat.ControlCoordinates));
             harmony.Patch(rotate, transpiler: delta);
@@ -87,6 +91,14 @@ namespace OpenWorld
             var next = (IntVec3)nextCell.GetValue(follower);
             var shift = PawnFacing.Offset(___vehicle.Map, ___vehicle.Position, next);
             if (shift != IntVec3.Zero) __result += shift.ToVector3() * (float)movedPercent.Invoke(__instance, null);
+        }
+
+        // Pay for every cell a cross-edge step covers, so the vehicle keeps its speed.
+        static void HopCost(Pawn ___vehicle, IntVec3 from, IntVec3 to, ref float __result)
+        {
+            var d = to - from + PawnFacing.Offset(___vehicle.Map, from, to);
+            int cells = Mathf.Max(Mathf.Abs(d.x), Mathf.Abs(d.z));
+            if (cells > 1) __result *= cells;
         }
 
         // When the vehicle enters the next cell, its spring still uses the old origin.
@@ -106,14 +118,35 @@ namespace OpenWorld
             var end = origin + new IntVec3(Mathf.RoundToInt(heading.x * LookAhead), 0, Mathf.RoundToInt(heading.z * LookAhead));
             if (w.LocalCell(end) - start == end - origin) return true;
             var nodes = new List<IntVec3> { start };
-            var rotation = Rot4.FromAngleFlat(heading.AngleFlat());
-            bool Clear(IntVec3 global)
+            // Vehicle Framework takes the footprint's rotation from each step's sign, and some
+            // of its checks use the unwrapped step, so accept any rotation the heading allows.
+            var rotations = new List<Rot4>();
+            if (Mathf.Abs(heading.x) * LookAhead >= 0.5f) rotations.AddRange(new[] { Rot4.East, Rot4.West });
+            if (Mathf.Abs(heading.z) * LookAhead >= 0.5f) rotations.AddRange(new[] { Rot4.North, Rot4.South });
+            var size = vehicle.def.Size;
+            bool CellClear(IntVec3 global)
             {
                 var local = w.LocalCell(global);
                 int x = GlobalGrid.FloorDiv(global.x, GlobalGrid.ChunkSize);
                 int z = GlobalGrid.FloorDiv(global.z, GlobalGrid.ChunkSize);
                 return w.Owns(x, z) && !w.Pending.Contains(w.SlotIndex(x, z)) && w.GlobalCell(local) == global &&
-                    (bool)standable.Invoke(null, new object[] { vehicle, w.map, local, rotation });
+                    (bool)standable.Invoke(null, new object[] { local, vehicle, w.map });
+            }
+            bool Clear(IntVec3 global)
+            {
+                foreach (var rot in rotations)
+                    foreach (var cell in GenAdj.OccupiedRect(global, rot, size))
+                        if (!CellClear(cell)) return false;
+                return true;
+            }
+            bool Inside(IntVec3 local)
+            {
+                foreach (var rot in rotations)
+                {
+                    var rect = GenAdj.OccupiedRect(local, rot, size);
+                    if (rect.minX < 0 || rect.minZ < 0 || rect.maxX >= w.Size || rect.maxZ >= w.Size) return false;
+                }
+                return true;
             }
             var prev = origin;
             for (int i = 1; i <= LookAhead; i++)
@@ -122,7 +155,8 @@ namespace OpenWorld
                 if (next == prev) continue;
                 if (!Clear(next) || (next.x != prev.x && next.z != prev.z &&
                     (!Clear(new IntVec3(next.x, 0, prev.z)) || !Clear(new IntVec3(prev.x, 0, next.z))))) break;
-                nodes.Add(w.LocalCell(next));
+                // Straddling positions are clear but can't hold the vehicle: step over them.
+                if (Inside(w.LocalCell(next))) nodes.Add(w.LocalCell(next));
                 prev = next;
             }
             if (nodes.Count == 1) return false;

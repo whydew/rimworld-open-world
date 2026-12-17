@@ -16,7 +16,7 @@
 #        chunks (four-direction recycling, exact snapshots, straggler rule, save/load and perf),
 #        seam (neighbour systems on x/z seams, pathing/rooms/walking on x/z/corner, corner drawing FPS),
 #        player (caravan/edge-exit controls absent; follow camera across x/z seams and toggle off),
-#        psvehicle (Perspective Shift dirtbike controls with Vehicle Framework and Vanilla Vehicles Expanded),
+#        psvehicle (Perspective Shift driving of every Vanilla Vehicles Expanded land vehicle across x/z seams; needs Vehicle Framework and VVE),
 #        catchup (ten-day stored-chunk growth, rot, deterioration, fuel, batteries, age and temperature),
 #        away (stored outpost raids, reports, controls and deterministic outcomes),
 #        droppods (real non-quick start: colonists fall in pods; the start window must stay open),
