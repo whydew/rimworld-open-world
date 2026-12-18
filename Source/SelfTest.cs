@@ -337,15 +337,6 @@ namespace OpenWorld
                 float halfC = grid.CircumferenceCells * 0.5f;
                 int junctions = 0, mouths = 0, seamGaps = 0, mouthBars = 0;
                 string firstGap = null, firstMouthBar = null;
-                float SegDist(int lo, int hi, int gx, int gz)
-                {
-                    var a = grid.CellOfTile(lo); var b = grid.CellOfTile(hi);
-                    b.x = a.x + Mathf.Repeat(b.x - a.x + halfC, grid.CircumferenceCells) - halfC;
-                    float px = a.x + Mathf.Repeat(gx - a.x + halfC, grid.CircumferenceCells) - halfC;
-                    Vector2 point = new Vector2(px, gz), delta = b - a;
-                    float t = Mathf.Clamp01(Vector2.Dot(point - a, delta) / Math.Max(1f, delta.sqrMagnitude));
-                    return Vector2.Distance(point, a + t * delta);
-                }
                 void CheckChunkRiver(int cx, int cz, List<(int lo, int hi, float half)> riverLinks, bool checkOceanBank)
                 {
                     if (grid.IsPolar(cz) || Settlements.Clearing(cx, cz, scratch).HasValue) return;
@@ -357,7 +348,7 @@ namespace OpenWorld
                         int gx = x0 + c.x - scratch.minX, gz = z0 + c.z - scratch.minZ;
                         bool insideRiver = false;
                         foreach (var (lo, hi, half) in riverLinks)
-                            if (SegDist(lo, hi, gx, gz) < half - 0.5f) { insideRiver = true; break; }
+                            if (generator.RiverDistance(lo, hi, gx, gz) < half - 0.5f) { insideRiver = true; break; }
                         var terrain = c.GetTerrain(map);
                         bool isBridge = terrain.bridge || map.terrainGrid.FoundationAt(c)?.bridge == true;
                         if (insideRiver && (!terrain.IsWater && !isBridge || c.GetEdifice(map) != null))
@@ -387,10 +378,11 @@ namespace OpenWorld
                     {
                         junctions++;
                         var links = td.Rivers.Select(r => (Math.Min(t, r.neighbor.tileId), Math.Max(t, r.neighbor.tileId), r.river.widthOnMap * 0.5f)).ToList();
-                        int minCx = GlobalGrid.FloorDiv(Mathf.FloorToInt(center.x - 20f), GlobalGrid.ChunkSize);
-                        int maxCx = GlobalGrid.FloorDiv(Mathf.FloorToInt(center.x + 20f), GlobalGrid.ChunkSize);
-                        int minCz = GlobalGrid.FloorDiv(Mathf.FloorToInt(center.y - 20f), GlobalGrid.ChunkSize);
-                        int maxCz = GlobalGrid.FloorDiv(Mathf.FloorToInt(center.y + 20f), GlobalGrid.ChunkSize);
+                        var join = generator.RiverJoin(t, td.Rivers[0].neighbor.tileId);
+                        int minCx = GlobalGrid.FloorDiv(Mathf.FloorToInt(join.x - 20f), GlobalGrid.ChunkSize);
+                        int maxCx = GlobalGrid.FloorDiv(Mathf.FloorToInt(join.x + 20f), GlobalGrid.ChunkSize);
+                        int minCz = GlobalGrid.FloorDiv(Mathf.FloorToInt(join.y - 20f), GlobalGrid.ChunkSize);
+                        int maxCz = GlobalGrid.FloorDiv(Mathf.FloorToInt(join.y + 20f), GlobalGrid.ChunkSize);
                         for (int cz = minCz; cz <= maxCz; cz++)
                             for (int cx = minCx; cx <= maxCx; cx++)
                                 CheckChunkRiver(cx, cz, links, false);
