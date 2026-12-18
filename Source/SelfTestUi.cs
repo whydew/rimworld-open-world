@@ -11,6 +11,7 @@ namespace OpenWorld
 {
     public static partial class SelfTestScripts
     {
+        static bool FirstGameLetter(Letter l) => l.Label.ToString() == "OpenWorld_FirstGameLetterLabel".Translate().ToString();
         static FloatMenuOption MarkerTravel(Window w) => WorldMapUi.MarkerOptions(w.map.mapPawns.FreeColonistsSpawned.ToList())
             .FirstOrDefault(o => o.Label.StartsWith("Fast travel"));
 
@@ -74,6 +75,9 @@ namespace OpenWorld
             var w = Find.CurrentMap.GetComponent<Window>(); w.AutoMove = false;
             var group = w.map.mapPawns.FreeColonistsSpawned.ToList();
             if (!SelfTest.Check(group.Count >= 2, "ui: start group has colonists")) yield break;
+            var welcome = Find.LetterStack.LettersListForReading.Where(FirstGameLetter).ToList();
+            SelfTest.Check(welcome.Count == 1 && welcome[0].def == LetterDefOf.PositiveEvent && ((ChoiceLetter)welcome[0]).Text.ToString().Contains($"{w.Size}x{w.Size} cells")
+                && ((ChoiceLetter)welcome[0]).Text.ToString().Contains($"{Windows.LinkDistance + 1} or more chunks"), "ui: new game shows one first-game letter with this window's numbers");
             SelfTest.Check(OpenWorldMod.Presets.Length == 3 && OpenWorldMod.Presets.All(p => p.Slots >= Window.MinRingSlots && p.Slots <= Window.MaxRingSlots)
                 && OpenWorldMod.Presets.Any(p => p.Slots == Window.DefaultRingSlots), "ui: render distance presets are in range and include the default");
             var settings = new Dialog_ModSettings(LoadedModManager.GetMod<OpenWorldMod>());
@@ -263,8 +267,10 @@ namespace OpenWorld
 
             ulong hash = snapshot.ContentHash();
             var game = Current.Game;
+            int welcomeSaved = Find.LetterStack.LettersListForReading.Count(FirstGameLetter);
             GameDataSaveLoader.SaveGame("OpenWorld_ui_selftest"); GameDataSaveLoader.LoadGame("OpenWorld_ui_selftest");
             yield return () => Current.Game != game && Current.ProgramState == ProgramState.Playing && Find.CurrentMap?.GetComponent<Window>().Initialized == true;
+            SelfTest.Check(Find.LetterStack.LettersListForReading.Count(FirstGameLetter) == welcomeSaved, $"ui: reload adds no first-game letter ({welcomeSaved} saved)");
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             w = Find.CurrentMap.GetComponent<Window>(); w.AutoMove = false;
             group = w.map.mapPawns.FreeColonistsSpawned.ToList();
