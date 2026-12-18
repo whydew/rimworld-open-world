@@ -27,7 +27,11 @@ namespace OpenWorld
                 SelfTest.Check(errors.Length == 0, "flood: " + step + " ownership " + (errors.Length == 0 ? "OK" : errors));
             }
             // Keep the group two slots west, clear of the centre slot that unloads below.
-            foreach (var p in w.Group.ToList()) Teleport(p, new IntVec3(centre.minX - 75, 0, centre.CenterCell.z));
+            foreach (var p in w.Group.ToList())
+            {
+                if (p.drafter != null) { Teleport(p, new IntVec3(centre.minX - 75, 0, centre.CenterCell.z)); continue; }
+                p.jobs?.StopAll(); p.Position = CellFinder.StandableCellNear(new IntVec3(centre.minX - 75, 0, centre.CenterCell.z), map, 10); p.Notify_Teleported();
+            }
             // A fresh pond on the centre slot's west edge, so the flood has open cells beside the void.
             var pond = CellRect.FromLimits(centre.minX - 3, centre.CenterCell.z - 1, centre.minX - 1, centre.CenterCell.z + 1);
             foreach (var c in pond.ExpandedBy(2))
@@ -50,7 +54,14 @@ namespace OpenWorld
                 $"flood: torrential rain spawns its flood at the void centre cell {map.Center}");
             CheckOwnership("flood on a void cell");
 
-            // 2. The flood spreads from the pond, but never into the void slot next to it.
+            // 2. The flood spreads from the pond, but never into the void slot next to it. Only the pond's
+            // east edge stays open, so other water bodies can't take the spreads.
+            if (flood != null && flood.Spawned)
+            {
+                var open = (HashSet<IntVec3>[])AccessTools.Field(typeof(RimWorld.Flood), "openCellWeights").GetValue(flood);
+                foreach (var set in open) set.Clear();
+                for (int z = pond.minZ; z <= pond.maxZ; z++) open[open.Length - 1].Add(new IntVec3(pond.maxX, 0, z));
+            }
             var spread = AccessTools.Method(typeof(RimWorld.Flood), "SpreadFlood", Type.EmptyTypes);
             for (int i = 0; i < 200 && flood != null && flood.Spawned; i++) spread.Invoke(flood, null);
             int flooded = pond.ExpandedBy(2).Cells.Count(c => map.terrainGrid.TempTerrainAt(c) != null);
