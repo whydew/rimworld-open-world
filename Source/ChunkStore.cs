@@ -509,6 +509,10 @@ namespace OpenWorld
             return false;
         }
 
+        // Odyssey's Flood is one map-wide controller that vanilla spawns at map.Center, whatever chunk
+        // (or void) is there. It stays with its map: never captured, unloaded or moved by a handover.
+        internal static bool MapScoped(Thing t) => t is Flood;
+
         public static ChunkSnapshot Capture(Map map, CellRect rect, bool metadata = true, bool intersecting = false)
             => CaptureInternal(map, rect.Cells, rect, metadata, intersecting);
 
@@ -645,7 +649,7 @@ namespace OpenWorld
                 for (int k = 0; k < list.Count; k++)
                 {
                     var t = list[k];
-                    if ((!intersecting && !Contains(t.Position)) || Window.PlayerPawn(t) || t is Fire || t.def.category == ThingCategory.Mote) continue;
+                    if ((!intersecting && !Contains(t.Position)) || Window.PlayerPawn(t) || t is Fire || t.def.category == ThingCategory.Mote || MapScoped(t)) continue;
                     if (n <= ushort.MaxValue)
                     {
                         if (t is Plant plant && plant.Position == c && CanPackPlant(plant, refs))
@@ -788,7 +792,7 @@ namespace OpenWorld
             var all = new HashSet<Thing>(set, ReferenceEqualityComparer.Instance);
             var tg = map.thingGrid;
             foreach (var c in cells) foreach (var t in tg.ThingsListAtFast(c))
-                if (cells.Contains(t.Position) && !Window.PlayerPawn(t)) all.Add(t);
+                if (cells.Contains(t.Position) && !Window.PlayerPawn(t) && !MapScoped(t)) all.Add(t);
             // Stopping a job above can drop a carried thing into these cells; it belongs to that cell's snapshot.
             var owner = new Dictionary<IntVec3, ChunkSnapshot>(cells.Count);
             foreach (var s in snapshots) foreach (var c in s.Cells) owner[c] = s;
@@ -935,7 +939,7 @@ namespace OpenWorld
             // A despawning pawn's job ends and can drop what it carried into these cells after capture.
             var dropped = new HashSet<Thing>(ReferenceEqualityComparer.Instance);
             foreach (var c in cells) foreach (var t in tg.ThingsListAtFast(c))
-                if (cells.Contains(t.Position) && !Window.PlayerPawn(t) && (seen == null || !seen.Contains(t)) && !(t is Fire) && t.def.category != ThingCategory.Mote && dropped.Add(t))
+                if (cells.Contains(t.Position) && !Window.PlayerPawn(t) && (seen == null || !seen.Contains(t)) && !(t is Fire) && t.def.category != ThingCategory.Mote && !MapScoped(t) && dropped.Add(t))
                     owner[t.Position].Things.Add(t);
             if (dropped.Count > 0)
                 using (new SnapshotScope())
