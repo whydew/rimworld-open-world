@@ -28,6 +28,15 @@ namespace OpenWorld
         public static List<Report> Pending = new List<Report>();
         public static Report Last;
 
+        internal static float RaidChance(float chancePerDay, int days) => 1f - (float)Math.Pow(1f - chancePerDay, days);
+        internal static int ApplyBuildingHitDamage(int currentHp, int maxHp, float hitFraction, bool holdsPawn)
+        {
+            int hp = currentHp - (int)(hitFraction * maxHp);
+            // A casket's destruction would injure its occupant; pawns are never touched, so it keeps 1 HP.
+            if (hp <= 0 && holdsPawn) return 1;
+            return hp;
+        }
+
         public static void Resolve(Map map, ChunkSnapshot snapshot, int elapsed)
         {
             if (!Enabled || elapsed < 60000) return;
@@ -36,7 +45,7 @@ namespace OpenWorld
             if (buildings.Count == 0) return;
             var timer = Stopwatch.StartNew();
             int days = elapsed / 60000;
-            float chance = 1f - (float)Math.Pow(1f - ChancePerDay, days), roll;
+            float chance = RaidChance(ChancePerDay, days), roll;
             var report = new Report { X = snapshot.X, Z = snapshot.Z, Days = days, Cell = buildings[0].Position, MapId = map.uniqueID };
             bool raided, popped = false;
             Rand.PushState(Gen.HashCombineInt(Gen.HashCombineInt(snapshot.X, snapshot.Z), snapshot.UnloadTick));
@@ -55,9 +64,8 @@ namespace OpenWorld
                     {
                         var building = buildings[i];
                         if (hits[i] <= 0 || !building.Spawned) continue;
-                        int hp = building.HitPoints - (int)(hits[i] * building.MaxHitPoints);
-                        // A casket's destruction would injure its occupant; pawns are never touched, so it keeps 1 HP.
-                        if (hp <= 0 && building is IThingHolder holder && holder.GetDirectlyHeldThings()?.Any(t => t is Pawn) == true) hp = 1;
+                        bool holdsPawn = building is IThingHolder holder && holder.GetDirectlyHeldThings()?.Any(t => t is Pawn) == true;
+                        int hp = ApplyBuildingHitDamage(building.HitPoints, building.MaxHitPoints, hits[i], holdsPawn);
                         if (hp <= 0) { building.Destroy(DestroyMode.KillFinalize); report.BuildingsDestroyed++; }
                         else { building.HitPoints = hp; report.BuildingsDamaged++; }
                     }

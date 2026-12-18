@@ -16,7 +16,6 @@ namespace OpenWorld
     /// </summary>
     public static class BatchRemoval
     {
-        public static bool Enabled = true;
         /// <summary>Cumulative ms for perf lines: list scan, vanilla despawn.</summary>
         public static readonly double[] PhaseMs = new double[2];
         /// <summary>Cumulative list-scan ms and entries by list: spawned, draw, byDef, group, haul; and pass count.</summary>
@@ -24,9 +23,58 @@ namespace OpenWorld
         public static readonly long[] ListEntries = new long[5];
         public static int Passes;
         static readonly System.Diagnostics.Stopwatch listTimer = new System.Diagnostics.Stopwatch();
-        static void Scan<T>(int kind, List<T> list, Predicate<T> match)
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        static bool MatchesBox(Thing t, bool boxed, int minX, int maxX, int minZ, int maxZ)
         {
-            listTimer.Restart(); ListEntries[kind] += list.Count; list.RemoveAll(match); ListMs[kind] += listTimer.Elapsed.TotalMilliseconds;
+            if (boxed)
+            {
+                var c = t.Position;
+                if (c.x < minX || c.x > maxX || c.z < minZ || c.z > maxZ) return false;
+            }
+            return doomed.Contains(t);
+        }
+
+        static void ScanThings(int kind, List<Thing> list, bool boxed, int minX, int maxX, int minZ, int maxZ)
+        {
+            listTimer.Restart();
+            int count = list.Count;
+            ListEntries[kind] += count;
+            if (count > 0)
+            {
+                int write = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    var t = list[i];
+                    if (!MatchesBox(t, boxed, minX, maxX, minZ, maxZ))
+                    {
+                        if (write != i) list[write] = t;
+                        write++;
+                    }
+                }
+                if (write < count) list.RemoveRange(write, count - write);
+            }
+            ListMs[kind] += listTimer.Elapsed.TotalMilliseconds;
+        }
+        static void ScanHaulSources(List<IHaulSource> list, bool boxed, int minX, int maxX, int minZ, int maxZ)
+        {
+            listTimer.Restart();
+            int count = list.Count;
+            ListEntries[4] += count;
+            if (count > 0)
+            {
+                int write = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    var h = list[i];
+                    if (!(h is Thing t && MatchesBox(t, boxed, minX, maxX, minZ, maxZ)))
+                    {
+                        if (write != i) list[write] = h;
+                        write++;
+                    }
+                }
+                if (write < count) list.RemoveRange(write, count - write);
+            }
+            ListMs[4] += listTimer.Elapsed.TotalMilliseconds;
         }
         static Map map;
         // Reference identity: Thing.Equals/GetHashCode are virtual, and a scan visits ~10^6 list entries.
@@ -41,7 +89,6 @@ namespace OpenWorld
 
         public static void Run(Map m, IEnumerable<Thing> things, Action destroyAll)
         {
-            if (!Enabled) { destroyAll(); return; }
             Begin(m, things);
             var sw = System.Diagnostics.Stopwatch.StartNew();
             try { destroyAll(); }
@@ -56,7 +103,6 @@ namespace OpenWorld
 
         public static void Begin(Map m, IEnumerable<Thing> things)
         {
-            if (!Enabled) return;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             doomed.Clear();
             doomed.UnionWith(things);
@@ -72,21 +118,25 @@ namespace OpenWorld
                 if (!c.InBounds(m)) { boxed = false; continue; }
                 if (c.x < minX) minX = c.x; if (c.x > maxX) maxX = c.x; if (c.z < minZ) minZ = c.z; if (c.z > maxZ) maxZ = c.z;
             }
-            Predicate<Thing> isDoomed = boxed
-                ? t => { var c = t.Position; return c.x >= minX && c.x <= maxX && c.z >= minZ && c.z <= maxZ && doomed.Contains(t); }
-                : doomed.Contains;
             Passes++;
-            Scan(0, ((ThingOwner<Thing>)m.spawnedThings).InnerListForReading, isDoomed);
+            ScanThings(0, ((ThingOwner<Thing>)m.spawnedThings).InnerListForReading, boxed, minX, maxX, minZ, maxZ);
             // DynamicDrawManager.DeRegisterDrawable is also a List.Remove (most plants and every pawn draw dynamically).
-            Scan(1, drawThings(m.dynamicDrawManager), isDoomed);
+            ScanThings(1, drawThings(m.dynamicDrawManager), boxed, minX, maxX, minZ, maxZ);
             // Only lister lists that can hold a doomed thing: its def's list and the groups that include its def.
             var lt = m.listerThings;
             var byDef = listsByDef(lt);
-            foreach (var def in doomedDefs) if (byDef.TryGetValue(def, out var list)) Scan(2, list, isDoomed);
+            foreach (var def in doomedDefs) if (byDef.TryGetValue(def, out var list)) ScanThings(2, list, boxed, minX, maxX, minZ, maxZ);
             var groups = ThingListGroupHelper.AllGroups; var byGroup = listsByGroup(lt);
             for (int i = 0; i < groups.Length; i++)
-                if (byGroup[i] != null && doomedDefs.Any(d => groups[i].Includes(d))) Scan(3, byGroup[i], isDoomed);
-            if (haulSources(lt) != null) Scan(4, haulSources(lt), h => h is Thing t && isDoomed(t));
+            {
+                var gList = byGroup[i];
+                if (gList == null || gList.Count == 0) continue;
+                var grp = groups[i];
+                foreach (var d in doomedDefs)
+                    if (grp.Includes(d)) { ScanThings(3, gList, boxed, minX, maxX, minZ, maxZ); break; }
+            }
+            var hs = haulSources(lt);
+            if (hs != null) ScanHaulSources(hs, boxed, minX, maxX, minZ, maxZ);
             var hashes = stateHashByGroup(lt);
             for (int i = 0; i < hashes.Length; i++) hashes[i]++;
             var removed = lt.thingListChangedCallbacks?.onThingRemoved;
@@ -97,7 +147,6 @@ namespace OpenWorld
 
         public static void End()
         {
-            if (!Enabled) return;
             map = null;
             doomed.Clear();
         }

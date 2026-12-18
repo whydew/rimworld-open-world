@@ -102,7 +102,7 @@ namespace OpenWorld
                         if (info != null)
                         {
                             info.GenerateMs += timer.Elapsed.TotalMilliseconds;
-                            info.GenerationSteps++;
+                            if (cells > 0) info.GenerationSteps++;
                             info.GeneratedCells += cells;
                             info.MaxGenerationCells = Math.Max(info.MaxGenerationCells, cells);
                         }

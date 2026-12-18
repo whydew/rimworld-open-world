@@ -18,7 +18,6 @@ namespace OpenWorld
             SelfTest.Check(errors.Length == 0, prefix + ": " + step + " ownership " + (errors.Length == 0 ? "OK" : errors));
             foreach (var w in Windows.All)
             {
-                SelfTest.Check(w.EdgeWalls.Count == 0 && w.EdgeStashes.Count == 0, prefix + ": " + step + " invisible wrap edge intact");
                 SelfTest.Check(w.Group.All(p => !w.map.fogGrid.IsFogged(p.Position) && p.Position.GetRegion(w.map) != null && p.Position.GetRoom(w.map) != null), prefix + ": " + step + " travellers have fog, regions and rooms");
                 SelfTest.Check(w.map.mapPawns.AllPawnsSpawned.All(p => p.CurJob == null || new[] { p.CurJob.targetA, p.CurJob.targetB, p.CurJob.targetC }.All(t => !t.HasThing || !t.Thing.Spawned || t.Thing.Map == w.map)), prefix + ": " + step + " jobs have no foreign spawned targets");
             }

@@ -209,7 +209,6 @@ namespace OpenWorld
         const int SplitCellHysteresis = 25;
         public static IntVec3? SplitCenter;
         public Windows(Game game) { }
-        public static bool AllCacheEnabled = true;
         static List<Window> cachedAll = new List<Window>();
         static int cachedAllKey;
         static int cachedAllCount = -1;
@@ -218,8 +217,6 @@ namespace OpenWorld
         {
             get
             {
-                if (!AllCacheEnabled)
-                    return Find.Maps.Where(m => !WindowCreation.Constructing(m)).Select(m => m.GetComponent<Window>()).Where(w => w.Initialized && !w.Idle).OrderBy(w => w.map.uniqueID).ToList();
                 var maps = Find.Maps;
                 int key = 17;
                 int liveCount = 0;
@@ -493,7 +490,7 @@ namespace OpenWorld
                     // the entire map is suspended. Ordinary pending foreign slots must stay void.
                     if (w.Transferring && w.Pending.Contains(w.SlotIndex(c.x, c.z))) continue;
                     var bad = w.SlotRect(c.x, c.z).Cells.Where(cell => cell.Walkable(w.map) || cell.GetThingList(w.map).Any(t =>
-                        !w.EdgeWalls.Contains(t) && (!t.Position.InBounds(w.map) || !w.Owns(w.ChunkX[t.Position.z / 50 * w.Slots + t.Position.x / 50], w.ChunkZ[t.Position.z / 50 * w.Slots + t.Position.x / 50])))).DefaultIfEmpty(IntVec3.Invalid).First();
+                        !t.Position.InBounds(w.map) || !w.Owns(w.ChunkX[t.Position.z / 50 * w.Slots + t.Position.x / 50], w.ChunkZ[t.Position.z / 50 * w.Slots + t.Position.x / 50]))).DefaultIfEmpty(IntVec3.Invalid).First();
                     if (bad.IsValid)
                         errors.Add($"map {w.map.uniqueID} foreign {c}: cell {bad} {bad.GetTerrain(w.map).defName} holds [{string.Join(",", bad.GetThingList(w.map).Select(t => $"{t.ThingID}@{t.Position}"))}]");
                 }

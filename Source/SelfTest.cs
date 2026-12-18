@@ -422,7 +422,6 @@ namespace OpenWorld
             ClearScratch();
             generator.Generate(map, testX, testZ, scratch);
 
-            SelfTest.Check(window.EdgeWalls.Count == 0 && window.EdgeStashes.Count == 0, "gen: no granite wrap-edge walls or stashes");
             // Prepare two open pairs across each wrap edge, boxing each edge cell's 3 interior sides so the only
             // adjacent open exit would be across the wrap edge; verify pathing, regions and fog cannot cross.
             int westEdge = (window.EastEdge + 1) % window.Size, southEdge = (window.NorthEdge + 1) % window.Size;
@@ -853,8 +852,7 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             var group = window.Group.Where(p => p.IsColonistPlayerControlled).ToList();
             if (!SelfTest.Check(group.Count >= 2, "chunks: group contains at least two colonists")) yield break;
-            // Check a real edge cell keeps its contents (no wrap-wall stashing) and survives without EdgeWalls.
-            SelfTest.Check(window.EdgeWalls.Count == 0 && window.EdgeStashes.Count == 0, "chunks: no granite wrap walls or edge stashes");
+            // Check a real edge cell keeps its contents.
             var edgeCell = new IntVec3(window.EastEdge, 0, group[0].Position.z);
             ClearFixture(map, new CellRect(edgeCell.x, edgeCell.z, 1, 1));
             var edgeItem = ThingMaker.MakeThing(ThingDefOf.Steel); edgeItem.stackCount = 19;
@@ -907,10 +905,10 @@ namespace OpenWorld
                 SelfTest.Check(map.mapPawns.AllPawnsSpawned.All(p => p.CurJob == null || new[] { p.CurJob.targetA, p.CurJob.targetB, p.CurJob.targetC }.All(t => !t.HasThing || !info.Unloaded.Contains(t.Thing))), "chunks: no jobs on unloaded things");
                 SelfTest.Check(info.Slots.SelectMany(r => r.Cells).All(c => !c.Walkable(map) || map.regionGrid.GetValidRegionAt(c) != null), "chunks: every walkable recycled cell has a valid region");
                 int west = (w.EastEdge + 1) % w.Size, south = (w.NorthEdge + 1) % w.Size;
-                bool cleanEdge = w.EdgeWalls.Count == 0 && w.EdgeStashes.Count == 0 &&
+                bool cleanEdge =
                     !RegionsLinked(map, new IntVec3(w.EastEdge, 0, w.Size / 2), new IntVec3(west, 0, w.Size / 2)) &&
                     !RegionsLinked(map, new IntVec3(w.Size / 2, 0, w.NorthEdge), new IntVec3(w.Size / 2, 0, south));
-                SelfTest.Check(cleanEdge, "chunks: invisible wrap edge blocks region links with zero granite walls");
+                SelfTest.Check(cleanEdge, "chunks: invisible wrap edge blocks region links");
                 SelfTest.Check(info.Slots.SelectMany(r => r.Cells).Where(c => c.Walkable(map) && !map.fogGrid.IsFogged(c)).All(c => map.regionGrid.GetValidRegionAt(c) != null), "chunks: unfogged recycled ground has valid regions");
             };
             // Recycles are sliced over frames and the map ticks between steps, so compare right after the restore.
@@ -1013,7 +1011,7 @@ namespace OpenWorld
             SelfTest.Check(loadedHashes.SequenceEqual(LoadedHashes(map)), $"chunks: all {loadedHashes.Count} loaded chunk hashes survive save/load");
             SelfTest.Check(storedHashes.SequenceEqual(StoreHashes()), "chunks: snapshot count and every stored hash survive save/load");
             SelfTest.Check(ownership == window.DumpOwnership(), "chunks: origin and ownership table survive save/load");
-            SelfTest.Check(Cylinder.On(map) && window.EdgeWalls.Count == 0 && window.EdgeStashes.Count == 0 && ChunkStore.Current.FrozenTiles.Count == frozenCount, "chunks: torus, invisible wrap edge and frozen tiles survive save/load");
+            SelfTest.Check(Cylinder.On(map) && ChunkStore.Current.FrozenTiles.Count == frozenCount, "chunks: torus and frozen tiles survive save/load");
             foreach (var wait in Screenshot("chunks_loaded", center, 35)) yield return wait;
             int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
             yield return Until(() => timer.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 10));

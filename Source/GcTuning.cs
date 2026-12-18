@@ -11,9 +11,6 @@ namespace OpenWorld
     /// </summary>
     public static class GcTuning
     {
-        public static bool Enabled = true;
-        public static bool UseThresholdGuard = true;
-
         const double ProactiveRatio = 0.82;
         const double LatencyRestoreRatio = 0.88;
         const int CheckFrameInterval = 30;
@@ -30,7 +27,6 @@ namespace OpenWorld
 
         internal static void Step(bool idle)
         {
-            if (!Enabled) return;
             int frame = Time.frameCount;
             if (frame - lastCheckFrame < CheckFrameInterval) return;
             lastCheckFrame = frame;
@@ -40,7 +36,7 @@ namespace OpenWorld
             if (threshold <= 0) return;
             double loadRatio = info.MemoryLoadBytes / threshold;
 
-            if (UseThresholdGuard && loadRatio >= LatencyRestoreRatio && GCSettings.LatencyMode != GCLatencyMode.Interactive)
+            if (loadRatio >= LatencyRestoreRatio && GCSettings.LatencyMode != GCLatencyMode.Interactive)
                 GCSettings.LatencyMode = GCLatencyMode.Interactive;
 
             if (idle && loadRatio >= ProactiveRatio && frame - lastCollectFrame >= CollectCooldownFrames)

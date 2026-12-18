@@ -8,9 +8,6 @@ namespace OpenWorld
 {
     public static class SimulationPerformance
     {
-        public static bool WildAnimalScalingEnabled = true;
-        public static bool PlantMatureSkipEnabled = true;
-
         internal static int LiveChunks(Window w)
         {
             if (w.Owned.Count == 0) return w.LiveSlots * w.LiveSlots;
@@ -21,7 +18,7 @@ namespace OpenWorld
         }
 
         static bool GrowthSeasonNowIfGrowing(IntVec3 c, Map map, ThingDef def, Plant plant) =>
-            (!PlantMatureSkipEnabled || plant.LifeStage == PlantLifeStage.Growing) &&
+            plant.LifeStage == PlantLifeStage.Growing &&
             PlantUtility.GrowthSeasonNow(c, map, def);
 
         [HarmonyPatch(typeof(WildAnimalSpawner), "DesiredTotalAnimalWeight", MethodType.Getter)]
@@ -29,7 +26,7 @@ namespace OpenWorld
         {
             static void Postfix(Map ___map, ref float __result)
             {
-                if (!WildAnimalScalingEnabled || __result <= 0f) return;
+                if (__result <= 0f) return;
                 if (___map?.GetComponent<Window>() is not { Initialized: true } w) return;
                 int liveArea = LiveChunks(w) * (GlobalGrid.ChunkSize * GlobalGrid.ChunkSize);
                 if (liveArea <= 0) __result = 0f;
@@ -42,7 +39,6 @@ namespace OpenWorld
         {
             static bool Prefix(Map ___map)
             {
-                if (!WildAnimalScalingEnabled) return true;
                 if (___map?.GetComponent<Window>() is not { Initialized: true } w) return true;
                 return LiveChunks(w) > 0;
             }

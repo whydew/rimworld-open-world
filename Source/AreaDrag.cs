@@ -40,16 +40,18 @@ namespace OpenWorld
             var end = w.GlobalCell(mouse);
             var start = __instance.Dragging ? anchor : end;
             if (Find.DesignatorManager.SelectedStyle.canSnap && KeyBindingDefOf.Designator_ShapeSnap.IsDown)
-            {
-                int dx = end.x - start.x, dz = end.z - start.z;
-                int side = System.Math.Max(System.Math.Abs(dx), System.Math.Abs(dz));
-                end.x = start.x + (dx < 0 ? -side : side);
-                end.z = start.z + (dz < 0 ? -side : side);
-            }
+                end = SnapSquare(start, end);
             CylinderRender.GetActiveBase(w, out int bx, out int bz);
             var origin = new IntVec3(bx, 0, bz);
             __result = (start - origin, end - origin);
             return false;
+        }
+
+        internal static IntVec3 SnapSquare(IntVec3 start, IntVec3 end)
+        {
+            int dx = end.x - start.x, dz = end.z - start.z;
+            int side = System.Math.Max(System.Math.Abs(dx), System.Math.Abs(dz));
+            return new IntVec3(start.x + (dx < 0 ? -side : side), end.y, start.z + (dz < 0 ? -side : side));
         }
 
         static bool Loaded(Window w, IntVec3 global)

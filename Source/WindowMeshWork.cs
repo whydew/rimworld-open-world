@@ -35,7 +35,7 @@ namespace OpenWorld
             if (Loading.Flushing || Current.ProgramState != ProgramState.Playing || !Windows.IsWindow(section.map)) return true;
             if (!Available()) { deferred++; return false; }
             if (PreparedImages?.ContainsKey(section) == true) PreparedImages[section] = false;
-            state = TimingSample.Start();
+            state = TimingSample.Start(trackCpu: false);
             return true;
         }
         static void End(TimingSample state)

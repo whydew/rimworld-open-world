@@ -22,15 +22,24 @@ namespace OpenWorld
 
         public static bool On(Map map) => map != null && Array.IndexOf(maps, map) >= 0;
         static Window ActiveWindow(Map map) => map != null && !map.Disposed && map.components != null && map.GetComponent<Window>() is { Initialized: true, Fixed: false } w ? w : null;
-        static int Mod(int n, int size) => size > 0 ? (n % size + size) % size : n;
+        internal static int Mod(int n, int size) => GlobalGrid.Mod(n, size);
         public static IntVec3 Wrap(IntVec3 c) => new IntVec3(Mod(c.x, Width), c.y, Mod(c.z, Height));
 
-        static bool CrossesAxis(int origin, int delta, int highEdge, int size)
+        internal static bool CrossesAxis(int origin, int delta, int highEdge, int size)
         {
             if (delta == 0 || size <= 0 || Math.Abs(delta) >= size / 2) return false;
-            if (highEdge == size - 1) return origin + delta < 0 || origin + delta >= size;
-            int lowEdge = highEdge + 1;
-            return (origin <= highEdge && origin + delta >= lowEdge) || (origin >= lowEdge && origin + delta <= highEdge);
+            int u = Mod(origin - highEdge - 1, size);
+            return u + delta < 0 || u + delta >= size;
+        }
+
+        internal static IntVec3 StepRaw(IntVec3 origin, IntVec3 delta, int east, int north, int width, int height, bool checkEdge)
+        {
+            if (checkEdge && (CrossesAxis(origin.x, delta.x, east, width) ||
+                CrossesAxis(origin.z, delta.z, north, height))) return IntVec3.Invalid;
+            var c = origin + delta;
+            if ((uint)c.x >= (uint)width) c.x = Mod(c.x, width);
+            if ((uint)c.z >= (uint)height) c.z = Mod(c.z, height);
+            return c;
         }
 
         public static bool CrossesWrapEdge(Map map, IntVec3 origin, IntVec3 delta)
@@ -64,65 +73,44 @@ namespace OpenWorld
             }
 
             internal IntVec3 Step(IntVec3 origin, IntVec3 delta)
-            {
-                if (Window != null && (CrossesAxis(origin.x, delta.x, east, width) ||
-                    CrossesAxis(origin.z, delta.z, north, height))) return IntVec3.Invalid;
-                var c = origin + delta;
-                if ((uint)c.x >= (uint)width) c.x = Mod(c.x, width);
-                if ((uint)c.z >= (uint)height) c.z = Mod(c.z, height);
-                return c;
-            }
+                => StepRaw(origin, delta, east, north, width, height, Window != null);
         }
+
+        static readonly AccessTools.FieldRef<PathFinderMapData, ConnectivitySource> pfConnectivity = AccessTools.FieldRefAccess<PathFinderMapData, ConnectivitySource>("connectivity");
+        static readonly Action<RegionDirtyer, Region, bool> setRegionDirty = AccessTools.MethodDelegate<Action<RegionDirtyer, Region, bool>>(AccessTools.Method(typeof(RegionDirtyer), "SetRegionDirty"));
 
         public static void RefreshWrapEdge(Window w, int oldEast, int oldNorth)
         {
             if (w == null || w.Fixed || !On(w.map)) return;
             var map = w.map;
-            var conn = AccessTools.FieldRefAccess<PathFinderMapData, ConnectivitySource>("connectivity")(map.pathFinder.MapData);
-            var setDirty = AccessTools.Method(typeof(RegionDirtyer), "SetRegionDirty");
-            void TouchX(int x)
+            var conn = pfConnectivity(map.pathFinder.MapData);
+            void TouchAxis(bool xAxis, int coord, bool dirtyRegions)
             {
-                if (x < 0 || x >= w.Size) return;
-                for (int z = 0; z < w.Size; z++) Patches.SetConnectivity(conn, new IntVec3(x, 0, z));
-            }
-            void TouchZ(int z)
-            {
-                if (z < 0 || z >= w.Size) return;
-                for (int x = 0; x < w.Size; x++) Patches.SetConnectivity(conn, new IntVec3(x, 0, z));
-            }
-            void DirtyOldX(int x)
-            {
-                if (x < 0 || x >= w.Size) return;
-                for (int z = 0; z < w.Size; z += 12)
+                if (coord < 0 || coord >= w.Size) return;
+                for (int i = 0; i < w.Size; i++)
                 {
-                    var reg = map.regionGrid.GetRegionAt_NoRebuild_InvalidAllowed(new IntVec3(x, 0, z));
-                    if (reg != null && reg.valid) setDirty.Invoke(map.regionDirtyer, new object[] { reg, true });
-                }
-            }
-            void DirtyOldZ(int z)
-            {
-                if (z < 0 || z >= w.Size) return;
-                for (int x = 0; x < w.Size; x += 12)
-                {
-                    var reg = map.regionGrid.GetRegionAt_NoRebuild_InvalidAllowed(new IntVec3(x, 0, z));
-                    if (reg != null && reg.valid) setDirty.Invoke(map.regionDirtyer, new object[] { reg, true });
+                    var cell = xAxis ? new IntVec3(coord, 0, i) : new IntVec3(i, 0, coord);
+                    Patches.SetConnectivity(conn, cell);
+                    if (dirtyRegions && i % 12 == 0)
+                    {
+                        var reg = map.regionGrid.GetRegionAt_NoRebuild_InvalidAllowed(cell);
+                        if (reg != null && reg.valid) setRegionDirty(map.regionDirtyer, reg, true);
+                    }
                 }
             }
             if (oldEast != w.EastEdge)
             {
-                TouchX(oldEast); TouchX((oldEast + 1) % w.Size);
-                TouchX(w.EastEdge); TouchX((w.EastEdge + 1) % w.Size);
-                DirtyOldX(oldEast); DirtyOldX((oldEast + 1) % w.Size);
+                TouchAxis(true, oldEast, true); TouchAxis(true, (oldEast + 1) % w.Size, true);
+                TouchAxis(true, w.EastEdge, false); TouchAxis(true, (w.EastEdge + 1) % w.Size, false);
             }
             if (oldNorth != w.NorthEdge)
             {
-                TouchZ(oldNorth); TouchZ((oldNorth + 1) % w.Size);
-                TouchZ(w.NorthEdge); TouchZ((w.NorthEdge + 1) % w.Size);
-                DirtyOldZ(oldNorth); DirtyOldZ((oldNorth + 1) % w.Size);
+                TouchAxis(false, oldNorth, true); TouchAxis(false, (oldNorth + 1) % w.Size, true);
+                TouchAxis(false, w.NorthEdge, false); TouchAxis(false, (w.NorthEdge + 1) % w.Size, false);
             }
         }
 
-        static int Delta(int a, int b, int size)
+        internal static int Delta(int a, int b, int size)
         {
             int d = b - a;
             if (size <= 0) return d;
@@ -165,7 +153,7 @@ namespace OpenWorld
         [HarmonyPatch(typeof(Verse.Profile.MemoryUtility), nameof(Verse.Profile.MemoryUtility.ClearAllMapsAndWorld))]
         static class Patch_ForgetMaps
         {
-            static void Postfix() { Loading.Clear(); maps = Array.Empty<Map>(); CylinderRender.ResetCameraState(); FrozenChunks.ClearCache(); BorderFogDrawer.ClearCache(); Windows.ClearAllCache(); Dormancy.ClearCache(); GcTuning.Reset(); }
+            static void Postfix() { Loading.Clear(); maps = Array.Empty<Map>(); CylinderRender.ResetCameraState(); FrozenChunks.ClearCache(); BorderFogDrawer.ClearCache(); Windows.ClearAllCache(); Dormancy.ClearCache(); VoidEnvironment.ClearCache(); GcTuning.Reset(); }
         }
 
         static class Patches

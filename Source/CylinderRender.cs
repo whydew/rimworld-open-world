@@ -188,7 +188,7 @@ namespace OpenWorld
                 var store = ChunkStore.Current;
                 if (store != null)
                 {
-                    if (!ChunkStore.IndexEnabled || boundsStore != store || boundsVersion != store.SnapshotVersion || boundsCenterX != centerX)
+                    if (boundsStore != store || boundsVersion != store.SnapshotVersion || boundsCenterX != centerX)
                     {
                         double sMinX = double.PositiveInfinity, sMaxX = double.NegativeInfinity;
                         double sMinZ = double.PositiveInfinity, sMaxZ = double.NegativeInfinity;
@@ -635,7 +635,7 @@ namespace OpenWorld
         static float ClampCamera(float value, float min, float max, int size)
         {
             if (!Cylinder.On(Find.CurrentMap)) return UnityEngine.Mathf.Clamp(value, min, max);
-            return (value % size + size) % size;
+            return ((value % size) + size) % size; // float modulo differs from int GlobalGrid.Mod
         }
 
         /// <summary>No vanilla edge clippers on any OpenWorld window or torus: AoE2 fog of war handles the border.</summary>
