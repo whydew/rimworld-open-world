@@ -51,7 +51,7 @@ namespace OpenWorld
         }
         public static void ReportBudget()
         {
-            Log.Message($"[OWTEST] perf meshBudget sections={regenerated} deferred={deferred} worstFrameMs={worstFrameMs:F1} worstNetFrameMs={worstNetFrameMs:F1} worstSectionMs={worstSectionMs:F1} gen2={totalGen2} gen2PauseMs={totalGen2Ms:F1} gcPauseMs={totalGcMs:F1}");
+            Perf.TestLog.Trace($"[OWTEST] perf meshBudget sections={regenerated} deferred={deferred} worstFrameMs={worstFrameMs:F1} worstNetFrameMs={worstNetFrameMs:F1} worstSectionMs={worstSectionMs:F1} gen2={totalGen2} gen2PauseMs={totalGen2Ms:F1} gcPauseMs={totalGcMs:F1}");
             if (SelfTest.Enabled)
             {
                 string detail = worstFrameMs > worstNetFrameMs + 0.1 || totalGcMs > 0.1 ? $" (wall {worstFrameMs:F1} ms, gen2 {totalGen2}, gen2Pause {totalGen2Ms:F1} ms, gc {totalGcMs:F1} ms)" : "";
@@ -173,7 +173,7 @@ namespace OpenWorld
                 warmed.Add(section);
             }
             if (SelfTest.Enabled) SelfTest.Check(warmed.All(s => !Dirty(s)), "loading: warmed arrival sections have clean mesh flags");
-            Log.Message($"[OWTEST] perf meshWarm sections={count} ms={total:F1} worstStepMs={worst:F1}");
+            Perf.TestLog.Trace($"[OWTEST] perf meshWarm sections={count} ms={total:F1} worstStepMs={worst:F1}");
         }
         internal static void FinishStrip(Window w, Stopwatch timer, double budgetMs)
         {

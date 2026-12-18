@@ -38,12 +38,12 @@ namespace OpenWorld
                 double ms = timer.Elapsed.TotalMilliseconds; total += ms;
                 string phase = more ? steps.Current : "finish";
                 if (ms > worst) { worst = ms; worstPhase = phase; }
-                if (ms > 75) Log.Message($"[OWTEST] perf fillPhase chunk={c} phase={phase} ms={ms:F1}");
+                if (ms > 75) Perf.TestLog.Trace($"[OWTEST] perf fillPhase chunk={c} phase={phase} ms={ms:F1}");
                 if (!more) break;
                 count++; yield return true;
             }
             // Report every fill, including restored home chunks and outer-ring generation.
-            Log.Message($"[OWTEST] perf fill chunk={c} steps={count} ms={total:F1} worstStepMs={worst:F1} worstPhase={worstPhase}");
+            Perf.TestLog.Trace($"[OWTEST] perf fill chunk={c} steps={count} ms={total:F1} worstStepMs={worst:F1} worstPhase={worstPhase}");
         }
         static IEnumerable<string> FillSlotSteps(Window w, IntVec3 c, Window.RecycleInfo info)
         {
@@ -354,7 +354,7 @@ namespace OpenWorld
             foreach (var step in FillSlotsBatchSteps(to, nearChunks)) yield return step;
 
             WindowCreation.Publish(to); Current.Game.CurrentMap = current; FollowInto(to, followed);
-            Log.Message($"[OWTEST] perf splitPublish wallMs={splitWall.Elapsed.TotalMilliseconds:F1}");
+            Perf.TestLog.Trace($"[OWTEST] perf splitPublish wallMs={splitWall.Elapsed.TotalMilliseconds:F1}");
             yield return true;
 
             var farChunks = Addresses(to).Where(c => !to.Owns(c.x, c.z) && to.Pending.Contains(to.SlotIndex(c.x, c.z)))
@@ -469,7 +469,7 @@ namespace OpenWorld
             if (!Live(from) || !Live(to) || Anchors(from).Any(a => { var rc = to.ResolveChunk(Chunk(from, a)); return !to.InRange(rc.x, rc.z); }) ||
                 from.Group.Concat(to.Group).Any(p => p.carryTracker?.CarriedThing is Pawn))
             {
-                Log.Message($"[OWTEST] mergeCancelled from={from.map.uniqueID} to={to.map.uniqueID} canMerge={CanMerge(from, to)} anchors=" +
+                Perf.TestLog.Trace($"[OWTEST] mergeCancelled from={from.map.uniqueID} to={to.map.uniqueID} canMerge={CanMerge(from, to)} anchors=" +
                     string.Join(";", Anchors(from).Select(a => { var rc = to.ResolveChunk(Chunk(from, a)); return $"{a.ThingID} chunk={Chunk(from, a)} cell={a.Position} inRange={to.InRange(rc.x, rc.z)}"; })));
                 yield break;
             }
@@ -512,7 +512,7 @@ namespace OpenWorld
             using (var s = DisposeWindowSteps(from, to).GetEnumerator())
                 while (s.MoveNext()) { disposeMs += sw.Elapsed.TotalMilliseconds; yield return s.Current; sw.Restart(); }
             disposeMs += sw.Elapsed.TotalMilliseconds;
-            Log.Message($"[OWTEST] perf mergePhases shift={shiftMs:F1} handover={handoverMs:F1} pending={pendingMs:F1} dispose={disposeMs:F1}");
+            Perf.TestLog.Trace($"[OWTEST] perf mergePhases shift={shiftMs:F1} handover={handoverMs:F1} pending={pendingMs:F1} dispose={disposeMs:F1}");
         }
         public static void Close(Window w)
         {
@@ -584,7 +584,7 @@ namespace OpenWorld
             bool start = Start(w);
             var parent = w.map.Parent; Cylinder.Disable(w.map); Current.Game.DeinitAndRemoveMap(w.map, false);
             deinitMs = timer.Elapsed.TotalMilliseconds;
-            Log.Message($"[OWTEST] perf windowDispose phase=deinit ms={deinitMs:F1} rewrite={rewriteMs:F1} release={releaseMs:F1}");
+            Perf.TestLog.Trace($"[OWTEST] perf windowDispose phase=deinit ms={deinitMs:F1} rewrite={rewriteMs:F1} release={releaseMs:F1}");
             if (!start && !parent.Destroyed) parent.Destroy();
             WorldOverlay.Invalidate(); yield return true;
         }
