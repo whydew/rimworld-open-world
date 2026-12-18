@@ -146,6 +146,7 @@ namespace OpenWorld
             CaravanExitMapUtility.ExitMapAndJoinOrCreateCaravan(pawn, Rot4.East);
             SelfTest.Check(pawn.Spawned && pawn.Map == map && !pawn.IsCaravanMember(),
                 "player: direct join/create exit leaves pawn on map");
+            foreach (var wait in LordlessVisitorLeaves(window)) yield return wait;
             int vanillaCount = Find.WorldObjects.Caravans.Count;
             int owCount = OpenWorldCaravan.All.Count();
             var created = CaravanExitMapUtility.ExitMapAndCreateCaravan(new[] { pawn }, Faction.OfPlayer,
@@ -170,6 +171,31 @@ namespace OpenWorld
                 foreach (var wait in DraftedClickMoveChecks(pawn, window)) yield return wait;
             }
             finally { Windows.AutoSplit = split; window.AutoMove = move; }
+        }
+
+        // A lordless non-player pawn runs vanilla JobGiver_ExitMapBest to the wrap edge; it must leave to the world.
+        static IEnumerable<Func<bool>> LordlessVisitorLeaves(Window w)
+        {
+            var map = w.map;
+            var faction = Find.FactionManager.AllFactionsVisible.FirstOrDefault(f =>
+                !f.IsPlayer && f.def.humanlikeFaction && !f.HostileTo(Faction.OfPlayer));
+            var edge = CellRect.WholeMap(map).EdgeCells.Where(c =>
+            {
+                int slot = c.z / 50 * w.Slots + c.x / 50;
+                return (w.Owned.Count == 0 || w.Owned[slot]) && !w.Pending.Contains(slot) &&
+                    c.Standable(map) && c.GetFirstPawn(map) == null;
+            }).FirstOrFallback(IntVec3.Invalid);
+            if (!SelfTest.Check(faction != null && edge.IsValid, "player: neutral faction and live wrap-edge cell for the exit check")) yield break;
+            var visitor = PawnGenerator.GeneratePawn(PawnKindDefOf.Villager, faction);
+            GenSpawn.Spawn(visitor, edge, map);
+            var speed = Find.TickManager.CurTimeSpeed;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Normal;
+            int until = Find.TickManager.TicksGame + 300;
+            yield return () => !visitor.Spawned || Find.TickManager.TicksGame >= until;
+            Find.TickManager.CurTimeSpeed = speed;
+            SelfTest.Check(!visitor.Spawned && visitor.IsWorldPawn(),
+                $"player: lordless visitor at the wrap edge {edge} leaves to the world (spawned={visitor.Spawned} job={visitor.CurJobDef?.defName})");
+            if (visitor.Spawned) visitor.Destroy();
         }
 
         // With Perspective Shift loaded, drive the same movement routine that consumes WASD.
