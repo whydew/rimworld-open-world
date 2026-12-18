@@ -24,7 +24,9 @@ namespace OpenWorld
         public int GeneratedChunks, GeneratedThings;
         public readonly Dictionary<IntVec3, ulong> InitialHashes = new Dictionary<IntVec3, ulong>();
         public readonly Dictionary<IntVec3, HashSet<TerrainDef>> AllowedTerrains = new Dictionary<IntVec3, HashSet<TerrainDef>>();
-        struct Link { public int lo, hi; public Vector2 a, b; public float width; public RiverDef river; public RoadDef road; }
+        // a and b are the link's end tile centres; path is the curved centre line from a to b in the same unwrapped cells.
+        struct Link { public int lo, hi; public Vector2 a, b; public float width; public RiverDef river; public RoadDef road; public Vector2[] path; }
+        readonly Dictionary<(int lo, int hi, bool river), Vector2[]> paths = new Dictionary<(int, int, bool), Vector2[]>();
 
         public ChunkGenerator(GlobalGrid grid)
         {
@@ -145,7 +147,65 @@ namespace OpenWorld
                 if (!seen.Add(lo + ":" + hi + ":" + (river != null ? "r" : "d"))) return;
                 var a = grid.CellOfTile(lo); var b = grid.CellOfTile(hi);
                 b.x = a.x + Mathf.Repeat(b.x - a.x + grid.CircumferenceCells / 2f, grid.CircumferenceCells) - grid.CircumferenceCells / 2f;
-                result.Add(new Link { lo = lo, hi = hi, a = a, b = b, width = width, river = river, road = road });
+                result.Add(new Link { lo = lo, hi = hi, a = a, b = b, width = width, river = river, road = road, path = LinkPath(lo, hi, river != null, a, b) });
+            }
+        }
+        // Vanilla links run straight between tile centres 250 cells apart, so every tile would put a hard corner in a river or road.
+        // Where a tile has exactly two links of a kind, the corner becomes a quadratic curve that both links share at its midpoint.
+        // The path then wanders sideways by smooth noise that fades out at both ends, so neighbouring links still meet.
+        Vector2[] LinkPath(int lo, int hi, bool river, Vector2 a, Vector2 b)
+        {
+            var key = (lo, hi, river);
+            if (paths.TryGetValue(key, out var path)) return path;
+            var points = new List<Vector2>();
+            bool bendA = Bend(lo, hi, river, a, b, out var a0, out var a2), bendB = Bend(hi, lo, river, b, a, out var b0, out var b2);
+            if (bendA) AddHalfCurve(points, a0, a, a2, false); else points.Add(a);
+            Vector2 from = bendA ? a0 : a, to = bendB ? b0 : b;
+            int steps = Math.Max(1, Mathf.CeilToInt(Vector2.Distance(from, to) / 5f));
+            for (int i = 1; i < steps; i++) points.Add(Vector2.Lerp(from, to, i / (float)steps));
+            if (bendB) AddHalfCurve(points, b0, b, b2, true); else points.Add(b);
+            // Sideways wander: sin² fades it to zero, with zero slope, at both ends.
+            var lengths = new float[points.Count];
+            for (int i = 1; i < points.Count; i++) lengths[i] = lengths[i - 1] + Vector2.Distance(points[i - 1], points[i]);
+            float total = Math.Max(1f, lengths[points.Count - 1]);
+            float seed = Hash(lo, hi, river ? 1 : 2) % 100000;
+            path = new Vector2[points.Count];
+            for (int i = 0; i < points.Count; i++)
+            {
+                Vector2 tangent = points[Math.Min(i + 1, points.Count - 1)] - points[Math.Max(i - 1, 0)];
+                Vector2 normal = new Vector2(-tangent.y, tangent.x).normalized;
+                float fade = Mathf.Sin(Mathf.PI * lengths[i] / total);
+                float wander = (Noise(lengths[i], seed, 60, 501) - 0.5f) * 28 + (Noise(lengths[i], seed, 18, 502) - 0.5f) * 8;
+                path[i] = points[i] + normal * (wander * fade * fade);
+            }
+            paths[key] = path;
+            return path;
+        }
+        // The bend at tile `at` runs from p0 on this link to p2 on the tile's only other link of this kind.
+        // There is no bend where `at` ends the path or joins three or more links: those meet at the tile centre.
+        bool Bend(int at, int other, bool river, Vector2 centre, Vector2 far, out Vector2 p0, out Vector2 p2)
+        {
+            p0 = p2 = centre;
+            var data = Find.WorldGrid[at];
+            int next = -1, count = 0;
+            if (river) { if (data.Rivers != null) foreach (var r in data.Rivers) if (r.neighbor.tileId != other && r.neighbor.tileId != next) { next = r.neighbor.tileId; count++; } }
+            else if (data.Roads != null) foreach (var r in data.Roads) if (r.neighbor.tileId != other && r.neighbor.tileId != next) { next = r.neighbor.tileId; count++; }
+            if (count != 1) return false;
+            var nextCentre = grid.CellOfTile(next);
+            nextCentre.x = centre.x + Mathf.Repeat(nextCentre.x - centre.x + grid.CircumferenceCells / 2f, grid.CircumferenceCells) - grid.CircumferenceCells / 2f;
+            float reach = 0.45f * Math.Min(Vector2.Distance(centre, far), Vector2.Distance(centre, nextCentre));
+            p0 = centre + (far - centre).normalized * reach;
+            p2 = centre + (nextCentre - centre).normalized * reach;
+            return true;
+        }
+        // This link's half of the curve p0 -> centre -> p2: from the curve's midpoint to p0, or from p0 to the midpoint.
+        static void AddHalfCurve(List<Vector2> points, Vector2 p0, Vector2 centre, Vector2 p2, bool towardsMid)
+        {
+            const int samples = 16;
+            for (int i = 0; i <= samples; i++)
+            {
+                float t = 0.5f * (towardsMid ? i : samples - i) / samples;
+                points.Add((1 - t) * (1 - t) * p0 + 2 * t * (1 - t) * centre + t * t * p2);
             }
         }
         static readonly List<Link> emptyLinks = new List<Link>();
@@ -166,15 +226,35 @@ namespace OpenWorld
                     foreach (var link in LinksAt(tile))
                     {
                         if (!seen.Add((link.lo, link.hi, link.river != null))) continue;
-                        float ax = midX + Mathf.Repeat(link.a.x - midX + halfC, c) - halfC;
-                        float bx = ax + (link.b.x - link.a.x);
+                        var shift = new Vector2(Mathf.Repeat(link.a.x - midX + halfC, c) - halfC + midX - link.a.x, 0);
                         float margin = (link.river != null ? link.width * 0.5f + 3f : link.width * 0.5f) + 0.5f;
-                        if (Math.Max(ax, bx) + margin < x0 || Math.Min(ax, bx) - margin > x0 + 49) continue;
-                        if (Math.Max(link.a.y, link.b.y) + margin < z0 || Math.Min(link.a.y, link.b.y) - margin > z0 + 49) continue;
-                        (result ??= new List<Link>()).Add(new Link { lo = link.lo, hi = link.hi, a = new Vector2(ax, link.a.y), b = new Vector2(bx, link.b.y), width = link.width, river = link.river, road = link.road });
+                        // The chunk gets each short piece of the curved path that comes within reach of it.
+                        for (int i = 1; i < link.path.Length; i++)
+                        {
+                            Vector2 a = link.path[i - 1] + shift, b = link.path[i] + shift;
+                            if (Math.Max(a.x, b.x) + margin < x0 || Math.Min(a.x, b.x) - margin > x0 + 49) continue;
+                            if (Math.Max(a.y, b.y) + margin < z0 || Math.Min(a.y, b.y) - margin > z0 + 49) continue;
+                            (result ??= new List<Link>()).Add(new Link { lo = link.lo, hi = link.hi, a = a, b = b, width = link.width, river = link.river, road = link.road });
+                        }
                     }
                 }
             return result ?? emptyLinks;
+        }
+        // Distance from a cell to the centre line of the river between two tiles, for the self-test's river checks.
+        internal float RiverDistance(int lo, int hi, int x, int z)
+        {
+            var link = LinksAt(lo).First(l => l.river != null && l.lo == Math.Min(lo, hi) && l.hi == Math.Max(lo, hi));
+            float c = grid.CircumferenceCells, px = link.a.x + Mathf.Repeat(x - link.a.x + c / 2f, c) - c / 2f;
+            float best = float.MaxValue;
+            for (int i = 1; i < link.path.Length; i++)
+                best = Math.Min(best, SegmentDistance(new Link { a = link.path[i - 1], b = link.path[i] }, Mathf.RoundToInt(px), z));
+            return best;
+        }
+        // Where the river from `tile` to `neighbor` meets the tile's other river links: the tile centre, or a bend's midpoint.
+        internal Vector2 RiverJoin(int tile, int neighbor)
+        {
+            var link = LinksAt(tile).First(l => l.river != null && l.lo == Math.Min(tile, neighbor) && l.hi == Math.Max(tile, neighbor));
+            return tile == link.lo ? link.path[0] : link.path[link.path.Length - 1];
         }
         static float SegmentDistance(Link link, int x, int z)
         {
