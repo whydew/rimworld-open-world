@@ -101,13 +101,18 @@ namespace OpenWorld
             if (cells > 1) __result *= cells;
         }
 
+        internal static Vector3 AlignSpringPos(Vector3 tweenedPos, IntVec3 cell, int size)
+        {
+            if (Mathf.Abs(tweenedPos.x - cell.x) > size / 2) tweenedPos.x += Mathf.Sign(cell.x - tweenedPos.x) * size;
+            if (Mathf.Abs(tweenedPos.z - cell.z) > size / 2) tweenedPos.z += Mathf.Sign(cell.z - tweenedPos.z) * size;
+            return tweenedPos;
+        }
+
         // When the vehicle enters the next cell, its spring still uses the old origin.
         static void AlignSpring(Pawn ___vehicle, ref Vector3 ___tweenedPos)
         {
             if (CylinderRender.ActiveWindow(___vehicle.Map) is not { Fixed: false } w) return;
-            var cell = ___vehicle.Position;
-            if (Mathf.Abs(___tweenedPos.x - cell.x) > w.Size / 2) ___tweenedPos.x += Mathf.Sign(cell.x - ___tweenedPos.x) * w.Size;
-            if (Mathf.Abs(___tweenedPos.z - cell.z) > w.Size / 2) ___tweenedPos.z += Mathf.Sign(cell.z - ___tweenedPos.z) * w.Size;
+            ___tweenedPos = AlignSpringPos(___tweenedPos, ___vehicle.Position, w.Size);
         }
 
         static bool Order(Pawn vehicle, Vector3 heading, ref bool __result)

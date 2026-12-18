@@ -14,19 +14,15 @@ namespace OpenWorld
     /// </summary>
     public static class Dormancy
     {
-        public static bool Enabled = true;
-        public static bool AnimalThrottleEnabled = true;
-        public static bool PlantThrottleEnabled = true;
-        public static bool GeyserLeakFixEnabled = true;
-
-        const int ActiveRadius = 2;
+        internal const int ActiveRadius = 1;
+        const int SubChunkSize = 25;
         const int RefreshIntervalTicks = 15;
-        const int AnimalTickModulus = 10;
-        const int PlantTickLongModulus = 5;
+        const int AnimalTickModulus = 90;
+        const int PlantTickLongModulus = 20;
 
         sealed class SlotState
         {
-            public int Slots;
+            public int Stride;
             public int LastRefreshTick = -999;
             public int CachedHomeCount = -1;
             public int CachedHomeTick = -999;
@@ -38,9 +34,14 @@ namespace OpenWorld
         static readonly Action<Building_SteamGeyser> endSpray =
             AccessTools.MethodDelegate<Action<Building_SteamGeyser>>(AccessTools.Method(typeof(Building_SteamGeyser), "EndSpray"));
 
-        public static void ClearCache() => states.Clear();
+        public static void ClearCache() { states.Clear(); cachedMap = null; cachedWindow = null; cachedState = null; }
+        internal static void ClearMapCache(Map map)
+        {
+            if (ReferenceEquals(map, cachedMap)) { cachedMap = null; cachedWindow = null; cachedState = null; }
+            if (map != null) states.Remove(map.uniqueID);
+        }
 
-        static void MarkRadius(bool[] grid, int slots, int sx, int sz)
+        internal static void MarkRadius(bool[] grid, int slots, int sx, int sz)
         {
             int minX = Math.Max(0, sx - ActiveRadius);
             int maxX = Math.Min(slots - 1, sx + ActiveRadius);
@@ -54,49 +55,68 @@ namespace OpenWorld
             }
         }
 
-        static void MarkCell(bool[] grid, int slots, IntVec3 c, int mapX, int mapZ)
+        static void MarkCell(bool[] grid, int stride, IntVec3 c, int mapX, int mapZ)
         {
             if ((uint)c.x >= (uint)mapX || (uint)c.z >= (uint)mapZ) return;
-            MarkRadius(grid, slots, c.x / GlobalGrid.ChunkSize, c.z / GlobalGrid.ChunkSize);
+            MarkRadius(grid, stride, c.x / SubChunkSize, c.z / SubChunkSize);
         }
 
-        internal static bool IsDormantCell(Map map, IntVec3 c)
-        {
-            if (map == null || !Windows.TryGetInitialized(map, out var w) || w.Building) return false;
-            int slots = w.Slots;
-            int count = slots * slots;
-            if (count <= 0) return false;
+        static Map cachedMap;
+        static Window cachedWindow;
+        static SlotState cachedState;
 
-            if (!states.TryGetValue(map.uniqueID, out var state))
+        internal static bool IsDormantCell(Map map, IntVec3 c)
+            => IsDormantCell(map, c, Find.TickManager.TicksGame);
+
+        static bool IsDormantCell(Map map, IntVec3 c, int ticks)
+        {
+            if (map == null) return false;
+            Window w;
+            SlotState state;
+            if (ReferenceEquals(map, cachedMap))
             {
-                state = new SlotState();
-                states[map.uniqueID] = state;
+                w = cachedWindow;
+                state = cachedState;
             }
-            if (state.Slots != slots || state.Active.Length != count)
+            else
             {
-                state.Slots = slots;
+                if (!Windows.TryGetInitialized(map, out w)) return false;
+                if (!states.TryGetValue(map.uniqueID, out state))
+                {
+                    state = new SlotState();
+                    states[map.uniqueID] = state;
+                }
+                cachedMap = map;
+                cachedWindow = w;
+                cachedState = state;
+            }
+            if (w == null || w.Building || !w.Initialized) return false;
+            int stride = w.Size / SubChunkSize;
+            int count = stride * stride;
+            if (count <= 0) return false;
+            if (state.Stride != stride || state.Active.Length != count)
+            {
+                state.Stride = stride;
                 state.Active = new bool[count];
                 state.HomeMask = new bool[count];
                 state.LastRefreshTick = -999;
                 state.CachedHomeCount = -1;
             }
 
-            int ticks = Find.TickManager.TicksGame;
             if (ticks - state.LastRefreshTick >= RefreshIntervalTicks || ticks < state.LastRefreshTick)
             {
-                RefreshState(map, w, state, ticks);
+                RefreshState(map, w, state, ticks, stride);
             }
 
-            int sx = c.x / GlobalGrid.ChunkSize;
-            int sz = c.z / GlobalGrid.ChunkSize;
-            if ((uint)sx >= (uint)slots || (uint)sz >= (uint)slots) return false;
-            return !state.Active[sz * slots + sx];
+            int sx = c.x / SubChunkSize;
+            int sz = c.z / SubChunkSize;
+            if ((uint)sx >= (uint)stride || (uint)sz >= (uint)stride) return false;
+            return !state.Active[sz * stride + sx];
         }
 
-        static void RefreshState(Map map, Window w, SlotState state, int ticks)
+        static void RefreshState(Map map, Window w, SlotState state, int ticks, int stride)
         {
             state.LastRefreshTick = ticks;
-            int slots = w.Slots;
             int mapX = map.Size.x, mapZ = map.Size.z;
             var active = state.Active;
             Array.Clear(active, 0, active.Length);
@@ -106,12 +126,12 @@ namespace OpenWorld
             {
                 var p = group[i];
                 if (!p.Spawned) continue;
-                MarkCell(active, slots, p.Position, mapX, mapZ);
+                MarkCell(active, stride, p.Position, mapX, mapZ);
                 var job = p.CurJob;
                 if (job != null)
                 {
-                    if (job.targetA.IsValid) MarkCell(active, slots, job.targetA.Cell, mapX, mapZ);
-                    if (job.targetB.IsValid) MarkCell(active, slots, job.targetB.Cell, mapX, mapZ);
+                    if (job.targetA.IsValid) MarkCell(active, stride, job.targetA.Cell, mapX, mapZ);
+                    if (job.targetB.IsValid) MarkCell(active, stride, job.targetB.Cell, mapX, mapZ);
                 }
             }
 
@@ -121,7 +141,7 @@ namespace OpenWorld
                 foreach (var target in hostiles)
                 {
                     if (target is Thing t && t.Spawned && t.Map == map)
-                        MarkCell(active, slots, t.Position, mapX, mapZ);
+                        MarkCell(active, stride, t.Position, mapX, mapZ);
                 }
             }
 
@@ -135,26 +155,26 @@ namespace OpenWorld
                     Array.Clear(state.HomeMask, 0, state.HomeMask.Length);
                     foreach (var cell in home.ActiveCells)
                     {
-                        int sx = cell.x / GlobalGrid.ChunkSize;
-                        int sz = cell.z / GlobalGrid.ChunkSize;
-                        if ((uint)sx < (uint)slots && (uint)sz < (uint)slots)
-                            state.HomeMask[sz * slots + sx] = true;
+                        int sx = cell.x / SubChunkSize;
+                        int sz = cell.z / SubChunkSize;
+                        if ((uint)sx < (uint)stride && (uint)sz < (uint)stride)
+                            state.HomeMask[sz * stride + sx] = true;
                     }
                 }
                 for (int i = 0; i < state.HomeMask.Length; i++)
-                    if (state.HomeMask[i]) MarkRadius(active, slots, i % slots, i / slots);
+                    if (state.HomeMask[i]) MarkRadius(active, stride, i % stride, i / stride);
             }
 
             if (map == Find.CurrentMap && Find.CameraDriver != null)
             {
                 var view = Find.CameraDriver.CurrentViewRect.ExpandedBy(10);
-                int minSX = Math.Clamp(view.minX / GlobalGrid.ChunkSize, 0, slots - 1);
-                int maxSX = Math.Clamp(view.maxX / GlobalGrid.ChunkSize, 0, slots - 1);
-                int minSZ = Math.Clamp(view.minZ / GlobalGrid.ChunkSize, 0, slots - 1);
-                int maxSZ = Math.Clamp(view.maxZ / GlobalGrid.ChunkSize, 0, slots - 1);
+                int minSX = Math.Clamp(view.minX / SubChunkSize, 0, stride - 1);
+                int maxSX = Math.Clamp(view.maxX / SubChunkSize, 0, stride - 1);
+                int minSZ = Math.Clamp(view.minZ / SubChunkSize, 0, stride - 1);
+                int maxSZ = Math.Clamp(view.maxZ / SubChunkSize, 0, stride - 1);
                 for (int sz = minSZ; sz <= maxSZ; sz++)
                     for (int sx = minSX; sx <= maxSX; sx++)
-                        MarkRadius(active, slots, sx, sz);
+                        MarkRadius(active, stride, sx, sz);
             }
         }
 
@@ -163,14 +183,12 @@ namespace OpenWorld
         {
             static bool Prefix(Thing __instance)
             {
-                if (!Enabled || !AnimalThrottleEnabled) return true;
-                if (__instance is not Pawn p) return true;
-                if (!p.Spawned || !p.RaceProps.Animal || p.Faction != null) return true;
-                if ((Find.TickManager.TicksGame + p.thingIDNumber) % AnimalTickModulus == 0) return true;
-                if (p.Downed || p.Dead || p.InMentalState || p.HostileTo(Faction.OfPlayer) ||
-                    p.IsBurning() || p.IsFighting() || p.health.hediffSet.hediffs.Count != 0)
-                    return true;
-                return !IsDormantCell(p.Map, p.Position);
+                if (__instance is not Pawn p || p.Faction != null || !p.Spawned || p.def.race?.Animal != true) return true;
+                int ticks = Find.TickManager.TicksGame;
+                if ((ticks + p.thingIDNumber) % AnimalTickModulus == 0) return true;
+                if (p.Downed || p.Dead || p.InMentalState || p.health.hediffSet.hediffs.Count != 0) return true;
+                if (!IsDormantCell(p.Map, p.Position, ticks)) return true;
+                return p.HostileTo(Faction.OfPlayer) || p.IsBurning() || p.IsFighting();
             }
         }
 
@@ -179,10 +197,10 @@ namespace OpenWorld
         {
             static bool Prefix(Plant __instance)
             {
-                if (!Enabled || !PlantThrottleEnabled) return true;
                 if (__instance.sown || __instance.Blighted || __instance.Faction != null || !__instance.Spawned) return true;
-                if ((Find.TickManager.TicksGame / 2000 + __instance.thingIDNumber) % PlantTickLongModulus == 0) return true;
-                return !IsDormantCell(__instance.Map, __instance.Position);
+                int ticks = Find.TickManager.TicksGame;
+                if ((ticks / 2000 + __instance.thingIDNumber) % PlantTickLongModulus == 0) return true;
+                return !IsDormantCell(__instance.Map, __instance.Position, ticks);
             }
         }
 
@@ -191,7 +209,7 @@ namespace OpenWorld
         {
             static void Prefix(Thing __instance)
             {
-                if (GeyserLeakFixEnabled && __instance is Building_SteamGeyser geyser)
+                if (__instance is Building_SteamGeyser geyser)
                     endSpray(geyser);
             }
         }

@@ -58,18 +58,6 @@ namespace OpenWorld
                     if (!sites.TryGetValue(key, out var site)) sites.Add(key, site = new SiteChunk { Window = w });
                     site.Buildings++; site.Wealth += b.MarketValue;
                 }
-                for (int i = 0; i < w.EdgeStashes.Count; i++)
-                {
-                    var stash = w.EdgeStashes[i];
-                    int slot = w.EdgeSlots[i];
-                    var key = Key(new IntVec3(w.ChunkX[slot], 0, w.ChunkZ[slot]));
-                    foreach (var b in stash.Things)
-                    {
-                        if (b is not Building || b.Faction != Faction.OfPlayer || b.Destroyed) continue;
-                        if (!sites.TryGetValue(key, out var site)) sites.Add(key, site = new SiteChunk { Window = w });
-                        site.Buildings++; site.Wealth += b.MarketValue;
-                    }
-                }
             }
             foreach (var s in ChunkStore.Current.Snapshots)
             {
@@ -125,13 +113,8 @@ namespace OpenWorld
                 }
             }
             foreach (var w in windows)
-            {
                 foreach (var t in w.map.listerThings.ThingsInGroup(ThingRequestGroup.HaulableEver))
                     if (Item(t) && keys.Contains(Key(Windows.Chunk(w, t)))) result.Wealth += t.MarketValue * t.stackCount;
-                foreach (var stash in w.EdgeStashes)
-                    foreach (var t in stash.Things)
-                        if (Item(t) && keys.Contains(Key(Windows.Chunk(w, t)))) result.Wealth += t.MarketValue * t.stackCount;
-            }
             foreach (var marker in colonists)
             {
                 var c = marker.Cell;

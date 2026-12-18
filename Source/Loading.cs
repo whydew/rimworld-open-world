@@ -21,23 +21,19 @@ namespace OpenWorld
         public readonly long Started;
         readonly TimeSpan pauseBefore;
         readonly int gen2Before;
-        readonly long fbIndexBefore;
-        readonly long bgIndexBefore;
         readonly double cpuBefore;
 
-        TimingSample(long started, TimeSpan pauseBefore, int gen2Before, long fbIndexBefore, long bgIndexBefore, double cpuBefore)
+        TimingSample(long started, TimeSpan pauseBefore, int gen2Before, double cpuBefore)
         {
             Started = started; this.pauseBefore = pauseBefore; this.gen2Before = gen2Before;
-            this.fbIndexBefore = fbIndexBefore; this.bgIndexBefore = bgIndexBefore; this.cpuBefore = cpuBefore;
+            this.cpuBefore = cpuBefore;
         }
 
-        public static TimingSample Start() => new TimingSample(
+        public static TimingSample Start(bool trackCpu = true) => new TimingSample(
             Stopwatch.GetTimestamp(),
             GC.GetTotalPauseDuration(),
             GC.CollectionCount(2),
-            GC.GetGCMemoryInfo(GCKind.FullBlocking).Index,
-            GC.GetGCMemoryInfo(GCKind.Background).Index,
-            SelfTest.Enabled ? ThreadCpuMs() : -1);
+            trackCpu && SelfTest.Enabled ? ThreadCpuMs() : -1);
 
         public void Stop(out double wallMs, out double workMs, out double gcMs, out double gen2Ms, out int gen2)
         {
@@ -48,10 +44,10 @@ namespace OpenWorld
             if (gen2 > 0)
             {
                 var fb = GC.GetGCMemoryInfo(GCKind.FullBlocking);
-                if (fb.Index > fbIndexBefore && fb.Generation == 2)
+                if (fb.Generation == 2)
                     foreach (var d in fb.PauseDurations) gen2Ms += d.TotalMilliseconds;
                 var bg = GC.GetGCMemoryInfo(GCKind.Background);
-                if (bg.Index > bgIndexBefore && bg.Generation == 2)
+                if (bg.Generation == 2)
                     foreach (var d in bg.PauseDurations) gen2Ms += d.TotalMilliseconds;
                 gen2Ms = Math.Min(gcMs, gen2Ms);
             }

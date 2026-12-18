@@ -148,6 +148,20 @@ namespace OpenWorld
             return leader != null ? $"{leader.LabelShortCap}'s caravan" : "Caravan";
         }
 
+        internal static (float gx, float gz) TorusCentroid(IReadOnlyList<IntVec3> positions, int circ)
+        {
+            var first = positions[0];
+            double sumX = 0, sumZ = 0;
+            for (int i = 0; i < positions.Count; i++)
+            {
+                var g = positions[i];
+                int ux = first.x + GlobalGrid.Mod(g.x - first.x + circ / 2, circ) - circ / 2;
+                sumX += ux;
+                sumZ += g.z;
+            }
+            return (Mathf.Repeat((float)(sumX / positions.Count), circ), (float)(sumZ / positions.Count));
+        }
+
         public bool TryGetGlobalCenter(out float gx, out float gz)
         {
             gx = gz = 0f;
@@ -157,18 +171,9 @@ namespace OpenWorld
             if (spawned.Count == 0) return false;
             var humans = spawned.Where(p => p.RaceProps.Humanlike).ToList();
             var group = humans.Count > 0 ? humans : spawned;
-            int circ = GlobalGrid.Current.CircumferenceCells;
-            var first = w.GlobalCell(group[0].Position);
-            double sumX = 0, sumZ = 0;
-            foreach (var p in group)
-            {
-                var g = w.GlobalCell(p.Position);
-                int ux = first.x + GlobalGrid.Mod(g.x - first.x + circ / 2, circ) - circ / 2;
-                sumX += ux;
-                sumZ += g.z;
-            }
-            gx = Mathf.Repeat((float)(sumX / group.Count), circ);
-            gz = (float)(sumZ / group.Count);
+            var cells = new List<IntVec3>(group.Count);
+            for (int i = 0; i < group.Count; i++) cells.Add(w.GlobalCell(group[i].Position));
+            (gx, gz) = TorusCentroid(cells, GlobalGrid.Current.CircumferenceCells);
             return true;
         }
 
@@ -242,12 +247,17 @@ namespace OpenWorld
             RebuildRoute();
         }
 
+        internal static IntVec3 ClampToWalkablePolar(IntVec3 globalCell, int circCells, int southPoleRow, int northPoleRow)
+        {
+            int minZ = southPoleRow * GlobalGrid.ChunkSize + 10;
+            int maxZ = (northPoleRow + 1) * GlobalGrid.ChunkSize - 10;
+            return new IntVec3(GlobalGrid.Mod(globalCell.x, circCells), 0, Mathf.Clamp(globalCell.z, minZ, maxZ));
+        }
+
         static IntVec3 ClampToWalkablePolar(IntVec3 globalCell)
         {
             var grid = GlobalGrid.Current;
-            int minZ = grid.SouthPoleRow * GlobalGrid.ChunkSize + 10;
-            int maxZ = (grid.NorthPoleRow + 1) * GlobalGrid.ChunkSize - 10;
-            return new IntVec3(GlobalGrid.Mod(globalCell.x, grid.CircumferenceCells), 0, Mathf.Clamp(globalCell.z, minZ, maxZ));
+            return ClampToWalkablePolar(globalCell, grid.CircumferenceCells, grid.SouthPoleRow, grid.NorthPoleRow);
         }
 
         public void ClearOrder()
@@ -280,10 +290,12 @@ namespace OpenWorld
 
         IntVec3 Here => LiveWindow is Window w ? LeadGlobalCell(w) : CellOfTile(Tile);
 
-        static float ArriveStopCells(bool settlement) => settlement ? 24f : 18f;
+        internal static float ArriveStopCells(bool settlement) => settlement ? 24f : 18f;
+        internal static float RemainingArrivalCells(float routeCells, bool settlement)
+            => Mathf.Max(1f, routeCells - ArriveStopCells(settlement));
 
         public float RemainingCells => HasOrder
-            ? Mathf.Max(1f, RouteCells(Here, RouteTiles.Skip(RouteIndex), TargetCell) - ArriveStopCells(TargetSettlement != null))
+            ? RemainingArrivalCells(RouteCells(Here, RouteTiles.Skip(RouteIndex), TargetCell), TargetSettlement != null)
             : 0;
 
         /// <summary>Game ticks to walk this many cells: the order's measured pace once it has one, else the slowest walker's speed.</summary>

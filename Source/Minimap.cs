@@ -45,16 +45,21 @@ namespace OpenWorld
 
         internal static void Invalidate() { MinimapImage.Invalidate(); nextMarkers = 0; }
 
+        internal static MinimapView ComputeView(float gx, float gz, int originX, int originZ, int winSize, int zoomIndex, float[] zooms)
+        {
+            float span = winSize / zooms[Math.Clamp(zoomIndex, 0, zooms.Length - 1)];
+            float cx = gx - originX * GlobalGrid.ChunkSize, cz = gz - originZ * GlobalGrid.ChunkSize;
+            return new MinimapView(Mathf.Clamp(cx - span / 2, 0, winSize - span), Mathf.Clamp(cz - span / 2, 0, winSize - span), span);
+        }
+
         internal static MinimapView View(Window w)
         {
             if (pinned is { } held) return held;
             int zoomIndex = Anchor?.ZoomIndex ?? MinimapSettings.ZoomIndex;
-            float span = w.Size / MinimapSettings.Zooms[Math.Clamp(zoomIndex, 0, MinimapSettings.Zooms.Length - 1)];
             float gx, gz;
             if (Anchor is { } a) { gx = a.CenterX; gz = a.CenterZ; }
             else CylinderRender.GetGlobalViewCenter(w, out gx, out gz);
-            float cx = gx - w.OriginX * GlobalGrid.ChunkSize, cz = gz - w.OriginZ * GlobalGrid.ChunkSize;
-            return new MinimapView(Mathf.Clamp(cx - span / 2, 0, w.Size - span), Mathf.Clamp(cz - span / 2, 0, w.Size - span), span);
+            return ComputeView(gx, gz, w.OriginX, w.OriginZ, w.Size, zoomIndex, MinimapSettings.Zooms);
         }
 
         internal static IntVec3 Offset(Window w, IntVec3 local) => new IntVec3(
@@ -65,9 +70,10 @@ namespace OpenWorld
         internal static IntVec3 Local(Window w, int x, int z) => w.LocalCell(new IntVec3(w.OriginX * GlobalGrid.ChunkSize + x, 0, w.OriginZ * GlobalGrid.ChunkSize + z));
 
         /// <summary>The window cell (from the window origin) under a point of the minimap image.</summary>
-        internal static IntVec3 CellAt(Window w, MinimapView view, Rect image, Vector2 point) => new(
-            Mathf.Clamp((int)(view.MinX + (point.x - image.x) / image.width * view.Span), 0, w.Size - 1), 0,
-            Mathf.Clamp((int)(view.MinZ + (image.yMax - point.y) / image.height * view.Span), 0, w.Size - 1));
+        internal static IntVec3 CellAt(int winSize, MinimapView view, Rect image, Vector2 point) => new(
+            Mathf.Clamp((int)(view.MinX + (point.x - image.x) / image.width * view.Span), 0, winSize - 1), 0,
+            Mathf.Clamp((int)(view.MinZ + (image.yMax - point.y) / image.height * view.Span), 0, winSize - 1));
+        internal static IntVec3 CellAt(Window w, MinimapView view, Rect image, Vector2 point) => CellAt(w.Size, view, image, point);
 
         /// <summary>The image point for a window position (from the window origin).</summary>
         internal static Vector2 PointAt(MinimapView view, Rect image, Vector2 offset) => new(
@@ -117,7 +123,7 @@ namespace OpenWorld
         }
 
         /// <summary>Splits a run of <paramref name="span"/> cells starting at local cell <paramref name="local"/> where it crosses the ring edge.</summary>
-        static IEnumerable<(float At, float Length, float Local)> Split(float local, float span, int size)
+        internal static IEnumerable<(float At, float Length, float Local)> Split(float local, float span, int size)
         {
             float first = Mathf.Min(span, size - local);
             yield return (0, first, local);

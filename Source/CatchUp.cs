@@ -15,7 +15,22 @@ namespace OpenWorld
         internal static bool LastChangedVisuals { get; private set; }
         static readonly Action<Plant> checkMakeLeafless = AccessTools.MethodDelegate<Action<Plant>>(AccessTools.Method(typeof(Plant), "CheckMakeLeafless"));
 
-        // Called only for stored chunks, after spawning and rebuilding rooms. Never ticks a map.
+        internal static int SampleSpan(int elapsed) => Math.Min(elapsed, GenDate.TicksPerYear);
+        internal static int SampleCount(int span) => Mathf.Clamp(span / 60000, 1, 24);
+        internal static int SampleOffset(int span, int samples, int i) => samples == 1 ? span / 2 : (int)((long)span * i / (samples - 1));
+        internal static float RoomTempAfterGap(float roomTemp, float outdoorTemp, int elapsed)
+            => Mathf.Lerp(roomTemp, outdoorTemp, 1f - (float)Math.Exp(-elapsed / 30000.0));
+        internal static int PlantLifespanDamage(int elapsed, int age, int lifespanTicks, bool limitedLifespan)
+        {
+            int overshoot = limitedLifespan ? Math.Min(elapsed, age - lifespanTicks) : 0;
+            return overshoot > 0 ? Mathf.CeilToInt(overshoot * .005f) : 0;
+        }
+        internal static float RotDamage(float before, float after, float ticksToStart, float ticksToDessicated, float rotDamagePerDay, float dessicatedDamagePerDay)
+        {
+            static int Days(float lo, float hi) => Math.Max(0, Mathf.FloorToInt(hi / 60000f) - Mathf.FloorToInt(lo / 60000f));
+            return Days(Math.Max(before, ticksToStart), Math.Min(after, ticksToDessicated)) * rotDamagePerDay
+                + Days(Math.Max(before, ticksToDessicated), after) * dessicatedDamagePerDay;
+        }
         public static void Apply(Map map, ChunkSnapshot snapshot, int elapsed)
         {
             LastChangedVisuals = false;
@@ -31,15 +46,15 @@ namespace OpenWorld
             int tile = GlobalGrid.Current.TileAtChunk(snapshot.X, snapshot.Z);
             // A gap of a year or more samples one whole year (the annual mean); shorter gaps sample the gap itself.
             // Sampling a multi-year gap directly could land every sample in the same season.
-            int span = Math.Min(elapsed, GenDate.TicksPerYear);
-            int samples = Mathf.Clamp(span / 60000, 1, 24);
+            int span = SampleSpan(elapsed);
+            int samples = SampleCount(span);
             var temperatures = new float[samples];
             var snowRates = new float[samples];
             float meanTemp = 0, meanRot = 0, meanRain = 0, meanSun = 0;
             for (int i = 0; i < samples; i++)
             {
                 // Include both endpoints; a one-sample gap uses its midpoint.
-                int offset = samples == 1 ? span / 2 : (int)((long)span * i / (samples - 1));
+                int offset = SampleOffset(span, samples, i);
                 float temp = GenTemperature.GetTemperatureFromSeasonAtTile(snapshot.UnloadTick + offset + Find.TickManager.gameStartAbsTick, tile);
                 temperatures[i] = temp; meanTemp += temp / samples;
                 meanRot += GenTemperature.RotRateAtTemperature(temp) / samples;
@@ -56,7 +71,7 @@ namespace OpenWorld
             {
                 var room = c.GetRoom(map);
                 if (room != null && rooms.Add(room) && !room.UsesOutdoorTemperature && room.Cells.All(cellSet.Contains))
-                    room.Temperature = Mathf.Lerp(room.Temperature, outdoor, 1f - (float)Math.Exp(-elapsed / 30000.0));
+                    room.Temperature = RoomTempAfterGap(room.Temperature, outdoor, elapsed);
             }
             int plants = 0, grown = 0, rotted = 0, deteriorated = 0, fuel = 0, batteries = 0, animals = 0;
             ApplyPower(map, snapshot, cellSet, elapsed, meanSun);
@@ -86,8 +101,7 @@ namespace OpenWorld
                     }
                 }
                 // Vanilla: past its lifespan a plant takes 0.005 HP of rot per tick until it dies.
-                int overshoot = plant.def.plant.LimitedLifespan ? Math.Min(elapsed, plant.Age - plant.def.plant.LifespanTicks) : 0;
-                int dying = overshoot > 0 ? Mathf.CeilToInt(overshoot * .005f) : 0;
+                int dying = PlantLifespanDamage(elapsed, plant.Age, plant.def.plant.LifespanTicks, plant.def.plant.LimitedLifespan);
                 if (dying >= plant.HitPoints) deadPlants.Add(plant);
                 else { if (dying > 0) plant.HitPoints -= dying; checkMakeLeafless(plant); }
             }
@@ -124,10 +138,7 @@ namespace OpenWorld
                     else
                     {
                         // Count whole progress-day boundaries in each damaging stage, without iterating days.
-                        float start = rot.PropsRot.TicksToRotStart, dry = rot.PropsRot.TicksToDessicated;
-                        int Days(float lo, float hi) => Math.Max(0, Mathf.FloorToInt(hi / 60000f) - Mathf.FloorToInt(lo / 60000f));
-                        float damage = Days(Math.Max(before, start), Math.Min(rot.RotProgress, dry)) * rot.PropsRot.rotDamagePerDay
-                            + Days(Math.Max(before, dry), rot.RotProgress) * rot.PropsRot.dessicatedDamagePerDay;
+                        float damage = RotDamage(before, rot.RotProgress, rot.PropsRot.TicksToRotStart, rot.PropsRot.TicksToDessicated, rot.PropsRot.rotDamagePerDay, rot.PropsRot.dessicatedDamagePerDay);
                         int hp = thing.HitPoints - Mathf.FloorToInt(damage);
                         if (hp <= 0) thing.Destroy(DestroyMode.Vanish); else if (damage > 0) thing.HitPoints = hp;
                     }

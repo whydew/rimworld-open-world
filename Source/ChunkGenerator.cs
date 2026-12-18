@@ -25,7 +25,7 @@ namespace OpenWorld
         public readonly Dictionary<IntVec3, ulong> InitialHashes = new Dictionary<IntVec3, ulong>();
         public readonly Dictionary<IntVec3, HashSet<TerrainDef>> AllowedTerrains = new Dictionary<IntVec3, HashSet<TerrainDef>>();
         // a and b are the link's end tile centres; path is the curved centre line from a to b in the same unwrapped cells.
-        struct Link { public int lo, hi; public Vector2 a, b; public float width; public RiverDef river; public RoadDef road; public Vector2[] path; }
+        internal struct Link { public int lo, hi; public Vector2 a, b; public float width; public RiverDef river; public RoadDef road; public Vector2[] path; }
         readonly Dictionary<(int lo, int hi, bool river), Vector2[]> paths = new Dictionary<(int, int, bool), Vector2[]>();
 
         public ChunkGenerator(GlobalGrid grid)
@@ -34,7 +34,7 @@ namespace OpenWorld
             ores = DefDatabase<ThingDef>.AllDefsListForReading.Where(d => d.building != null && d.building.mineableScatterCommonality > 0).OrderBy(d => d.defName).ToArray();
         }
 
-        static uint Hash(int x, int z, int seed)
+        internal static uint Hash(int x, int z, int seed)
         {
             unchecked
             {
@@ -44,17 +44,18 @@ namespace OpenWorld
             }
         }
         float RandomAt(int x, int z, int salt) => (Hash(GlobalGrid.Mod(x, grid.CircumferenceCells), z, grid.Seed ^ salt) & 0xffffff) / 16777216f;
-        // Periodic in longitude, smooth in both axes, independent of slot address and generation order.
-        public float Noise(float x, float z, float scale, int salt)
+        internal static float PeriodicNoise(float x, float z, float scale, int salt, int circCells, int seed)
         {
-            int period = Math.Max(1, Mathf.RoundToInt(grid.CircumferenceCells / scale));
-            float px = Mathf.Repeat(x, grid.CircumferenceCells) / grid.CircumferenceCells * period, pz = z / scale;
+            int period = Math.Max(1, Mathf.RoundToInt(circCells / scale));
+            float px = Mathf.Repeat(x, circCells) / circCells * period, pz = z / scale;
             int ix = Mathf.FloorToInt(px), iz = Mathf.FloorToInt(pz);
             float fx = px - ix, fz = pz - iz;
             fx = fx * fx * (3 - 2 * fx); fz = fz * fz * (3 - 2 * fz);
-            float H(int a, int b) => (Hash(GlobalGrid.Mod(a, period), b, grid.Seed ^ salt) & 0xffffff) / 16777216f;
+            float H(int a, int b) => (Hash(GlobalGrid.Mod(a, period), b, seed ^ salt) & 0xffffff) / 16777216f;
             return Mathf.Lerp(Mathf.Lerp(H(ix, iz), H(ix + 1, iz), fx), Mathf.Lerp(H(ix, iz + 1), H(ix + 1, iz + 1), fx), fz);
         }
+        // Periodic in longitude, smooth in both axes, independent of slot address and generation order.
+        public float Noise(float x, float z, float scale, int salt) => PeriodicNoise(x, z, scale, salt, grid.CircumferenceCells, grid.Seed);
         public float Fertility(float x, float z) => Mathf.Clamp01(Noise(x, z, 48, 11) * 0.75f + Noise(x, z, 23, 12) * 0.25f);
         float HillAt(int x, int z)
         {
@@ -87,12 +88,14 @@ namespace OpenWorld
         static RoofDef CavernRoof => cavernRoof ??= DefDatabase<RoofDef>.GetNamedSilentFail("BMT_RockRoofStable") ?? RoofDefOf.RoofRockThick;
         // Cavern rock is solid except for chambers and a network of tunnels: the 0.5 contours of two independent
         // noise fields cross each other, so the tunnels link up across chunks instead of forming isolated rings.
-        public float CavernElevation(float x, float z)
+        internal static float CavernElevationFromNoise(float n401, float n402, float n403, float n404)
         {
-            float chamber = Noise(x, z, 26, 401) * 0.7f + Noise(x, z, 9, 402) * 0.3f;
-            float tunnel = Math.Min(Math.Abs(Noise(x, z, 45, 403) - 0.5f), Math.Abs(Noise(x, z, 45, 404) - 0.5f));
+            float chamber = n401 * 0.7f + n402 * 0.3f;
+            float tunnel = Math.Min(Math.Abs(n403 - 0.5f), Math.Abs(n404 - 0.5f));
             return chamber > 0.62f || tunnel < 0.035f ? 0.4f : 0.85f;
         }
+        public float CavernElevation(float x, float z)
+            => CavernElevationFromNoise(Noise(x, z, 26, 401), Noise(x, z, 9, 402), Noise(x, z, 45, 403), Noise(x, z, 45, 404));
         ThingDef RockAt(int tile, int x, int z)
         {
             if (!rocks.TryGetValue(tile, out var types))
@@ -247,7 +250,7 @@ namespace OpenWorld
             float c = grid.CircumferenceCells, px = link.a.x + Mathf.Repeat(x - link.a.x + c / 2f, c) - c / 2f;
             float best = float.MaxValue;
             for (int i = 1; i < link.path.Length; i++)
-                best = Math.Min(best, SegmentDistance(new Link { a = link.path[i - 1], b = link.path[i] }, Mathf.RoundToInt(px), z));
+                best = Math.Min(best, SegmentDistance(link.path[i - 1], link.path[i], Mathf.RoundToInt(px), z));
             return best;
         }
         // Where the river from `tile` to `neighbor` meets the tile's other river links: the tile centre, or a bend's midpoint.
@@ -256,11 +259,25 @@ namespace OpenWorld
             var link = LinksAt(tile).First(l => l.river != null && l.lo == Math.Min(tile, neighbor) && l.hi == Math.Max(tile, neighbor));
             return tile == link.lo ? link.path[0] : link.path[link.path.Length - 1];
         }
-        static float SegmentDistance(Link link, int x, int z)
+        internal static float SegmentDistance(Vector2 a, Vector2 b, int x, int z)
         {
-            Vector2 point = new Vector2(x, z), delta = link.b - link.a;
-            float t = Mathf.Clamp01(Vector2.Dot(point - link.a, delta) / Math.Max(1f, delta.sqrMagnitude));
-            return Vector2.Distance(point, link.a + t * delta);
+            Vector2 point = new Vector2(x, z), delta = b - a;
+            float t = Mathf.Clamp01(Vector2.Dot(point - a, delta) / Math.Max(1f, delta.sqrMagnitude));
+            return Vector2.Distance(point, a + t * delta);
+        }
+        static float SegmentDistance(Link link, int x, int z) => SegmentDistance(link.a, link.b, x, z);
+        internal static void ClassifyRivers(IReadOnlyList<Link> chunkLinks, int x, int z, out bool riverWater, out bool riverBank)
+        {
+            riverWater = false; riverBank = false;
+            for (int i = 0; i < chunkLinks.Count; i++)
+            {
+                var link = chunkLinks[i];
+                if (link.river == null) continue;
+                float distance = SegmentDistance(link, x, z);
+                float half = link.width * 0.5f;
+                if (distance < half) { riverWater = true; riverBank = false; return; }
+                if (distance < half + 3f) riverBank = true;
+            }
         }
 
         // Tile borders are straight Voronoi edges: a smooth three-octave warp makes them meander.
@@ -275,7 +292,7 @@ namespace OpenWorld
             var data = Find.WorldGrid[tile]; var biome = data.PrimaryBiome;
             // Patches (swamp water, marsh) fade out towards a tile of another biome, which lacks them, instead of being cut off.
             float patchFade = biome.terrainPatchMakers.Count == 0 ? 1 :
-                Mathf.Clamp01(grid.CellsToBorder(at.x, at.y, tile, n => Find.WorldGrid[n].PrimaryBiome != biome) / PatchFadeCells);
+                Mathf.Clamp01(grid.CellsToBiomeBorder(at.x, at.y, tile, biome) / PatchFadeCells);
             float fertility = suppliedFertility ?? Fertility(x, z);
             clearRock = data.WaterCovered;
             TerrainDef terrain = TerrainThreshold.TerrainAtValue(biome.terrainsByFertility, fertility) ?? TerrainDefOf.Sand;
@@ -314,16 +331,7 @@ namespace OpenWorld
             if (chunkLinks.Count > 0)
             {
                 // Resolve river water across all links before riverbanks and roads so one segment's bank cannot bridge another's water.
-                bool riverWater = false, riverBank = false;
-                for (int i = 0; i < chunkLinks.Count; i++)
-                {
-                    var link = chunkLinks[i];
-                    if (link.river == null) continue;
-                    float distance = SegmentDistance(link, x, z);
-                    float half = link.width * 0.5f;
-                    if (distance < half) { riverWater = true; break; }
-                    if (distance < half + 3f) riverBank = true;
-                }
+                ClassifyRivers(chunkLinks, x, z, out bool riverWater, out bool riverBank);
                 if (riverWater)
                 {
                     terrain = biome.waterMovingShallowTerrain ?? TerrainDefOf.WaterMovingShallow;
@@ -510,17 +518,53 @@ namespace OpenWorld
                 {
                     GenerateOre(map, rect, canonicalX, cz);
                     // A landmark's own structures come after its things pass; a settlement replaces its clearing.
-                    if (!landmarkThings && !clearing.HasValue) ChunkFeatures.Generate(map, rect, unchecked((int)Hash(canonicalX, cz, grid.Seed ^ 1301)), grid.TileAtChunk(canonicalX, cz));
+                    if (!landmarkThings && !clearing.HasValue)
+                    {
+                        timer.Stop();
+                        ulong fState = ReadRandom();
+                        Rand.PopState();
+                        try { yield return 0; }
+                        finally { Rand.PushState(seed); WriteRandom(fState); }
+                        timer.Start();
+                        ChunkFeatures.Generate(map, rect, unchecked((int)Hash(canonicalX, cz, grid.Seed ^ 1301)), grid.TileAtChunk(canonicalX, cz));
+                    }
                 }
                 // Plants go in after features, as vanilla's plant step follows its scatterers: wiping a plant from a live map scans
                 // its whole thing lists. respawningAfterLoad skips CheckMakeLeafless, whose GetRoom() rebuilds dirty regions per
                 // plant on a live map (a recycle). The plant's long tick makes the same check.
                 Lap();
-                foreach (var (cell, plant) in plants)
+                var plantStep = Stopwatch.StartNew();
+                for (int pi = 0; pi < plants.Count; pi++)
+                {
+                    var (cell, plant) = plants[pi];
                     if (cell.GetFirstBuilding(map) == null && cell.GetTerrain(map).fertility > 0f)
                         GenSpawn.Spawn(plant, cell, map, Rot4.North, WipeMode.Vanish, respawningAfterLoad: true);
+                    if (pi % 150 == 149 && plantStep.ElapsedMilliseconds >= 6)
+                    {
+                        PhaseMs[3] += Lap();
+                        timer.Stop();
+                        ulong state = ReadRandom();
+                        Rand.PopState();
+                        try { yield return 0; }
+                        finally { Rand.PushState(seed); WriteRandom(state); }
+                        timer.Start();
+                        plantStep.Restart();
+                    }
+                }
                 PhaseMs[3] += Lap();
-                if (!landmarkTerrain && !grid.IsPolar(cz)) GenerateAnimals(map, rect, canonicalX, cz);
+                if (!landmarkTerrain && !grid.IsPolar(cz))
+                {
+                    if (plantStep.ElapsedMilliseconds >= 4)
+                    {
+                        timer.Stop();
+                        ulong aState = ReadRandom();
+                        Rand.PopState();
+                        try { yield return 0; }
+                        finally { Rand.PushState(seed); WriteRandom(aState); }
+                        timer.Start();
+                    }
+                    GenerateAnimals(map, rect, canonicalX, cz);
+                }
                 if (fastDirty) { ChunkSnapshot.DirtySections(map, rect); tg.Drawer.SetDirty(); map.fertilityGrid.Drawer.SetDirty(); }
             }
             finally { Rand.PopState(); }
@@ -563,6 +607,8 @@ namespace OpenWorld
             }
         }
         const float VanillaSaturation = 0.763f;
+        readonly Dictionary<BiomeDef, PawnKindDef[]> sortedAnimalsByBiome = new Dictionary<BiomeDef, PawnKindDef[]>();
+
         void GenerateAnimals(Map map, CellRect rect, int cx, int cz)
         {
             int tileId = grid.TileAtChunk(cx, cz);
@@ -574,11 +620,20 @@ namespace OpenWorld
             float Commonality(PawnKindDef kind) => biome.CommonalityOfAnimal(kind) + (tile.IsCoastal ? biome.CommonalityOfCoastalAnimal(kind) : 0f);
             bool Acceptable(PawnKindDef kind) => temperature > kind.race.GetStatValueAbstract(StatDefOf.ComfyTemperatureMin) &&
                 temperature < kind.race.GetStatValueAbstract(StatDefOf.ComfyTemperatureMax);
-            var allKinds = biome.AllWildAnimals.OrderBy(a => a.defName).ToList();
-            float allCommonality = allKinds.Sum(Commonality);
-            var kinds = allKinds.Where(a => Commonality(a) > 0 && a.ecoSystemWeight > 0 && Acceptable(a)).ToList();
+            if (!sortedAnimalsByBiome.TryGetValue(biome, out var allKinds))
+                sortedAnimalsByBiome[biome] = allKinds = biome.AllWildAnimals.OrderBy(a => a.defName).ToArray();
+            float allCommonality = 0f;
+            for (int i = 0; i < allKinds.Length; i++) allCommonality += Commonality(allKinds[i]);
+            var kinds = new List<PawnKindDef>(allKinds.Length);
+            float acceptableCommonality = 0f;
+            for (int i = 0; i < allKinds.Length; i++)
+            {
+                var k = allKinds[i];
+                float c = Commonality(k);
+                if (c > 0 && k.ecoSystemWeight > 0 && Acceptable(k)) { kinds.Add(k); acceptableCommonality += c; }
+            }
             if (kinds.Count == 0 || allCommonality <= 0) return;
-            float budget = tile.AnimalDensity * (rect.Area / 10000f) * kinds.Sum(Commonality) / allCommonality;
+            float budget = tile.AnimalDensity * (rect.Area / 10000f) * acceptableCommonality / allCommonality;
             if (ModsConfig.BiotechActive)
                 budget *= Mathf.Lerp(1f, 0.25f, Mathf.InverseLerp(0.1f, 1f, tile.pollution));
             float GroupCommonality(PawnKindDef kind)

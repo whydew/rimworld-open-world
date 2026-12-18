@@ -26,12 +26,13 @@ namespace OpenWorld
         static IntVec3 FloodCell(IntVec3 position, IntVec3 delta) => active ? neighbours.Step(position, delta) : position + delta;
 
         // CombineColorsJob.Execute: a cell across the seam from a light is that light's out-of-bounds delta.
-        static IntVec3 Unwrap(IntVec3 world, IntVec3 position)
+        internal static IntVec3 Unwrap(IntVec3 world, IntVec3 position, int width, int height)
         {
             if (world.x - position.x > width / 2) world.x -= width; else if (position.x - world.x > width / 2) world.x += width;
             if (world.z - position.z > height / 2) world.z -= height; else if (position.z - world.z > height / 2) world.z += height;
             return world;
         }
+        static IntVec3 Unwrap(IntVec3 world, IntVec3 position) => Unwrap(world, position, width, height);
         static bool Contains(ref CellRect rect, IntVec3 world)
         {
             if (rect.Contains(world)) return true;

@@ -16,8 +16,6 @@ namespace OpenWorld
     /// </summary>
     public static class BulkRock
     {
-        public static bool Enabled = true;
-
         static readonly AccessTools.FieldRef<Thing, sbyte> thingMapIndex = AccessTools.FieldRefAccess<Thing, sbyte>("mapIndexOrState");
         static readonly AccessTools.FieldRef<Thing, int> thingHitPointsInt = AccessTools.FieldRefAccess<Thing, int>("hitPointsInt");
         static readonly AccessTools.FieldRef<Building, ColorDef> buildingPaintColor = AccessTools.FieldRefAccess<Building, ColorDef>("paintColorDef");
@@ -162,8 +160,7 @@ namespace OpenWorld
             for (int s = 0; s < snapshots.Count; s++)
             {
                 var snap = snapshots[s];
-                if (snap.Cells.Count == 0) continue;
-                DirtyChunkRect(map, snap, dirtyFlags);
+                if (snap.Cells.Count > 0) ChunkSnapshot.DirtySections(map, snap.BoundsRect(), dirtyFlags);
             }
             if (ModsConfig.BiotechActive) map.pollutionGrid.Drawer.SetDirty();
             map.terrainGrid.Drawer.SetDirty();
@@ -182,37 +179,6 @@ namespace OpenWorld
                 map.exitMapGrid.Notify_LOSBlockerDespawned();
                 exitMapDirty = false;
             }
-        }
-
-        static void DirtyChunkRect(Map map, ChunkSnapshot snap, ulong flags)
-        {
-            if (snap.Cells.Count == 0) return;
-            int minX = int.MaxValue, minZ = int.MaxValue, maxX = int.MinValue, maxZ = int.MinValue;
-            if (snap.customCells == null)
-            {
-                minX = snap.OriginX;
-                minZ = snap.OriginZ;
-                maxX = minX + GlobalGrid.ChunkSize - 1;
-                maxZ = minZ + GlobalGrid.ChunkSize - 1;
-            }
-            else
-            {
-                for (int n = 0; n < snap.Cells.Count; n++)
-                {
-                    var c = snap.Cells[n];
-                    if (c.x < minX) minX = c.x; if (c.x > maxX) maxX = c.x;
-                    if (c.z < minZ) minZ = c.z; if (c.z > maxZ) maxZ = c.z;
-                }
-            }
-            maxX = Math.Min(maxX, map.Size.x - 1);
-            maxZ = Math.Min(maxZ, map.Size.z - 1);
-            static int Next(int cell, int last) => cell == last ? last + 1 : Math.Min(cell + Section.Size, last);
-            for (int z = minZ; z <= maxZ; z = Next(z, maxZ))
-                for (int x = minX; x <= maxX; x = Next(x, maxX))
-                {
-                    bool edge = x == minX || x == maxX || z == minZ || z == maxZ;
-                    map.mapDrawer.MapMeshDirty(new IntVec3(x, 0, z), flags, regenAdjacentCells: edge, regenAdjacentSections: false);
-                }
         }
 
         internal static IEnumerable<string> RestoreRocksSteps(Map map, ChunkSnapshot snap, ThingDef[] thingDefs, ColorDef[] colors)
@@ -390,7 +356,7 @@ namespace OpenWorld
                 var deltaRect = new CellRect(minX, minZ, maxX - minX + 1, maxZ - minZ + 1);
                 map.pathFinder.MapData.Notify_CellDelta(deltaRect);
                 map.mapTemperature.Drawer.SetDirty();
-                DirtyChunkRect(map, snap, (ulong)MapMeshFlagDefOf.Buildings | (ulong)MapMeshFlagDefOf.Things);
+                ChunkSnapshot.DirtySections(map, snap.BoundsRect(), (ulong)MapMeshFlagDefOf.Buildings | (ulong)MapMeshFlagDefOf.Things);
             }
         }
     }

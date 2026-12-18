@@ -26,11 +26,6 @@ namespace OpenWorld
         const int MaxCachedTextures = 128;
         const int MaxPooledPixelBuffers = 16;
         const int JpgQuality = 75;
-
-        public static bool ContentVersioningEnabled = true;
-        public static bool PreGreyEnabled = true;
-        public static bool PoolTexturesEnabled = true;
-        public static bool AsyncEncodeEnabled = true;
         public static int SkippedCaptures { get; private set; }
 
         sealed class CacheEntry
@@ -275,7 +270,7 @@ namespace OpenWorld
             if (!discard) DrainCompleted();
         }
 
-        static void ApplyGreyOvertoneBytes(byte[] rgba)
+        internal static void ApplyGreyOvertoneBytes(byte[] rgba)
         {
             for (int i = 0; i < rgba.Length; i += 4)
             {
@@ -293,7 +288,7 @@ namespace OpenWorld
 
         static Texture2D RentTexture(int width, int height)
         {
-            if (PoolTexturesEnabled && texPool.Count > 0)
+            if (texPool.Count > 0)
             {
                 var tex = texPool.Pop();
                 if (tex.width != width || tex.height != height)
@@ -305,7 +300,7 @@ namespace OpenWorld
 
         static Material RentMaterial(Texture2D tex)
         {
-            if (PoolTexturesEnabled && matPool.Count > 0)
+            if (matPool.Count > 0)
             {
                 var mat = matPool.Pop();
                 mat.mainTexture = tex;
@@ -321,32 +316,26 @@ namespace OpenWorld
 
         static void ReturnOrDestroy(Texture2D tex, Material mat)
         {
-            if (PoolTexturesEnabled)
+            if (tex != null)
             {
-                if (tex != null)
-                {
-                    if (texPool.Count < MaxCachedTextures) texPool.Push(tex);
-                    else UnityEngine.Object.Destroy(tex);
-                }
-                if (mat != null)
-                {
-                    mat.mainTexture = null;
-                    if (matPool.Count < MaxCachedTextures) matPool.Push(mat);
-                    else UnityEngine.Object.Destroy(mat);
-                }
+                if (texPool.Count < MaxCachedTextures) texPool.Push(tex);
+                else UnityEngine.Object.Destroy(tex);
             }
-            else
+            if (mat != null)
             {
-                if (tex != null) UnityEngine.Object.Destroy(tex);
-                if (mat != null) UnityEngine.Object.Destroy(mat);
+                mat.mainTexture = null;
+                if (matPool.Count < MaxCachedTextures) matPool.Push(mat);
+                else UnityEngine.Object.Destroy(mat);
             }
         }
 
-        static long Key(int cx, int cz)
+        internal static long Key(int cx, int cz, int circ)
         {
-            int x = GlobalGrid.Current != null ? GlobalGrid.Mod(cx, GlobalGrid.Current.CircumferenceChunks) : cx;
+            int x = circ > 0 ? GlobalGrid.Mod(cx, circ) : cx;
             return ((long)x << 32) | (uint)cz;
         }
+        static long Key(int cx, int cz)
+            => Key(cx, cz, GlobalGrid.Current != null ? GlobalGrid.Current.CircumferenceChunks : 0);
 
         public static void ClearCache()
         {
@@ -381,12 +370,14 @@ namespace OpenWorld
             }
         }
 
+        internal static bool SuppressVersionBump;
+
         [HarmonyPatch(typeof(MapDrawer), nameof(MapDrawer.MapMeshDirty), typeof(IntVec3), typeof(ulong), typeof(bool), typeof(bool))]
         static class Patch_MapMeshDirtyVersion
         {
             static void Postfix(Map ___map, IntVec3 loc, bool regenAdjacentCells)
             {
-                if (!ContentVersioningEnabled || SnapshotScope.Active) return;
+                if (SnapshotScope.Active || SuppressVersionBump) return;
                 if (Windows.TryGetInitialized(___map, out var w))
                     w.BumpSlotVersionAtCell(loc, regenAdjacentCells);
             }
@@ -528,8 +519,8 @@ namespace OpenWorld
             DrainCompleted();
             long key = Key(cx, cz);
             long slotVer = w.GetSlotVersion(cx, cz);
-            int targetFormat = PreGreyEnabled ? FrozenTile.CurrentFormatVersion : 0;
-            if (ContentVersioningEnabled && capturedVersions.TryGetValue(key, out var capInfo) &&
+            int targetFormat = FrozenTile.CurrentFormatVersion;
+            if (capturedVersions.TryGetValue(key, out var capInfo) &&
                 capInfo.SlotVersion == slotVer && capInfo.FormatVersion == targetFormat &&
                 ((store.TryGetFrozenTile(cx, cz, out var existingTile) && existingTile.FormatVersion == targetFormat) || inFlightKeys.Contains(key)))
             {
@@ -605,46 +596,25 @@ namespace OpenWorld
                 capturedVersions[key] = (slotVer, targetFormat);
 
                 sample = ExpeditionMetrics.StartSample();
-                if (AsyncEncodeEnabled)
+                inFlightKeys.Add(key);
+                EnsureWorker();
+                lock (queueLock)
                 {
-                    inFlightKeys.Add(key);
-                    EnsureWorker();
-                    lock (queueLock)
+                    pendingQueue.Enqueue(new EncodeJob
                     {
-                        pendingQueue.Enqueue(new EncodeJob
-                        {
-                            Key = key,
-                            Cx = cx,
-                            Cz = cz,
-                            Stamp = stamp,
-                            FormatVersion = targetFormat,
-                            SlotVersion = slotVer,
-                            Generation = workerGeneration,
-                            Rgba = workBuf,
-                            Store = store
-                        });
-                        Monitor.Pulse(queueLock);
-                    }
-                    sample?.End("frozenJpg");
+                        Key = key,
+                        Cx = cx,
+                        Cz = cz,
+                        Stamp = stamp,
+                        FormatVersion = targetFormat,
+                        SlotVersion = slotVer,
+                        Generation = workerGeneration,
+                        Rgba = workBuf,
+                        Store = store
+                    });
+                    Monitor.Pulse(queueLock);
                 }
-                else
-                {
-                    inFlightKeys.Remove(key);
-                    byte[] jpg;
-                    try
-                    {
-                        if (targetFormat >= FrozenTile.CurrentFormatVersion)
-                            ApplyGreyOvertoneBytes(workBuf);
-                        jpg = EncodeTopDownRgbaToJpg(workBuf, CaptureRes, CaptureRes, JpgQuality, encodeStream);
-                    }
-                    finally { ReturnPixelBuffer(workBuf); }
-                    sample?.End("frozenJpg");
-                    if (jpg != null && jpg.Length > 0)
-                    {
-                        store.PutFrozen(cx, cz, jpg, targetFormat);
-                        InvalidateTile(cx, cz);
-                    }
-                }
+                sample?.End("frozenJpg");
             }
             catch (Exception ex)
             {

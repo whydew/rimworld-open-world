@@ -28,6 +28,18 @@ namespace OpenWorld
             return total > 0 ? (rain / total, snow / total) : (0f, 0f);
         }
 
+        internal static float SnowCellStep(float startDepth, float[] temperatures, float[] snowRates, float checks, float noiseFactor)
+        {
+            float depth = startDepth;
+            for (int i = 0; i < temperatures.Length; i++)
+            {
+                float temp = temperatures[i];
+                float melt = temp < 0 ? 0 : temp < 10 ? temp * temp * .0058f * .1f : temp * .0058f;
+                depth = Mathf.Clamp01(depth + checks * ((snowRates[i] > .001f ? .046f * snowRates[i] * noiseFactor : 0) - melt));
+            }
+            return depth;
+        }
+
         static bool ApplySnow(Map map, ChunkSnapshot snapshot, float[] temperatures, float[] snowRates, int elapsed)
         {
             bool changed = false;
@@ -40,13 +52,8 @@ namespace OpenWorld
                 if (c.Roofed(map)) continue;
                 var edifice = c.GetEdifice(map);
                 if (!c.GetTerrain(map).holdSnowOrSand || (edifice != null && !SnowGrid.CanCoexistWithSnow(edifice.def))) continue;
-                float startDepth = map.snowGrid.GetDepth(c), depth = startDepth, noiseFactor = Mathf.Max(.5f, (noise.GetValue(c) + 1) * .5f);
-                for (int i = 0; i < temperatures.Length; i++)
-                {
-                    float temp = temperatures[i];
-                    float melt = temp < 0 ? 0 : temp < 10 ? temp * temp * .0058f * .1f : temp * .0058f;
-                    depth = Mathf.Clamp01(depth + checks * ((snowRates[i] > .001f ? .046f * snowRates[i] * noiseFactor : 0) - melt));
-                }
+                float startDepth = map.snowGrid.GetDepth(c), noiseFactor = Mathf.Max(.5f, (noise.GetValue(c) + 1) * .5f);
+                float depth = SnowCellStep(startDepth, temperatures, snowRates, checks, noiseFactor);
                 if (depth != startDepth) changed = true;
                 map.snowGrid.SetDepth(c, depth);
             }

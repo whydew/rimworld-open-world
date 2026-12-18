@@ -161,13 +161,17 @@ namespace OpenWorld
             var map = __instance.Map;
             if (map != null && Cylinder.On(map)) __result = Wrapped(__result, __instance, map);
         }
+        internal static Verse.IntVec3 WrapBorderCell(Verse.IntVec3 c, int sizeX, int sizeZ, Func<Verse.IntVec3, Verse.IntVec3, Verse.IntVec3> step)
+        {
+            var origin = new Verse.IntVec3(UnityEngine.Mathf.Clamp(c.x, 0, sizeX - 1), 0, UnityEngine.Mathf.Clamp(c.z, 0, sizeZ - 1));
+            return step(origin, c - origin);
+        }
         static IEnumerable<Verse.IntVec3> Wrapped(IEnumerable<Verse.IntVec3> cells, Verse.Room room, Verse.Map map)
         {
             foreach (var c in cells)
             {
                 if (c.InBounds(map)) { yield return c; continue; }
-                var origin = new IntVec3(UnityEngine.Mathf.Clamp(c.x, 0, map.Size.x - 1), 0, UnityEngine.Mathf.Clamp(c.z, 0, map.Size.z - 1));
-                var w = Cylinder.Step(origin, c - origin, map);
+                var w = WrapBorderCell(c, map.Size.x, map.Size.z, (o, d) => Cylinder.Step(o, d, map));
                 if (w.InBounds(map) && Verse.GridsUtility.GetRegion(w, map)?.Room != room) yield return w;
             }
         }

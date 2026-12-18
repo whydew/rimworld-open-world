@@ -37,7 +37,6 @@ namespace OpenWorld
             foreach (var (id, weak) in removed) if (weak.TryGetTarget(out var m)) alive.Add(m);
             Log.Message($"[OWTEST] perf removedMaps total={removed.Count} alive={alive.Count} ids={string.Join(",", alive.Select(m => m.uniqueID))}");
             if (alive.Count == 0) return;
-            if (LeakScan.Enabled) LeakScan.Run(alive);
             foreach (var def in DefDatabase<WorkGiverDef>.AllDefsListForReading)
                 if (def.Worker is WorkGiver_TakeToPen pen && penCalculators(pen).Keys.Any(alive.Contains))
                     Log.Message($"[OWTEST] perf removedMap held by {def.defName} cache");
@@ -52,6 +51,8 @@ namespace OpenWorld
         {
             Log.Message($"[OWTEST] perf mapRemoved id={map.uniqueID} nativeFreedMB={(__state - Perf.PerfProbe.TrackedNativeBytes()) / 1048576d:F1} nativeMB={Perf.PerfProbe.TrackedNativeBytes() / 1048576d:F1} frame={UnityEngine.Time.frameCount}");
             removed.Add((map.uniqueID, new System.WeakReference<Map>(map)));
+            Dormancy.ClearMapCache(map);
+            VoidEnvironment.ClearCache(map);
             studiableThings(Find.StudyManager).Remove(map);
             if (Windows.LastBuilt?.map == map) Windows.LastBuilt = null;
             // Static per-map caches (e.g. SlaveRebellionUtility's rebellion MTB) keep their key forever.

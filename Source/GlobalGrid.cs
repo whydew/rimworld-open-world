@@ -18,8 +18,15 @@ namespace OpenWorld
         public readonly int CircumferenceChunks, LatitudeChunks, Seed;
         public int CircumferenceCells => CircumferenceChunks * ChunkSize;
         public int LatitudeCells => LatitudeChunks * ChunkSize;
-        public int SouthPoleRow => Mathf.CeilToInt((90f - PolarLatitude) / 180f * LatitudeChunks);
-        public int NorthPoleRow => LatitudeChunks - SouthPoleRow - 1;
+        public int SouthPoleRow => SouthPoleRowFor(LatitudeChunks);
+        public int NorthPoleRow => NorthPoleRowFor(LatitudeChunks);
+        internal static int SouthPoleRowFor(int latChunks) => Mathf.CeilToInt((90f - PolarLatitude) / 180f * latChunks);
+        internal static int NorthPoleRowFor(int latChunks) => latChunks - SouthPoleRowFor(latChunks) - 1;
+        internal static (int circChunks, int latChunks) ChunkDimensions(int tilesCount)
+        {
+            int circ = Math.Max(30, Mathf.RoundToInt(Mathf.Sqrt(Mathf.PI * tilesCount) * CellsPerTile / ChunkSize));
+            return (circ, (circ + 1) / 2);
+        }
         readonly WorldGrid grid;
         readonly Vector3[] centers;
         readonly int[][] neighbors;
@@ -31,8 +38,7 @@ namespace OpenWorld
             grid = world.grid;
             Seed = world.info.Seed;
             // Equal-area tile spacing measured at the equator, rounded to whole chunks.
-            CircumferenceChunks = Math.Max(30, Mathf.RoundToInt(Mathf.Sqrt(Mathf.PI * grid.TilesCount) * CellsPerTile / ChunkSize));
-            LatitudeChunks = (CircumferenceChunks + 1) / 2;
+            (CircumferenceChunks, LatitudeChunks) = ChunkDimensions(grid.TilesCount);
             centers = new Vector3[grid.TilesCount];
             neighbors = new int[centers.Length][];
             var adjacent = new List<PlanetTile>();
@@ -56,7 +62,7 @@ namespace OpenWorld
             Log.Message($"[OpenWorld] grid {CircumferenceChunks}x{LatitudeChunks} chunks; tile raster {rasterWidth}x{rasterHeight}");
         }
 
-        static Vector3 Direction(float longitude, float latitude)
+        internal static Vector3 Direction(float longitude, float latitude)
         {
             float lon = longitude * Mathf.Deg2Rad, lat = latitude * Mathf.Deg2Rad;
             return new Vector3(Mathf.Sin(lon) * Mathf.Cos(lat), Mathf.Sin(lat), -Mathf.Cos(lon) * Mathf.Cos(lat));
@@ -80,9 +86,11 @@ namespace OpenWorld
 
         public static int Mod(int n, int size) => (n % size + size) % size;
         public static int FloorDiv(int n, int size) => (n - Mod(n, size)) / size;
-        public Vector2 LongLatOfCell(float x, float z) => new Vector2(Mathf.Repeat(x, CircumferenceCells) * 360f / CircumferenceCells - 180f, z * 180f / LatitudeCells - 90f);
+        internal static Vector2 LongLatOfCell(float x, float z, int circCells, int latCells) => new Vector2(Mathf.Repeat(x, circCells) * 360f / circCells - 180f, z * 180f / latCells - 90f);
+        internal static Vector2 CellOfLongLat(float longitude, float latitude, int circCells, int latCells) => new Vector2(Mathf.Repeat(longitude + 180f, 360f) * circCells / 360f, (latitude + 90f) * latCells / 180f);
+        public Vector2 LongLatOfCell(float x, float z) => LongLatOfCell(x, z, CircumferenceCells, LatitudeCells);
         public Vector3 DirectionOfCell(float x, float z) { var ll = LongLatOfCell(x, z); return Direction(ll.x, ll.y); }
-        public Vector2 CellOfLongLat(float longitude, float latitude) => new Vector2(Mathf.Repeat(longitude + 180f, 360f) * CircumferenceCells / 360f, (latitude + 90f) * LatitudeCells / 180f);
+        public Vector2 CellOfLongLat(float longitude, float latitude) => CellOfLongLat(longitude, latitude, CircumferenceCells, LatitudeCells);
         public Vector2 CellOfTile(PlanetTile tile)
         {
             var ll = grid.LongLatOf(tile);
@@ -90,18 +98,25 @@ namespace OpenWorld
         }
         public bool IsPolar(int cz) => cz < SouthPoleRow || cz > NorthPoleRow;
         public int TileAtChunk(int cx, int cz) => TileAtCell(cx * (float)ChunkSize + 25, cz * (float)ChunkSize + 25);
-        // Approximate cells from a point in `tile` to its nearest edge with a neighbor matching `other`; MaxValue if none.
-        public float CellsToBorder(float x, float z, int tile, Func<int, bool> other)
+        readonly Dictionary<int, Vector3[]> biomeBorderNormals = new Dictionary<int, Vector3[]>();
+
+        internal float CellsToBiomeBorder(float x, float z, int tile, RimWorld.BiomeDef biome)
         {
+            if (!biomeBorderNormals.TryGetValue(tile, out var unitNormals))
+            {
+                List<Vector3> list = null;
+                foreach (int n in neighbors[tile])
+                    if (Find.WorldGrid[n].PrimaryBiome != biome)
+                        (list ??= new List<Vector3>()).Add((centers[tile] - centers[n]).normalized);
+                unitNormals = list?.ToArray() ?? Array.Empty<Vector3>();
+                biomeBorderNormals[tile] = unitNormals;
+            }
+            if (unitNormals.Length == 0) return float.MaxValue;
             var point = DirectionOfCell(x, Mathf.Clamp(z, 0, LatitudeCells));
             float best = float.MaxValue;
-            foreach (int n in neighbors[tile])
-                if (other(n))
-                {
-                    var normal = centers[tile] - centers[n];
-                    best = Math.Min(best, Vector3.Dot(point, normal) / normal.magnitude);
-                }
-            return best == float.MaxValue ? best : best * CircumferenceCells / (2 * Mathf.PI);
+            for (int i = 0; i < unitNormals.Length; i++)
+                best = Math.Min(best, Vector3.Dot(point, unitNormals[i]));
+            return best * CircumferenceCells / (2 * Mathf.PI);
         }
         public int TileAtCell(float x, float z)
         {
