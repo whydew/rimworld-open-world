@@ -14,7 +14,7 @@ powershell -ExecutionPolicy Bypass -File Tools/selftest.ps1 -Mode expedition -Ou
 powershell -ExecutionPolicy Bypass -File Tools/selftest.ps1 -Mode expedition -OutDir "$root/after" -CompareTo "$root/before"
 ```
 
-The runner uses a separate save directory and launches the game visibly. It uses the installed game by default. Supply `-GameDir` for a separate RimWorld installation containing the build under test. The runner records the SHA-256 of the deployed OpenWorld DLL in `build.sha256`. Each run produces `expedition/Player-expedition-550.log` and a clean run produces `expedition.csv`. To compare existing logs, run the following command.
+The runner uses a separate save directory and launches the game visibly. `-Hidden` runs the same route without a window. Use it for GC and memory checks only, never for benchmark comparisons. It uses the installed game by default. Supply `-GameDir` for a separate RimWorld installation containing the build under test. The runner records the SHA-256 of the deployed OpenWorld DLL in `build.sha256`. Each run produces `expedition/Player-expedition-550.log` and a clean run produces `expedition.csv`. To compare existing logs, run the following command.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File Tools/compare-expedition.ps1 -Before "$root/before" -After "$root/after"

@@ -6,7 +6,8 @@
 #   powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode gen -Perf
 #
 # Modes: baseline (vanilla map with shared FPS, TPS, memory and save/load probe),
-#        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md),
+#        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md;
+#                    -Hidden runs it without a window, for GC and memory checks only),
 #        autosave (replay an Open World save with -FixtureSave <path.rws> in isolated data),
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
@@ -47,6 +48,7 @@ param(
     [string]$Seed = "openworld",
     [string]$GameDir = "C:\Program Files (x86)\Steam\steamapps\common\RimWorld",
     [switch]$Visible,
+    [switch]$Hidden,
     [switch]$NormalProbe,
     [string]$FixtureSave,
     [switch]$CoreOnly,
@@ -236,7 +238,7 @@ try {
             if ($env:OW_EXTRA_ARGS) { $gameArgs += $env:OW_EXTRA_ARGS -split ' ' }
 
             $started = Get-Date
-            $proc = Start-Process -FilePath $exe -ArgumentList $gameArgs -PassThru -WindowStyle $(if ($Visible -or $nextMode -eq "expedition") { "Normal" } else { "Hidden" })
+            $proc = Start-Process -FilePath $exe -ArgumentList $gameArgs -PassThru -WindowStyle $(if ($Visible -or ($nextMode -eq "expedition" -and -not $Hidden)) { "Normal" } else { "Hidden" })
             Write-Output "[OWTEST] launched mode=$nextMode pid=$($proc.Id)"
             $running.Add(@{
                 Mode      = $nextMode
