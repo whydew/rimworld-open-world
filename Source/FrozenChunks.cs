@@ -22,7 +22,7 @@ namespace OpenWorld
     [StaticConstructorOnStartup]
     public static class FrozenChunks
     {
-        public const int CaptureRes = 256;
+        public const int CaptureRes = 512;
         const int MaxCachedTextures = 128;
         const int MaxPooledPixelBuffers = 16;
         const int JpgQuality = 75;
