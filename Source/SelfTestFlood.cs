@@ -76,6 +76,20 @@ namespace OpenWorld
             SelfTest.Check(flood != null && flood.Spawned && flood.Map == map && !snapshot.Things.Contains(flood),
                 "flood: unloading the centre chunk leaves the flood on its map, out of the snapshot");
             CheckOwnership("centre chunk unloaded from under the flood");
+
+            // Save and reload mid-rain: the stored chunk and the flood both survive.
+            var stored = StoreHashes();
+            GameDataSaveLoader.SaveGame("OpenWorld_flood_selftest");
+            var oldGame = Current.Game;
+            GameDataSaveLoader.LoadGame("OpenWorld_flood_selftest");
+            yield return () => Current.Game != oldGame && Current.ProgramState == ProgramState.Playing && Find.CurrentMap != null && Find.CurrentMap != map && Find.CurrentMap.GetComponent<Window>().Initialized;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            map = Find.CurrentMap; w = map.GetComponent<Window>();
+            var floods = map.listerThings.ThingsOfDef(ThingDefOf.TorrentialRainFlood);
+            flood = floods.FirstOrDefault();
+            SelfTest.Check(stored.Count > 0 && stored.SequenceEqual(StoreHashes()) && floods.Count == 1 && flood.Position == map.Center,
+                "flood: stored chunk contents and the active flood survive save/load");
+            CheckOwnership("after save/load");
             FloodRestore(w, cx, cz);
 
             // 4. The rain ends: vanilla finds and destroys the flood.
