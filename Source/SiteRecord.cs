@@ -37,7 +37,7 @@ namespace OpenWorld
                     step.def.genStep.Generate(map, step.parms);
             }
             finally { map.info.parent = parent; }
-            Log.Message($"[OWTEST] perf site id={site.ID} steps={string.Join(",", steps.Select(s => s.def.defName))} loot={record.Loot.Count}");
+            Perf.TestLog.Trace($"[OWTEST] perf site id={site.ID} steps={string.Join(",", steps.Select(s => s.def.defName))} loot={record.Loot.Count}");
             return record;
         }
 

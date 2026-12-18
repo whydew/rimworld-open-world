@@ -75,7 +75,7 @@ namespace OpenWorld
                 }
                 finally { workingData.SetValue(null, outer); MapGenerator.mapBeingGenerated = generating; Current.ProgramState = state; Rand.PopState(); }
                 double ms = timer.Elapsed.TotalMilliseconds; total += ms; worst = Math.Max(worst, ms); count++;
-                if (ms > 75) Log.Message($"[OWTEST] perf landmarkStep phase={phase} ms={ms:F1}");
+                if (ms > 75) Perf.TestLog.Trace($"[OWTEST] perf landmarkStep phase={phase} ms={ms:F1}");
             }
             IEnumerable<string> Hook(string phase, Action<TileMutatorWorker, Map> hook)
             {
@@ -165,7 +165,7 @@ namespace OpenWorld
                 if (record != null) ChunkStore.Current.Sites.Add(record);
                 if (landmark == null) yield break;
                 ChunkStore.Current.BuiltLandmarks.Add(tile.tileId); Builds[tile.tileId] = Builds.TryGetValue(tile.tileId, out int builds) ? builds + 1 : 1;
-                Log.Message($"[OWTEST] landmark tile={tile.tileId} name={landmark.name} def={landmark.def.defName} chunk={center.x},{center.z} fresh={fresh.Count} mutators={string.Join(",", mutators.Select(m => m.defName))} hooks={report.Hooks} warnings={report.Warnings} steps={count} worstStepMs={worst:F1} totalMs={total:F1}");
+                Perf.TestLog.Trace($"[OWTEST] landmark tile={tile.tileId} name={landmark.name} def={landmark.def.defName} chunk={center.x},{center.z} fresh={fresh.Count} mutators={string.Join(",", mutators.Select(m => m.defName))} hooks={report.Hooks} warnings={report.Warnings} steps={count} worstStepMs={worst:F1} totalMs={total:F1}");
             }
             finally
             {

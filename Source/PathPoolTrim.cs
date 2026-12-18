@@ -27,7 +27,7 @@ namespace OpenWorld
                 var dequeue = queue.GetType().GetMethod("Dequeue");
                 while (queue.Count > Keep) { ((IDisposable)dequeue.Invoke(queue, null)).Dispose(); trimmed++; }
             }
-            if (trimmed > 0) Log.Message($"[OWTEST] perf pathPoolTrim map={map.uniqueID} entries={trimmed} freedMB={(before - PerfProbe.TrackedNativeBytes()) / 1048576d:F1}");
+            if (trimmed > 0) Perf.TestLog.Trace($"[OWTEST] perf pathPoolTrim map={map.uniqueID} entries={trimmed} freedMB={(before - PerfProbe.TrackedNativeBytes()) / 1048576d:F1}");
         }
     }
 }

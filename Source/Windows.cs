@@ -171,7 +171,7 @@ namespace OpenWorld
                     RecordStep(ref fogMs);
                 }
                 WorldOverlay.Invalidate();
-                Log.Message($"[OWTEST] perf handover chunks={moveChunks.Count} stored={storeSnapshots.Count} ms={total:F1} steps={count} worstStepMs={worst:F1} phases: cap={capMs:F1} unload={unloadMs:F1} fromReg={fromRegMs:F1} restore={restoreMs:F1} path={pathMs:F1} toReg={toRegMs:F1} fog={fogMs:F1}");
+                Perf.TestLog.Trace($"[OWTEST] perf handover chunks={moveChunks.Count} stored={storeSnapshots.Count} ms={total:F1} steps={count} worstStepMs={worst:F1} phases: cap={capMs:F1} unload={unloadMs:F1} fromReg={fromRegMs:F1} restore={restoreMs:F1} path={pathMs:F1} toReg={toRegMs:F1} fog={fogMs:F1}");
             }
             finally
             {
@@ -368,7 +368,7 @@ namespace OpenWorld
             if (w.map.MixedBiomeComp != null) w.map.MixedBiomeComp.biomeGrid = null;
             if (biome != w.map.Biome) w.map.weatherDecider.StartNextWeather();
             WorldOverlay.Invalidate();
-            Log.Message($"[OWTEST] climate map={w.map.uniqueID} tile={old}->{tile} biome={w.map.Biome.defName} outdoorTemp={w.map.mapTemperature.OutdoorTemp:F1}");
+            Perf.TestLog.Trace($"[OWTEST] climate map={w.map.uniqueID} tile={old}->{tile} biome={w.map.Biome.defName} outdoorTemp={w.map.mapTemperature.OutdoorTemp:F1}");
         }
         static IntVec3 Center(IEnumerable<IntVec3> chunks)
         {

@@ -75,7 +75,7 @@ namespace OpenWorld
                 }
                 map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                 double ms = timer.Elapsed.TotalMilliseconds; total += ms; worst = Math.Max(worst, ms); count++;
-                if (ms > 100) Log.Message($"[OWTEST] perf settlementSymbol symbol={element.symbol} ms={ms:F1}");
+                if (ms > 100) Perf.TestLog.Trace($"[OWTEST] perf settlementSymbol symbol={element.symbol} ms={ms:F1}");
                 yield return true;
             }
             if (!stack.Empty) { Log.Error("[OpenWorld] Settlement symbol limit exceeded"); stack.Clear(); }
@@ -86,7 +86,7 @@ namespace OpenWorld
             destination.TraderId = map.mapPawns.AllPawnsSpawned.FirstOrDefault(p => p.Faction == faction &&
                 p.RaceProps.Humanlike && !p.Downed && chunk.Contains(p.Position))?.thingIDNumber ?? -1;
             double finishMs = finish.Elapsed.TotalMilliseconds; total += finishMs; worst = Math.Max(worst, finishMs); count++;
-            Log.Message($"[OWTEST] perf settlement ms={total:F1} chunk=({x},{z}) faction={faction.Name} steps={count} worstStepMs={worst:F1}");
+            Perf.TestLog.Trace($"[OWTEST] perf settlement ms={total:F1} chunk=({x},{z}) faction={faction.Name} steps={count} worstStepMs={worst:F1}");
             yield return true;
         }
         public static void Defend(Map map, IntVec3 chunk)
