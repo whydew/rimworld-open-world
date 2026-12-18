@@ -245,10 +245,12 @@ namespace OpenWorld
             }
         }
 
+        // Player pawns stay on the window. Other pawns leave as in vanilla (to the world), or an exit job
+        // that reaches the wrap edge restarts every tick ("started 10 jobs in one tick").
         [HarmonyPatch(typeof(Pawn), nameof(Pawn.ExitMap))]
         static class ExitPawn
         {
-            static bool Prefix(Pawn __instance) => !Windows.IsWindow(__instance.Map);
+            static bool Prefix(Pawn __instance) => !Windows.IsWindow(__instance.Map) || __instance.Faction != Faction.OfPlayer;
         }
 
         [HarmonyPatch(typeof(FloatMenuOptionProvider_CarryPawnToExit), "GetSingleOptionFor", typeof(Pawn), typeof(FloatMenuContext))]
