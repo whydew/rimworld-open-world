@@ -269,7 +269,7 @@ namespace OpenWorld
         {
             if (Find.TickManager.TicksGame % 30 != 0) return;
             Destinations.Current.DiscoverNearby(); WorldOverlay.Refresh();
-            if (Loading.Busy) return;
+            if (Loading.Busy || GravshipLanding.InProgress) return;
             SiteRecord.Update();
             // Older saves can still contain the former idle start shell. Retire it through the
             // same bounded close steps before scheduling any new window work.

@@ -142,6 +142,8 @@ namespace OpenWorld
                 {
                     Run("store", () =>
                     {
+                        // Ruin layouts scatter rubble under their own walls; loading would wipe it, so the snapshot must not hold it.
+                        Patch_LayoutFilth.WipeBuriedFilth(scratch.map, scratch.SlotRect(c.x, c.z).Cells);
                         var snapshot = ChunkSnapshot.Capture(scratch.map, scratch.SlotRect(c.x, c.z).Cells);
                         ChunkSnapshot.UnloadMany(scratch.map, new[] { snapshot }); ChunkStore.Current.Put(c.x, c.z, snapshot);
                     }); yield return "store";

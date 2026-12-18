@@ -151,9 +151,13 @@ namespace OpenWorld
                     "expedition" => SelfTestScripts.Expedition(),
                     "autosave" => SelfTestScripts.Autosave(),
                     "vehicles" => SelfTestScripts.Vehicles(),
+                    "gravship" => SelfTestScripts.Gravship(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
+            // -ExtraMods compatibility runs: World Domination 2 greets every fresh profile with a pausing changelog popup.
+            if (Current.ProgramState == ProgramState.Playing)
+                foreach (var popup in Find.WindowStack.Windows.Where(w => w.GetType().Name == "Dialog_WD_UpdatePopup").ToList()) popup.Close(false);
             try
             {
                 if (waiting != null)

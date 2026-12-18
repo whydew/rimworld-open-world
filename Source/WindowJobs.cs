@@ -688,6 +688,34 @@ namespace OpenWorld
             }
             found(nearest == null ? new List<IntVec3>() : candidates[nearest]);
         }
+        /// <summary>
+        /// Builds (or reuses) the window holding <paramref name="chunk"/> and reveals an outdoor landing area there,
+        /// synchronously. Returns the window and the revealed cell nearest the chunk centre.
+        /// </summary>
+        public static (Window window, IntVec3 cell) PrepareLanding(IntVec3 chunk)
+        {
+            (Window, IntVec3) result = default;
+            Queue("landing", null, LandingSteps(chunk, (w, c) => result = (w, c)));
+            Loading.Flush();
+            return result;
+        }
+        static IEnumerable<bool> LandingSteps(IntVec3 chunk, Action<Window, IntVec3> found)
+        {
+            var to = All.FirstOrDefault(w => !w.Building && w.Owns(w.ResolveChunk(chunk).x, chunk.z));
+            if (to == null)
+            {
+                foreach (var step in Create(chunk, w => to = w)) yield return step;
+                foreach (var step in Build(to, chunk)) yield return step;
+                if (!Live(to)) yield break;
+                WindowCreation.Publish(to);
+            }
+            var arrival = to.ResolveChunk(chunk);
+            List<IntVec3> cells = null;
+            foreach (var step in ArrivalSteps(to, arrival, 1, f => cells = f)) yield return step;
+            if (cells.Count == 0) cells.Add(ClearArrival(to, arrival));
+            foreach (var step in FogReveal.Steps(to.map, cells)) yield return step;
+            found(to, cells[0]);
+        }
         static IntVec3 ClearArrival(Window w, IntVec3 arrivalChunk)
         {
             var owned = Addresses(w).Where(c => w.Owns(c.x, c.z)).OrderBy(c => Distance(c, arrivalChunk)).First();

@@ -940,6 +940,9 @@ namespace OpenWorld
         {
             // M0 tests deliberately create/recycle their own synthetic terrain and seam fixtures.
             if (SelfTest.Enabled && SelfTest.Mode == "seam") return;
+            // The open world is the planet surface. A scenario that starts elsewhere (Odyssey's gravship starts at an
+            // orbital relay) keeps its own map; a gravship landing on the surface enters the open world.
+            if (Find.GameInitData.startingTile.Layer != Find.WorldGrid.Surface) return;
             Find.GameInitData.mapSize = Window.RingSlots * GlobalGrid.ChunkSize;
             Find.GameInitData.mapGeneratorDef = DefDatabase<MapGeneratorDef>.GetNamed("OpenWorld_Start");
         }
@@ -972,7 +975,12 @@ namespace OpenWorld
         public static void Postfix(IntVec3 loc, Map map)
         {
             if (map.generatorDef?.defName != "OpenWorld_Start") return;
-            foreach (var c in CellRect.CenteredOn(loc, 12).ClipInsideMap(map))
+            WipeBuriedFilth(map, CellRect.CenteredOn(loc, 12).ClipInsideMap(map));
+        }
+        /// <summary>Destroys filth that a building on the same cell would wipe when the cell is next spawned or loaded.</summary>
+        public static void WipeBuriedFilth(Map map, IEnumerable<IntVec3> cells)
+        {
+            foreach (var c in cells)
             {
                 var things = c.GetThingList(map);
                 foreach (var filth in things.OfType<Filth>().ToList())
