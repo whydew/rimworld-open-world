@@ -1157,6 +1157,41 @@ namespace OpenWorld
                 netBattery.SetStoredEnergyPct(0); lamp.PowerOn = true;
                 SelfTest.Check(netBattery.PowerNet != null && netBattery.PowerNet == solar.PowerNet && netBattery.PowerNet == lamp.PowerNet,
                     "catchup: solar, empty battery and lamp share a closed net");
+                (Thing meat, CompRottable rot, CompPowerTrader power) Freezer(int dx, int chargedBatteries)
+                {
+                    var roomCenter = center + new IntVec3(dx, 0, 17);
+                    var roomRect = CellRect.CenteredOn(roomCenter, 2);
+                    ClearFixture(map, new CellRect(roomRect.minX, roomRect.minZ, 5, 9));
+                    var coolerCell = roomCenter + IntVec3.North * 2;
+                    var cooler = ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed("Cooler"));
+                    cooler.SetFaction(Faction.OfPlayer);
+                    GenSpawn.Spawn(cooler, coolerCell, map, Rot4.North);
+                    BuildWalls(map, roomRect, true);
+                    cooler.TryGetComp<CompTempControl>().TargetTemperature = -20;
+                    var power = cooler.TryGetComp<CompPowerTrader>();
+                    int batteries = Math.Max(1, chargedBatteries);
+                    var bank = new List<CompPowerBattery>();
+                    for (int i = 0; i < batteries; i++)
+                    {
+                        int bx = dx + i - 1;
+                        Spawn("PowerConduit", bx, 20).SetFaction(Faction.OfPlayer);
+                        var storedPower = Spawn("Battery", bx, 22).TryGetComp<CompPowerBattery>();
+                        storedPower.parent.SetFaction(Faction.OfPlayer);
+                        storedPower.SetStoredEnergyPct(chargedBatteries > 0 ? 1 : 0);
+                        bank.Add(storedPower);
+                    }
+                    map.powerNetManager.UpdatePowerNetsAndConnections_First();
+                    power.PowerOn = true;
+                    SelfTest.Check(power.PowerNet != null && bank.All(b => b.PowerNet == power.PowerNet),
+                        $"catchup: freezer shares a closed net with its {batteries} batteries");
+                    var food = Spawn("Meat_Cow", dx, 17);
+                    food.stackCount = 13;
+                    var foodRot = food.TryGetComp<CompRottable>();
+                    foodRot.RotProgress = foodRot.PropsRot.TicksToRotStart - 1;
+                    return (food, foodRot, power);
+                }
+                var freezer = Freezer(0, 4);
+                var depletedFreezer = Freezer(10, 0);
                 Pawn PlayerAnimal(int dx)
                 {
                     var pen = CellRect.CenteredOn(center + new IntVec3(dx, 0, 0), 2);
@@ -1262,6 +1297,11 @@ namespace OpenWorld
                 SelfTest.Check(crops.Append(roofed).All(p => p.Age == 2000 + elapsed), "catchup: plant ages advanced by elapsed");
                 SelfTest.Check(rotFactor > 0 ? meat.Destroyed : rot.RotProgress == rot0,
                     $"catchup: meat {(rotFactor > 0 ? "rotted away" : "rot progress stayed frozen")} meanRotRate={rotFactor:F4}");
+                SelfTest.Check(freezer.power.PowerOn && freezer.meat.Spawned && freezer.rot.Stage == RotStage.Fresh
+                    && freezer.rot.RotProgress == rot0 && freezer.meat.Position.GetRoom(map)?.Temperature <= -20,
+                    "catchup: powered freezer stays cold and stored meat stays fresh");
+                SelfTest.Check(!depletedFreezer.power.PowerOn && (rotFactor > 0 ? depletedFreezer.meat.Destroyed : depletedFreezer.rot.RotProgress == rot0),
+                    "catchup: a freezer without enough energy follows ambient spoilage");
                 float rate = SteadyEnvironmentEffects.FinalDeteriorationRate(wood) / Mathf.Lerp(1f, 5f, map.weatherManager.RainRate) * Mathf.Lerp(1f, 5f, meanRain);
                 int expectedHp = hp0 - Mathf.FloorToInt(rate * elapsed / 60000f);
                 SelfTest.Check(!wood.Destroyed && Math.Abs(wood.HitPoints - expectedHp) <= 1, $"catchup: wood HP={wood.HitPoints} expected={expectedHp} rate={rate:F3}");
@@ -1285,6 +1325,11 @@ namespace OpenWorld
                 float severity = hungryAnimal.health.hediffSet.GetFirstHediffOfDef(HediffDefOf.Malnutrition)?.Severity ?? 0;
                 SelfTest.Check(expectedSeverity >= HediffDefOf.Malnutrition.lethalSeverity ? hungryAnimal.Dead : !hungryAnimal.Dead && Math.Abs(severity - expectedSeverity) < .02f,
                     $"catchup: starving animal dead={hungryAnimal.Dead} severity={severity:F4} expected={expectedSeverity:F4}");
+                var returnReport = AwayEvents.Last;
+                SelfTest.Check(returnReport != null && returnReport.X == stored.X && returnReport.Z == stored.Z
+                    && returnReport.Raids == 0 && returnReport.Deteriorated > 0
+                    && returnReport.AnimalDeaths == (hungryAnimal.Dead ? 1 : 0) && returnReport.FoodSpoiled == (rotFactor > 0 ? 33 : 0),
+                    "catchup: return report records deterioration, animal deaths and only spoiled food");
                 var newPlants = regrowthRect.Cells.Select(c => c.GetPlant(map)).Where(p => p != null).ToList();
                 float densityChance = map.wildPlantSpawner.CachedChanceFromDensity;
                 float spawnChance = Mathf.Clamp01(densityChance) * Mathf.Clamp01(10000f / (map.Biome.wildPlantRegrowDays * 60000f));

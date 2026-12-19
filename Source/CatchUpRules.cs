@@ -81,32 +81,50 @@ namespace OpenWorld
             return spawned;
         }
 
-        static void ApplyPower(Map map, ChunkSnapshot snapshot, HashSet<IntVec3> cells, int elapsed, float meanSun)
+        static List<Building_Cooler> ApplyPower(Map map, ChunkSnapshot snapshot, HashSet<IntVec3> cells, int elapsed, float meanSun)
         {
             map.powerNetManager.UpdatePowerNetsAndConnections_First();
             var batteries = snapshot.Things.Where(t => t.Spawned && t.Map == map).Select(t => t.TryGetComp<CompPowerBattery>()).Where(b => b != null).ToList();
+            var coolers = snapshot.Things.OfType<Building_Cooler>().Where(c => c.Spawned && c.Map == map)
+                .Where(c => snapshot.PoweredCoolers?.Contains(c.thingIDNumber) ?? true)
+                .Select(c => c.GetComp<CompPowerTrader>()).Where(c => c.PowerNet != null).ToLookup(c => c.PowerNet);
+            List<Building_Cooler> poweredCoolers = null;
             var balanced = new HashSet<CompPowerBattery>();
+            float duration = CompPower.WattsToWattDaysPerTick * elapsed;
             float loss = 5f * CompPower.WattsToWattDaysPerTick * elapsed;
-            foreach (var net in batteries.Select(b => b.PowerNet).Where(n => n != null).Distinct())
+            foreach (var net in batteries.Select(b => b.PowerNet).Where(n => n != null).Concat(coolers.Select(g => g.Key)).Distinct())
             {
                 if (!net.transmitters.Concat(net.connectors).Concat(net.powerComps).Concat(net.batteryComps).All(c => cells.Contains(c.parent.Position))) continue;
+                bool CanRun(CompPowerTrader comp) => FlickUtility.WantsToBeOn(comp.parent) && !comp.parent.IsBrokenDown()
+                    && (comp.parent.TryGetComp<CompAutoPowered>()?.WantsToBeOn ?? true)
+                    && !(comp.parent.TryGetComp<CompStunnable>()?.StunHandler.Stunned ?? false);
                 float watts = 0;
+                bool intermittentGeneration = false;
                 foreach (var comp in net.powerComps)
                 {
-                    if (!FlickUtility.WantsToBeOn(comp.parent) || comp.parent.IsBrokenDown() || !(comp.parent.TryGetComp<CompAutoPowered>()?.WantsToBeOn ?? true)) continue;
+                    if (!CanRun(comp)) continue;
                     float output = comp.PowerOutput;
                     if (comp is CompPowerPlantSolar solar)
+                    {
                         output = -solar.Props.PowerConsumption * meanSun * solar.parent.OccupiedRect().Count(c => !c.Roofed(map)) / solar.parent.OccupiedRect().Area;
+                        intermittentGeneration |= output > 0 && net.batteryComps.Count == 0;
+                    }
+                    else if (comp.parent is Building_Cooler)
+                    {
+                        if (!coolers[net].Contains(comp)) continue;
+                        output = -comp.Props.PowerConsumption;
+                    }
                     else if (output > 0 && !comp.PowerOn) continue;
                     var fuel = comp.parent.TryGetComp<CompRefuelable>();
                     if (output > 0 && fuel != null)
                     {
                         float burn = fuel.Props.fuelConsumptionRate * elapsed / 60000f;
                         output *= burn > 0 ? Mathf.Clamp01(fuel.Fuel / burn) : fuel.HasFuel ? 1 : 0;
+                        intermittentGeneration |= output > 0 && fuel.Fuel < burn;
                     }
                     watts += output;
                 }
-                float energy = watts * CompPower.WattsToWattDaysPerTick * elapsed;
+                float energy = watts * duration;
                 var ordered = net.batteryComps.OrderBy(b => b.parent.thingIDNumber).ToList();
                 foreach (var battery in ordered)
                 {
@@ -124,20 +142,29 @@ namespace OpenWorld
                     else
                     {
                         battery.DrawPower(Math.Min(battery.StoredEnergy, loss));
+                        if (battery.parent.IsBrokenDown() || battery.StunnedByEMP) continue;
                         float amount = Math.Min(-energy, battery.StoredEnergy);
                         battery.DrawPower(amount); energy += amount;
                     }
                 }
                 if (energy < 0)
-                    foreach (var comp in net.powerComps.Where(c => c.PowerOutput < 0)) comp.PowerOn = false;
+                    foreach (var comp in net.powerComps.Where(c => c.PowerOutput < 0 || c.parent is Building_Cooler)) comp.PowerOn = false;
+                else if (!intermittentGeneration && !map.gameConditionManager.ElectricityDisabled(map))
+                    foreach (var cooler in coolers[net].Where(CanRun))
+                    {
+                        cooler.PowerOn = true;
+                        (poweredCoolers ??= new List<Building_Cooler>()).Add((Building_Cooler)cooler.parent);
+                    }
             }
             foreach (var battery in batteries.Where(b => !balanced.Contains(b))) battery.DrawPower(Math.Min(battery.StoredEnergy, loss));
+            return poweredCoolers;
         }
 
-        static void FeedAnimals(Map map, ChunkSnapshot snapshot, int elapsed)
+        static int FeedAnimals(Map map, ChunkSnapshot snapshot, int elapsed)
         {
             var animals = snapshot.Things.OfType<Pawn>().Where(p => p.Spawned && !p.Dead && p.Map == map && p.RaceProps.Animal && p.Faction == Faction.OfPlayer && p.needs?.food != null).OrderBy(p => p.thingIDNumber).ToList();
-            if (animals.Count == 0) return;
+            if (animals.Count == 0) return 0;
+            int deaths = 0;
             var things = snapshot.Cells.SelectMany(c => c.GetThingList(map)).Distinct().OrderBy(t => t.thingIDNumber).ToList();
             foreach (var pawn in animals)
             {
@@ -166,9 +193,11 @@ namespace OpenWorld
                 {
                     float severity = starvingTicks / 150f * .0011325f * Mathf.Lerp(.8f, 1.2f, Rand.ValueSeeded(pawn.thingIDNumber ^ 0x26EF7A));
                     HealthUtility.AdjustSeverity(pawn, HediffDefOf.Malnutrition, severity);
-                    food.lastNonStarvingTick = Find.TickManager.TicksGame - Mathf.CeilToInt(starvingTicks);
+                    if (pawn.Dead) deaths++;
+                    else food.lastNonStarvingTick = Find.TickManager.TicksGame - Mathf.CeilToInt(starvingTicks);
                 }
             }
+            return deaths;
         }
     }
 }

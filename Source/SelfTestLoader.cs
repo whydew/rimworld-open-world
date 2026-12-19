@@ -64,6 +64,9 @@ namespace OpenWorld
                 if (!SelfTest.Check(Windows.All.Count == 2, "loader: colonists beyond link distance create two windows")) yield break;
                 var remote = Windows.All.Single(w => w != main);
                 SelfTest.Check(remote.Fixed && remote.Slots == 3 && remote.Recycles == 0 && remote.map.Size == new IntVec3(150, 1, 150) && remote.Group.Count == 0 && remote.Owns(home.x, home.z) && loader.Map == remote.map && remote.map.Parent.def.defName == "OpenWorld_Window", "loader: new groupless window owns loader chunk");
+                WorldMapUi.Current.Refresh(true);
+                SelfTest.Check(WorldMapUi.Current.Base?.State == WorldBase.SimulationState.Loader
+                    && WorldMapUi.Current.Base.Loaded == remote, "loader: world base marker shows loader-backed simulation");
                 SelfTest.Check(main.Recycles > 0, "loader: colonist window recycled east"); LoaderInvariant("split");
                 // A warm sealed room makes the ticking check independent of the world's season.
                 var meatCell = remote.SlotRect(home.x, home.z).CenterCell + new IntVec3(-5, 0, 5);

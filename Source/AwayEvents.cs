@@ -14,14 +14,17 @@ namespace OpenWorld
         public static float BuildingHitChance = .5f, DamageMultiplier = 1f, ItemStealChance = .5f;
         public sealed class Report : IExposable
         {
-            public int X, Z, Days, BuildingsDamaged, BuildingsDestroyed, StacksStolen, ItemsStolen, MapId;
-            public IntVec3 Cell;
-            public Map Map => Find.Maps.FirstOrDefault(m => m.uniqueID == MapId);
+            public int X, Z, Days, BuildingsDamaged, BuildingsDestroyed, StacksStolen, ItemsStolen;
+            public int Raids, Deteriorated, AnimalDeaths, FoodSpoiled;
             public void ExposeData()
             {
-                Scribe_Values.Look(ref X, "x"); Scribe_Values.Look(ref Z, "z"); Scribe_Values.Look(ref Days, "days"); Scribe_Values.Look(ref MapId, "map");
+                Scribe_Values.Look(ref X, "x"); Scribe_Values.Look(ref Z, "z"); Scribe_Values.Look(ref Days, "days");
                 Scribe_Values.Look(ref BuildingsDamaged, "damaged"); Scribe_Values.Look(ref BuildingsDestroyed, "destroyed");
-                Scribe_Values.Look(ref StacksStolen, "stacks"); Scribe_Values.Look(ref ItemsStolen, "items"); Scribe_Values.Look(ref Cell, "cell");
+                Scribe_Values.Look(ref StacksStolen, "stacks"); Scribe_Values.Look(ref ItemsStolen, "items");
+                Scribe_Values.Look(ref Raids, "raids", 1);
+                Scribe_Values.Look(ref Deteriorated, "deteriorated");
+                Scribe_Values.Look(ref AnimalDeaths, "animalDeaths");
+                Scribe_Values.Look(ref FoodSpoiled, "foodSpoiled");
             }
         }
         // Saved: a raid already applied must still be reported after a load.
@@ -37,16 +40,34 @@ namespace OpenWorld
             return hp;
         }
 
-        public static void Resolve(Map map, ChunkSnapshot snapshot, int elapsed)
+        public static void Resolve(Map map, ChunkSnapshot snapshot, int elapsed) =>
+            Resolve(map, snapshot, elapsed, 0, 0, 0);
+
+        internal static bool Resolve(Map map, ChunkSnapshot snapshot, int elapsed, int deteriorated, int animalDeaths, int foodSpoiled)
         {
-            if (!Enabled || elapsed < 60000) return;
+            var report = new Report
+            {
+                X = snapshot.X, Z = snapshot.Z, Days = elapsed / 60000,
+                Deteriorated = deteriorated, AnimalDeaths = animalDeaths, FoodSpoiled = foodSpoiled
+            };
+            ResolveRaid(map, snapshot, report);
+            if (report.Raids + deteriorated + animalDeaths + foodSpoiled > 0)
+            {
+                Pending.Add(report);
+                Last = report;
+            }
+            return report.BuildingsDamaged + report.BuildingsDestroyed + report.StacksStolen > 0;
+        }
+
+        static void ResolveRaid(Map map, ChunkSnapshot snapshot, Report report)
+        {
+            if (!Enabled || report.Days == 0) return;
             var things = snapshot.Things.Where(t => t.Spawned && t.Map == map).ToList();
             var buildings = things.OfType<Building>().Where(t => t.Faction == Faction.OfPlayer).ToList();
             if (buildings.Count == 0) return;
             var timer = Stopwatch.StartNew();
-            int days = elapsed / 60000;
+            int days = report.Days;
             float chance = RaidChance(ChancePerDay, days), roll;
-            var report = new Report { X = snapshot.X, Z = snapshot.Z, Days = days, Cell = buildings[0].Position, MapId = map.uniqueID };
             bool raided, popped = false;
             Rand.PushState(Gen.HashCombineInt(Gen.HashCombineInt(snapshot.X, snapshot.Z), snapshot.UnloadTick));
             try
@@ -75,7 +96,7 @@ namespace OpenWorld
                         report.StacksStolen++; report.ItemsStolen += thing.stackCount;
                         thing.Destroy(DestroyMode.Vanish);
                     }
-                    Pending.Add(report); Last = report;
+                    report.Raids = 1;
                 }
             }
             finally { if (!popped) Rand.PopState(); }
@@ -85,10 +106,26 @@ namespace OpenWorld
         public static void Flush()
         {
             if (Pending.Count == 0) return;
-            string text = $"While you were away, raiders hit {Pending.Count} outpost(s):\n" + string.Join("\n", Pending.Select(r =>
-                $"Chunk ({r.X},{r.Z}), {r.Days} days: {r.BuildingsDamaged} buildings damaged, {r.BuildingsDestroyed} destroyed; {r.ItemsStolen} items stolen in {r.StacksStolen} stacks."));
-            var targets = new LookTargets(Pending.Where(r => r.Map != null).Select(r => new TargetInfo(r.Cell, r.Map)));
-            Find.LetterStack.ReceiveLetter("Raided while away", text, LetterDefOf.NegativeEvent, targets);
+            string text = "Changes while your chunks were stored\n\n" +
+                $"Things deteriorated: {Pending.Sum(r => r.Deteriorated)}\n" +
+                $"Colony animals lost: {Pending.Sum(r => r.AnimalDeaths)}\n" +
+                $"Food units spoiled: {Pending.Sum(r => r.FoodSpoiled)}\n" +
+                $"Raids: {Pending.Sum(r => r.Raids)}\n" +
+                $"Buildings damaged: {Pending.Sum(r => r.BuildingsDamaged)}\n" +
+                $"Buildings destroyed: {Pending.Sum(r => r.BuildingsDestroyed)}\n" +
+                $"Items stolen: {Pending.Sum(r => r.ItemsStolen)} in {Pending.Sum(r => r.StacksStolen)} stacks";
+            var windows = Windows.All;
+            var cells = new List<TargetInfo>();
+            foreach (var report in Pending)
+                foreach (var window in windows)
+                {
+                    var chunk = window.ResolveChunk(new IntVec3(report.X, 0, report.Z));
+                    if (!window.Owns(chunk.x, chunk.z)) continue;
+                    cells.Add(new TargetInfo(window.SlotRect(chunk.x, chunk.z).CenterCell, window.map));
+                    break;
+                }
+            var targets = new LookTargets(cells);
+            Find.LetterStack.ReceiveLetter("Return report", text, LetterDefOf.NegativeEvent, targets);
             Pending.Clear();
         }
     }
@@ -101,9 +138,10 @@ namespace OpenWorld
             Scribe_Collections.Look(ref AwayEvents.Pending, "awayReports", LookMode.Deep);
             AwayEvents.Pending ??= new List<AwayEvents.Report>();
         }
-        public override void GameComponentTick()
+        public override void GameComponentUpdate()
         {
-            if (Find.TickManager.TicksGame % 30 == 0) AwayEvents.Flush();
+            if (AwayEvents.Pending.Count > 0 && Current.ProgramState == ProgramState.Playing
+                && !LongEventHandler.AnyEventNowOrWaiting && !Loading.Busy) AwayEvents.Flush();
         }
     }
 }
