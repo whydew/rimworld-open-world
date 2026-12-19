@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LanguageData>
-  <!-- First-game letter. {0}: window width in cells. {1}: distance in chunks at which a colonist splits off. -->
+  <!-- First-game letter. {0}: window width in cells. {1}: minimum gap in chunks for a possible split. -->
   <OpenWorld_FirstGameLetterLabel>Welcome to Open World</OpenWorld_FirstGameLetterLabel>
-  <OpenWorld_FirstGameLetterText>This planet is one continuous world. Your colonists live in a window of {0}x{0} cells that keeps loading around them in the direction they walk.\n\nKeep a group together. A window can only stretch so far: if one colonist walks too far from the others, you see the message "Too far apart: the window can't stretch further". A colonist {1} or more chunks from the rest splits off into a new window after a few seconds.\n\nFast travel is off by default. Turn it on with Enable fast travel in Options > Mod settings > Open World.</OpenWorld_FirstGameLetterText>
+  <OpenWorld_FirstGameLetterText>This planet is one continuous world. Your colonists live in a window of {0}x{0} cells that keeps loading around them in the direction they walk.\n\nKeep a group together. A window can only stretch so far: if one colonist walks too far from the others, you see the message "Too far apart: the window can't stretch further". A gap of {1} or more chunks can split your group into separate windows after a few seconds. Exact positions matter near chunk borders. Colonists or chunk loaders in between can keep the group connected.\n\nFast travel is off by default. Turn it on with Enable fast travel in Options > Mod settings > Open World.</OpenWorld_FirstGameLetterText>
 </LanguageData>
