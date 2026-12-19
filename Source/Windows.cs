@@ -169,7 +169,7 @@ namespace OpenWorld
                     RecordStep(ref fogMs);
                 }
                 WorldOverlay.Invalidate();
-                Log.Message($"[OWTEST] perf handover chunks={moveChunks.Count} stored={storeSnapshots.Count} ms={total:F1} steps={count} worstStepMs={worst:F1} phases: cap={capMs:F1} unload={unloadMs:F1} fromReg={fromRegMs:F1} restore={restoreMs:F1} path={pathMs:F1} toReg={toRegMs:F1} fog={fogMs:F1}");
+                Perf.TestLog.Trace($"[OWTEST] perf handover chunks={moveChunks.Count} stored={storeSnapshots.Count} ms={total:F1} steps={count} worstStepMs={worst:F1} phases: cap={capMs:F1} unload={unloadMs:F1} fromReg={fromRegMs:F1} restore={restoreMs:F1} path={pathMs:F1} toReg={toRegMs:F1} fog={fogMs:F1}");
             }
             finally
             {
@@ -347,6 +347,9 @@ namespace OpenWorld
         {
             foreach (var w in Find.Maps.Select(m => m.GetComponent<Window>()).Where(w => w.Initialized)) FollowTile(w);
         }
+        // Vanilla calls this once, at the end of Game.InitNewGame; a loaded game gets LoadedGame instead.
+        public override void StartedNewGame() => Find.LetterStack.ReceiveLetter("OpenWorld_FirstGameLetterLabel".Translate(),
+            "OpenWorld_FirstGameLetterText".Translate(Window.RingSlots * GlobalGrid.ChunkSize, LinkDistance + 1), LetterDefOf.PositiveEvent);
         static readonly AccessTools.FieldRef<MapPlantGrowthRateCalculator, bool> growthDirty =
             AccessTools.FieldRefAccess<MapPlantGrowthRateCalculator, bool>("dirty");
         public static void FollowTile(Window w)
@@ -366,7 +369,7 @@ namespace OpenWorld
             if (w.map.MixedBiomeComp != null) w.map.MixedBiomeComp.biomeGrid = null;
             if (biome != w.map.Biome) w.map.weatherDecider.StartNextWeather();
             WorldOverlay.Invalidate();
-            Log.Message($"[OWTEST] climate map={w.map.uniqueID} tile={old}->{tile} biome={w.map.Biome.defName} outdoorTemp={w.map.mapTemperature.OutdoorTemp:F1}");
+            Perf.TestLog.Trace($"[OWTEST] climate map={w.map.uniqueID} tile={old}->{tile} biome={w.map.Biome.defName} outdoorTemp={w.map.mapTemperature.OutdoorTemp:F1}");
         }
         static IntVec3 Center(IEnumerable<IntVec3> chunks)
         {

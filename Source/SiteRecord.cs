@@ -42,7 +42,7 @@ namespace OpenWorld
             if (site is Site withParts)
                 foreach (var part in withParts.parts)
                     if (part.relicWasSpawned && part.relicThing != null) record.Loot.Add(part.relicThing.thingIDNumber);
-            Log.Message($"[OWTEST] perf site id={site.ID} steps={string.Join(",", steps.Select(s => s.def.defName))} loot={record.Loot.Count}");
+            Perf.TestLog.Trace($"[OWTEST] perf site id={site.ID} steps={string.Join(",", steps.Select(s => s.def.defName))} loot={record.Loot.Count}");
             return record;
         }
 
@@ -143,11 +143,71 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             var w = Find.CurrentMap.GetComponent<Window>();
             var pawn = w.map.mapPawns.FreeColonistsSpawned.First();
-            var quest = QuestUtility.GenerateQuestAndMakeAvailable(DefDatabase<QuestScriptDef>.GetNamed("OpportunitySite_ItemStash"), 200f);
+            // Explore the nearest vanilla-valid free site tile by walking the window over it and back.
+            var home = w.map.Tile; var free = Landmarks.SiteAreaFree(); var next = new List<PlanetTile>();
+            var seen = new HashSet<PlanetTile> { home }; var ring = new List<PlanetTile> { home }; var explored = new List<PlanetTile>(); int distance = 0;
+            var workTiles = RimWorld.QuestGen.QuestNode_Root_WorkSite.PotentialSiteTiles(home);
+            while (explored.Count == 0 && ++distance <= 30)
+            {
+                ring = ring.SelectMany(t => { Find.WorldGrid.GetTileNeighbors(t, next); return next.ToList(); }).Where(seen.Add).ToList();
+                explored = ring.Where(t => !Find.WorldObjects.AnyWorldObjectAt(t) && !Find.World.Impassable(t) &&
+                    TileFinder.IsValidTileForNewSettlement(t) && free(t) && workTiles.Contains(t)).Take(1).ToList();
+            }
+            if (!SelfTest.Check(explored.Count == 1, $"site: free tile {distance} tiles from home")) yield break;
+            var target = explored[0];
+            bool before = TileFinder.TryFindNewSiteTile(out var control, home, 1, distance + 3, selectLandmarkChance: 0f, validator: t => t == target);
+            SelfTest.Check(before && control == target,
+                $"site: finders accept tile {target} before it is explored (found={before})");
+            Quest Offer(PlanetTile tile, bool delayed = false)
+            {
+                var offer = Quest.MakeRaw();
+                offer.root = DefDatabase<QuestScriptDef>.GetNamed("OpportunitySite_ItemStash");
+                offer.AddPart(new QuestPart_SpawnWorldObject
+                {
+                    worldObject = SiteMaker.MakeSite(DefDatabase<SitePartDef>.GetNamed("ItemStash"), tile, null, true, 200f),
+                    inSignal = delayed ? $"Quest{offer.id}.Later" : offer.InitiateSignal
+                });
+                Find.QuestManager.Add(offer);
+                return offer;
+            }
+            var restricted = Offer(control);
+            int restrictedId = restricted.id;
+            var homeChunk = Windows.Chunk(w, pawn);
+            yield return () => !Loading.Busy;
+            Windows.Relocate(w, Destinations.Address(target));
+            yield return () => !Loading.Busy;
+            Windows.Relocate(pawn.Map.GetComponent<Window>(), homeChunk);
+            yield return () => !Loading.Busy;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            w = pawn.Map.GetComponent<Window>();
+            SelfTest.Check(!Landmarks.SiteAreaFree()(target), $"site: explored tile {target} is no longer free");
+            bool found = TileFinder.TryFindNewSiteTile(out var probe, home, 1, distance + 3, selectLandmarkChance: 0f, validator: t => t == target);
+            SelfTest.Check(!found, $"site: finder rejects the explored tile (found={found} tile={probe})");
+            SelfTest.Check(!RimWorld.QuestGen.QuestNode_Root_WorkSite.PotentialSiteTiles(home).Contains(target), "site: work site candidates skip the explored tile");
+            // A second quest takes the same fresh tile between acceptance and a delayed signal.
+            if (!SelfTest.Check(TileFinder.TryFindNewSiteTile(out var available, home, 1, distance + 6,
+                selectLandmarkChance: 0f), "site: found a free control tile")) yield break;
+            var delayed = Offer(available, true);
+            delayed.Accept(pawn);
+            var success = Offer(available);
+            success.Accept(pawn);
+            var occupant = success.GetFirstPartOfType<QuestPart_SpawnWorldObject>().worldObject;
+            SelfTest.Check(occupant.Spawned && occupant.Tile == available, "site: valid offer spawns on the original tile");
+            var later = delayed.GetFirstPartOfType<QuestPart_SpawnWorldObject>();
+            delayed.Notify_SignalReceived(new Signal(later.inSignal));
+            SelfTest.Check(delayed.Historical && !later.worldObject.Spawned && later.worldObject.Tile == available &&
+                occupant.Spawned, "site: occupied delayed spawn ends without vanilla relocation");
+            occupant.Destroy();
+            success.End(QuestEndOutcome.Unknown, sendLetter: false);
+            var slate = new RimWorld.QuestGen.Slate();
+            slate.Set("points", 200f); slate.Set("map", w.map); slate.Set("siteDistRange", new IntRange(distance, distance + 3));
+            var quest = QuestUtility.GenerateQuestAndMakeAvailable(DefDatabase<QuestScriptDef>.GetNamed("OpportunitySite_ItemStash"), slate);
             yield return WindowTicks(35);
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             var site = quest.PartsListForReading.OfType<QuestPart_NoWorldObject>().Select(p => p.worldObject).OfType<Site>().First();
             var center = Destinations.Address(site.Tile);
+            SelfTest.Check(Landmarks.Area(site.Tile).All(c => !Landmarks.Generated(c)),
+                $"site: quest site {site.Tile} near explored land has a fresh 5x5 area");
             var loot = site.parts.First(p => p.def.Worker is SitePartWorker_ItemStash).things.First();
             SelfTest.Info($"site: {site.ID} center={center} fresh={Landmarks.Area(site.Tile).Count(c => !Landmarks.Generated(c))} parts={string.Join(",", site.parts.Select(p => p.def.defName))}");
             Windows.Relocate(w, center);
@@ -166,6 +226,12 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             w = Windows.All.Single();
             pawn = w.map.mapPawns.FreeColonistsSpawned.First();
+            restricted = Find.QuestManager.QuestsListForReading.Single(q => q.id == restrictedId);
+            var stale = restricted.GetFirstPartOfType<QuestPart_SpawnWorldObject>().worldObject;
+            restricted.Accept(pawn);
+            SelfTest.Check(restricted.State == QuestState.EndedOfferExpired && !restricted.EverAccepted &&
+                stale.Destroyed && !stale.Spawned && stale.Tile == target,
+                "site: loaded single-tile offer expires when its only candidate is exhausted");
             quest = Find.QuestManager.QuestsListForReading.Single(q => q.id == questId);
             site = Find.WorldObjects.Sites.Single(s => s.ID == id);
             loot = w.map.listerThings.AllThings.Single(t => t.thingIDNumber == rewardId);

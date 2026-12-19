@@ -58,10 +58,16 @@ namespace OpenWorldBaseline
         public static void Update()
         {
             if (finished) return;
-            PerfProbe.OnFrame();
-            if (script == null) script = PerfProbe.Summary("baseline").GetEnumerator();
             try
             {
+                if (script == null)
+                {
+                    var map = Find.CurrentMap;
+                    if (map == null) return;
+                    PlantCensus.Log(map, "vanilla", new (CellRect, Func<IntVec3, int>)[] { (map.BoundsRect(), _ => map.Tile.tileId) });
+                    script = PerfProbe.Summary("baseline").GetEnumerator();
+                }
+                PerfProbe.OnFrame();
                 if (waiting != null)
                 {
                     if (Time.realtimeSinceStartup - waitStart > 2400f)
@@ -105,5 +111,15 @@ namespace OpenWorldBaseline
             Log.Message($"[OWTEST] DONE mode=baseline size={QuickStart.Size} passed={passed} failed={failed} errors={errors}");
             LongEventHandler.ExecuteWhenFinished(() => LongEventHandler.QueueLongEvent(Root.Shutdown, "Shutdown", false, null));
         }
+    }
+}
+
+namespace OpenWorld
+{
+    // PerfProbe (shared source) marks expedition hitches; the vanilla baseline has no expedition.
+    sealed class ExpeditionMetrics
+    {
+        public static ExpeditionMetrics Active => null;
+        public void Mark(string op) { }
     }
 }

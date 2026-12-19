@@ -111,7 +111,7 @@ namespace OpenWorld
             job.Worst = Math.Max(job.Worst, ms); job.WorstNet = Math.Max(job.WorstNet, netMs); job.Total += ms;
             job.GcPauseMs += gcMs;
             if (g2 > 0) { job.Gen2 += g2; job.Gen2PauseMs += gen2Ms; }
-            if (ms > 100) Log.Message($"[OWTEST] perf slowstep op={job.Op} step={job.Count} ms={ms:F1} netMs={netMs:F1} gen2={g2} gen2PauseMs={gen2Ms:F1} gcPauseMs={gcMs:F1}");
+            if (ms > 100) Perf.TestLog.Trace($"[OWTEST] perf slowstep op={job.Op} step={job.Count} ms={ms:F1} netMs={netMs:F1} gen2={g2} gen2PauseMs={gen2Ms:F1} gcPauseMs={gcMs:F1}");
             if (more) job.Count++;
             else
             {
@@ -119,7 +119,7 @@ namespace OpenWorld
                 // Completion callbacks carry self-test hooks; that frame is script work, not a loading hitch.
                 if (SelfTest.Enabled) PerfProbe.ScriptWorkThisFrame();
                 job.Finished?.Invoke(job.Count, job.WorstNet);
-                if (job.Op != "recycle") Log.Message($"[OWTEST] perf {job.Op} ms={job.Total:F1} steps={job.Count} worstStepMs={job.Worst:F1} worstNetMs={job.WorstNet:F1} gen2={job.Gen2} gen2PauseMs={job.Gen2PauseMs:F1} gcPauseMs={job.GcPauseMs:F1}");
+                if (job.Op != "recycle") Perf.TestLog.Trace($"[OWTEST] perf {job.Op} ms={job.Total:F1} steps={job.Count} worstStepMs={job.Worst:F1} worstNetMs={job.WorstNet:F1} gen2={job.Gen2} gen2PauseMs={job.Gen2PauseMs:F1} gcPauseMs={job.GcPauseMs:F1}");
                 if (SelfTest.Enabled)
                 {
                     WindowMeshes.ReportBudget();
@@ -130,7 +130,7 @@ namespace OpenWorld
                     ownSample?.EndCheckOwnership();
                     SelfTest.Check(errors.Length == 0, $"loading: {job.Op} ownership " + (errors.Length == 0 ? "OK" : errors));
                 }
-                Log.Message($"[OWTEST] perf job op={job.Op} steps={job.Count} frames={job.Frames} wallMs={job.Wall.Elapsed.TotalMilliseconds:F1} worstStepMs={job.Worst:F1} worstNetMs={job.WorstNet:F1} gen2={job.Gen2} gen2PauseMs={job.Gen2PauseMs:F1} gcPauseMs={job.GcPauseMs:F1}");
+                Perf.TestLog.Trace($"[OWTEST] perf job op={job.Op} steps={job.Count} frames={job.Frames} wallMs={job.Wall.Elapsed.TotalMilliseconds:F1} worstStepMs={job.Worst:F1} worstNetMs={job.WorstNet:F1} gen2={job.Gen2} gen2PauseMs={job.Gen2PauseMs:F1} gcPauseMs={job.GcPauseMs:F1}");
             }
             return more && job.Steps.Current;
         }

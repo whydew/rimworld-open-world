@@ -88,9 +88,9 @@ Right-click a world tile with no caravan selected to add a named marker or manag
 [list]
 [*][b]New game required:[/b] Replaces standard colony map generation; enable before starting a new colony. Open World can't be added to an existing colony (loading one shows a message and returns to the main menu without changing the save), and removing it from an Open World save isn't supported. New Open World saves use save format 1. Unmarked Open World saves load with a warning and upgrade on the next save. Back up prototype colonies first.
 [*][b]Other mods:[/b] Includes compatibility for [b]Biomes! Caverns[/b] and [b]Perspective Shift[/b] (walking, interactions, and vehicle steering across wrap edges). Mods that cache cell positions, keep per-map caches, or assume a fixed map edge may misbehave or leak memory.
-[*][b]Map-edge events & quests:[/b] Hostile walk-in raids enter from loaded offscreen cells, while visitors and other non-hostile arrivals still use vanilla edge logic. Quest sites only generate into chunks when their 5×5 area is fresh. Ancient complexes and relic hunts work, but leaving a complex's 5×5 area counts as leaving the site, and its sleeping defenders wake one by one rather than as a group.
+[*][b]Map-edge events & quests:[/b] Hostile walk-in raids enter from loaded offscreen cells, while visitors and other non-hostile arrivals still use vanilla edge logic. Quest sites are placed only where their 5×5 area is still unexplored, so a site quest with no such tile in range is not offered. Ancient complexes and relic hunts work, but leaving the 5x5 area of a complex counts as leaving the site.
 [*][b]Partial catch-up:[/b] Away weather is an average (no storms, fires or cold snaps). Only your animals get hungry while away. Pregnancy does not progress.
-[*][b]Settlements:[/b] Destroying a faction base in its chunk does not yet remove it from the world map.
+[*][b]Settlements:[/b] Defeating a hostile base in its chunk removes it from the world map with vanilla's letter and goodwill, but leaves no destroyed-settlement marker or revenge-raid countdown.
 [/list]
 
 [hr][/hr]

@@ -102,6 +102,11 @@ function Read-Expedition([string]$Directory) {
     return $result
 }
 
+if ($Before) {
+    . (Join-Path $PSScriptRoot 'expedition-visibility.ps1')
+    Assert-VisibleExpedition $Before
+    Assert-VisibleExpedition $After
+}
 $current = Read-Expedition $After
 if (!$current.machineClean) {
     $memDetail = if ($current.memoryGateInfo) { $current.memoryGateInfo } else { $current.machineMemory }

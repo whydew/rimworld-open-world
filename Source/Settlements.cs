@@ -2,9 +2,11 @@ using System;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using HarmonyLib;
 using RimWorld;
 using RimWorld.BaseGen;
+using RimWorld.Planet;
 using Verse;
 using Verse.AI.Group;
 
@@ -75,7 +77,7 @@ namespace OpenWorld
                 }
                 map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                 double ms = timer.Elapsed.TotalMilliseconds; total += ms; worst = Math.Max(worst, ms); count++;
-                if (ms > 100) Log.Message($"[OWTEST] perf settlementSymbol symbol={element.symbol} ms={ms:F1}");
+                if (ms > 100) Perf.TestLog.Trace($"[OWTEST] perf settlementSymbol symbol={element.symbol} ms={ms:F1}");
                 yield return true;
             }
             if (!stack.Empty) { Log.Error("[OpenWorld] Settlement symbol limit exceeded"); stack.Clear(); }
@@ -83,10 +85,11 @@ namespace OpenWorld
             settings.landingPadsGenerated = settings.basePart_landingPadsResolved; settings.Clear();
             map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); map.powerNetManager.UpdatePowerNetsAndConnections_First();
             Defend(map, new IntVec3(x, 0, z));
-            destination.TraderId = map.mapPawns.AllPawnsSpawned.FirstOrDefault(p => p.Faction == faction &&
-                p.RaceProps.Humanlike && !p.Downed && chunk.Contains(p.Position))?.thingIDNumber ?? -1;
+            var defenders = map.mapPawns.SpawnedPawnsInFaction(faction).Where(p => p.RaceProps.Humanlike && chunk.Contains(p.Position)).ToList();
+            destination.DefenderIds = defenders.Select(p => p.thingIDNumber).ToList();
+            destination.TraderId = defenders.FirstOrDefault(p => !p.Downed)?.thingIDNumber ?? -1;
             double finishMs = finish.Elapsed.TotalMilliseconds; total += finishMs; worst = Math.Max(worst, finishMs); count++;
-            Log.Message($"[OWTEST] perf settlement ms={total:F1} chunk=({x},{z}) faction={faction.Name} steps={count} worstStepMs={worst:F1}");
+            Perf.TestLog.Trace($"[OWTEST] perf settlement ms={total:F1} chunk=({x},{z}) faction={faction.Name} steps={count} worstStepMs={worst:F1}");
             yield return true;
         }
         public static void Defend(Map map, IntVec3 chunk)
@@ -98,6 +101,74 @@ namespace OpenWorld
                 var pawns = map.mapPawns.AllPawnsSpawned.Where(p => rect.Contains(p.Position) && p.Faction == faction && p.RaceProps.Humanlike && p.GetLord() == null).ToList();
                 if (pawns.Count > 0) LordMaker.MakeNewLord(faction, new LordJob_DefendBase(faction, rect.CenterCell, 25000), map, pawns);
             }
+        }
+        // A defender can chase colonists into another window or be stored when its chunk unloads.
+        // Lords are rebuilt on reload, so use the original pawns' persistent IDs.
+        static bool HasDefenders(Destination d, Window w)
+        {
+            var faction = d.Settlement.Faction;
+            // Pre-roster saves only recorded the trader. Recover the local garrison on first visit.
+            d.DefenderIds ??= w.map.mapPawns.SpawnedPawnsInFaction(faction)
+                .Where(p => p.RaceProps.Humanlike && Windows.Distance(Windows.Chunk(w, p), d.Chunk) <= 1)
+                .Select(p => p.thingIDNumber).Append(d.TraderId).Distinct().ToList();
+            foreach (var window in Windows.All)
+                foreach (var p in window.map.mapPawns.SpawnedPawnsInFaction(faction))
+                    if (d.DefenderIds.Contains(p.thingIDNumber) && (GenHostility.IsActiveThreatToPlayer(p, canBeFogged: true) ||
+                        (!p.Downed && !p.Awake() && !p.IsPrisoner && p.HostileTo(Faction.OfPlayer)))) return true;
+            // Vanilla's active threat check requires a spawned pawn. Stored pawns are frozen.
+            foreach (var snapshot in ChunkStore.Current.Snapshots)
+                foreach (var thing in snapshot.Things)
+                    if (thing is Pawn p && p.Faction == faction && d.DefenderIds.Contains(p.thingIDNumber) &&
+                        !p.Dead && !p.Downed && !p.IsPrisoner && p.MentalStateDef != MentalStateDefOf.PanicFlee) return true;
+            return false;
+        }
+        public static void CheckDefeated(Window w)
+        {
+            if (w.Transferring || w.Pending.Count > 0) return;
+            var colonists = w.map.mapPawns.FreeColonistsSpawned;
+            if (colonists.Count == 0) return;
+            foreach (var d in Destinations.Current.Entries)
+            {
+                var settlement = d.Settlement;
+                if (settlement == null || settlement.Destroyed || d.TraderId < 0 || settlement.Faction == null ||
+                    !settlement.Faction.HostileTo(Faction.OfPlayer)) continue;
+                var chunk = w.ResolveChunk(d.Chunk);
+                if (!w.Owns(chunk.x, chunk.z)) continue;
+                var near = colonists.Where(p => Windows.Distance(Windows.Chunk(w, p), d.Chunk) <= 1).ToList();
+                if (near.Count == 0 || HasDefenders(d, w)) continue;
+                Defeat(settlement, near);
+                return; // the destination list changes
+            }
+        }
+        // Vanilla's outcome without the map swap. A DestroyedSettlement only exists there as the map's parent and
+        // leaves with the map; the ruined base stays in its chunk here, so the settlement is just removed. No
+        // detection-raid countdown either: that comp raids the settlement's map, which doesn't exist.
+        static void Defeat(Settlement settlement, List<Pawn> colonists)
+        {
+            var faction = settlement.Faction;
+            IdeoUtility.Notify_PlayerRaidedSomeone(colonists);
+            var text = new StringBuilder();
+            text.Append("LetterFactionBaseDefeatedNoRaids".Translate(settlement.Label));
+            if (!Find.WorldObjects.Settlements.Any(s => s != settlement && s.Faction == faction))
+            {
+                faction.defeated = true;
+                text.AppendLine(); text.AppendLine();
+                text.Append("LetterFactionBaseDefeated_FactionDestroyed".Translate(faction.Name));
+            }
+            foreach (var other in Find.FactionManager.AllFactions)
+            {
+                if (other.Hidden || other.IsPlayer || other == faction || !other.HostileTo(faction)) continue;
+                var kind = other.PlayerRelationKind;
+                Faction.OfPlayer.TryAffectGoodwillWith(other, 20, canSendMessage: false, canSendHostilityLetter: false, HistoryEventDefOf.DestroyedEnemyBase);
+                text.AppendLine(); text.AppendLine();
+                text.Append("RelationsWith".Translate(other.Name) + ": " + 20.ToStringWithSign());
+                other.TryAppendRelationKindChangedInfo(text, kind, other.PlayerRelationKind);
+            }
+            Find.LetterStack.ReceiveLetter("LetterLabelFactionBaseDefeated".Translate(), text.ToString(), LetterDefOf.PositiveEvent,
+                new GlobalTargetInfo(settlement.Tile), faction);
+            settlement.Destroy();
+            TaleRecorder.RecordTale(TaleDefOf.CaravanAssaultSuccessful, colonists.RandomElement());
+            Destinations.Current.Refresh(); WorldOverlay.Invalidate();
         }
     }
     [HarmonyPatch(typeof(Map), "get_NextGenSeed")]

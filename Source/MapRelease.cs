@@ -35,21 +35,21 @@ namespace OpenWorld
             System.GC.Collect(); System.GC.WaitForPendingFinalizers(); System.GC.Collect();
             var alive = new List<Map>();
             foreach (var (id, weak) in removed) if (weak.TryGetTarget(out var m)) alive.Add(m);
-            Log.Message($"[OWTEST] perf removedMaps total={removed.Count} alive={alive.Count} ids={string.Join(",", alive.Select(m => m.uniqueID))}");
+            Perf.TestLog.Trace($"[OWTEST] perf removedMaps total={removed.Count} alive={alive.Count} ids={string.Join(",", alive.Select(m => m.uniqueID))}");
             if (alive.Count == 0) return;
             foreach (var def in DefDatabase<WorkGiverDef>.AllDefsListForReading)
                 if (def.Worker is WorkGiver_TakeToPen pen && penCalculators(pen).Keys.Any(alive.Contains))
-                    Log.Message($"[OWTEST] perf removedMap held by {def.defName} cache");
+                    Perf.TestLog.Trace($"[OWTEST] perf removedMap held by {def.defName} cache");
             var pawns = Find.Maps.SelectMany(m => m.mapPawns.AllPawns).Concat(Find.WorldPawns.AllPawnsAliveOrDead);
             foreach (var p in pawns.Concat(pawns.SelectMany(p => p.relations?.DirectRelations?.Select(r => r.otherPawn) ?? Enumerable.Empty<Pawn>())).Distinct())
                 if (p?.holdingOwner?.Owner is Map m && alive.Contains(m))
-                    Log.Message($"[OWTEST] perf removedMap {m.uniqueID} holds pawn {p.ThingID} spawned={p.Spawned} dead={p.Dead} worldPawn={Find.WorldPawns.Contains(p)} faction={p.Faction}");
+                    Perf.TestLog.Trace($"[OWTEST] perf removedMap {m.uniqueID} holds pawn {p.ThingID} spawned={p.Spawned} dead={p.Dead} worldPawn={Find.WorldPawns.Contains(p)} faction={p.Faction}");
         }
 
         static void Prefix(out long __state) => __state = Perf.PerfProbe.TrackedNativeBytes();
         static void Postfix(Map map, long __state)
         {
-            Log.Message($"[OWTEST] perf mapRemoved id={map.uniqueID} nativeFreedMB={(__state - Perf.PerfProbe.TrackedNativeBytes()) / 1048576d:F1} nativeMB={Perf.PerfProbe.TrackedNativeBytes() / 1048576d:F1} frame={UnityEngine.Time.frameCount}");
+            Perf.TestLog.Trace($"[OWTEST] perf mapRemoved id={map.uniqueID} nativeFreedMB={(__state - Perf.PerfProbe.TrackedNativeBytes()) / 1048576d:F1} nativeMB={Perf.PerfProbe.TrackedNativeBytes() / 1048576d:F1} frame={UnityEngine.Time.frameCount}");
             removed.Add((map.uniqueID, new System.WeakReference<Map>(map)));
             Dormancy.ClearMapCache(map);
             VoidEnvironment.ClearCache(map);

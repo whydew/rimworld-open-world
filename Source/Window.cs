@@ -195,7 +195,7 @@ namespace OpenWorld
                     cell.GetTerrain(map).defName != "OpenWorld_Void" &&
                     !Cylinder.CrossesWrapEdge(map, ___pawn.Position, new IntVec3(dx, 0, dz))) return true;
                 if (SelfTest.Enabled)
-                    Log.Message($"[OWTEST] blockedEntry pawn={___pawn.ThingID} map={map.uniqueID} cell={cell} chunk=({w.ChunkX[slot]},{w.ChunkZ[slot]}) pending={w.Pending.Contains(slot)}");
+                    Perf.TestLog.Trace($"[OWTEST] blockedEntry pawn={___pawn.ThingID} map={map.uniqueID} cell={cell} chunk=({w.ChunkX[slot]},{w.ChunkZ[slot]}) pending={w.Pending.Contains(slot)}");
                 __instance.ResetToCurrentPosition();
                 return false;
             }
@@ -203,7 +203,7 @@ namespace OpenWorld
         public override void MapComponentTick()
         {
             if (!Initialized || Idle || Building) return;
-            if (Find.TickManager.TicksGame % 250 == 0) PathPoolTrim.Trim(map);
+            if (Find.TickManager.TicksGame % 250 == 0) { PathPoolTrim.Trim(map); Settlements.CheckDefeated(this); }
             DriveWalk();
         }
         public override void MapComponentOnGUI()
@@ -522,7 +522,7 @@ namespace OpenWorld
             foreach (var section in completed)
                 if (WindowMeshes.Dirty(section)) RecycledSections.Enqueue(section);
             Recycles++; LastRecycle = info;
-            Log.Message($"[OWTEST] perf recycle={Recycles} dx={dx} dz={dz} totalMs={info.TotalMs:F1} unloadMs={info.UnloadMs:F1} loadMs={info.LoadMs:F1} generateMs={info.GenerateMs:F1} thingsMoved={info.ThingsMoved} phases: capture={info.CaptureMs:F0} regions={info.RegionsMs:F0} fog={info.FogMs:F0} catchUp={info.CatchUpMs:F0}; generate: sample={Generator.PhaseMs[0] - genBefore[0]:F0} grids={Generator.PhaseMs[1] - genBefore[1]:F0} rock={Generator.PhaseMs[2] - genBefore[2]:F0} plants={Generator.PhaseMs[3] - genBefore[3]:F0} total={Generator.PhaseMs[4] - genBefore[4]:F0}; unload: meta={ChunkSnapshot.UnloadPhaseMs[0] - unloadBefore[0]:F0} jobs={ChunkSnapshot.UnloadPhaseMs[1] - unloadBefore[1]:F0} despawn={ChunkSnapshot.UnloadPhaseMs[2] - unloadBefore[2]:F0} clear={ChunkSnapshot.UnloadPhaseMs[3] - unloadBefore[3]:F0} steps={info.Steps} worstStepMs={info.WorstStepMs:F1}");
+            Perf.TestLog.Trace($"[OWTEST] perf recycle={Recycles} dx={dx} dz={dz} totalMs={info.TotalMs:F1} unloadMs={info.UnloadMs:F1} loadMs={info.LoadMs:F1} generateMs={info.GenerateMs:F1} thingsMoved={info.ThingsMoved} phases: capture={info.CaptureMs:F0} regions={info.RegionsMs:F0} fog={info.FogMs:F0} catchUp={info.CatchUpMs:F0}; generate: sample={Generator.PhaseMs[0] - genBefore[0]:F0} grids={Generator.PhaseMs[1] - genBefore[1]:F0} rock={Generator.PhaseMs[2] - genBefore[2]:F0} plants={Generator.PhaseMs[3] - genBefore[3]:F0} total={Generator.PhaseMs[4] - genBefore[4]:F0}; unload: meta={ChunkSnapshot.UnloadPhaseMs[0] - unloadBefore[0]:F0} jobs={ChunkSnapshot.UnloadPhaseMs[1] - unloadBefore[1]:F0} despawn={ChunkSnapshot.UnloadPhaseMs[2] - unloadBefore[2]:F0} clear={ChunkSnapshot.UnloadPhaseMs[3] - unloadBefore[3]:F0} steps={info.Steps} worstStepMs={info.WorstStepMs:F1}");
             FinishStep(); yield return true;
         }
         static int CountLeftovers(Map map, CellRect rect)
@@ -769,7 +769,7 @@ namespace OpenWorld
             // Enable before vanilla start/fog steps rebuild regions and reveal the arrival area.
             if (!Fixed) Cylinder.Enable(map);
             GenerationMilliseconds = timer.Elapsed.TotalMilliseconds;
-            Log.Message($"[OWTEST] perf generation chunks={Slots * Slots} meanMs={Generator.TotalMilliseconds / (Slots * Slots):F2} maxMs={Generator.MaxMilliseconds:F2} totalMs={GenerationMilliseconds:F0} thingsPerChunk={Generator.GeneratedThings / (float)(Slots * Slots):F1}");
+            Perf.TestLog.Trace($"[OWTEST] perf generation chunks={Slots * Slots} meanMs={Generator.TotalMilliseconds / (Slots * Slots):F2} maxMs={Generator.MaxMilliseconds:F2} totalMs={GenerationMilliseconds:F0} thingsPerChunk={Generator.GeneratedThings / (float)(Slots * Slots):F1}");
         }
 
         public override void FinalizeInit()

@@ -6,7 +6,8 @@
 #   powershell -ExecutionPolicy Bypass -File Tools\selftest.ps1 -Mode gen -Perf
 #
 # Modes: baseline (vanilla map with shared FPS, TPS, memory and save/load probe),
-#        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md),
+#        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md;
+#                    -Hidden runs it without a window, for GC and memory checks only),
 #        autosave (replay an Open World save with -FixtureSave <path.rws> in isolated data),
 #        commitment (two single-slot autosaves, anchored ship casket and stored Royalty shuttle),
 #        legacysave (generate and reload an Open World save without a format marker),
@@ -17,6 +18,7 @@
 #        handoverdefeat (split, merge and relocate the last colonist, then verify game over after death),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
 #        travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
+#        defeat (hostile base defenders kited then killed, chunk stored and reloaded: vanilla defeat letter, settlement and destination removed),
 #        ui (world fast travel, colonist and base markers, stored base and window minimap),
 #        windows (split, ownership handovers, two-window recycle/save/load, merge, twins and perf),
 #        chunks (four-direction recycling, exact snapshots, straggler rule, save/load and perf),
@@ -55,6 +57,7 @@ param(
     [string]$Seed = "openworld",
     [string]$GameDir = "C:\Program Files (x86)\Steam\steamapps\common\RimWorld",
     [switch]$Visible,
+    [switch]$Hidden,
     [switch]$NormalProbe,
     [string]$FixtureSave,
     [switch]$CoreOnly,
@@ -146,6 +149,12 @@ if ($modeList -contains 'soak') {
     if (!$PSBoundParameters.ContainsKey('TimeoutSeconds')) { $TimeoutSeconds = 14400 }
 }
 if ($modeList -contains 'expedition') {
+    if ($Hidden -and $CompareTo) { throw "Hidden expeditions cannot use -CompareTo" }
+    if ($Hidden -and $Visible) { throw "Choose either -Visible or -Hidden" }
+    if ($CompareTo) {
+        . (Join-Path $PSScriptRoot 'expedition-visibility.ps1')
+        Assert-VisibleExpedition $CompareTo
+    }
     if ($modeList.Count -ne 1 -or $NoPerf) { throw "Run expedition alone with performance logging enabled" }
     if (!$PSBoundParameters.ContainsKey('Size')) { $Size = 550 }
     $Biome = 'TropicalRainforest'
@@ -188,6 +197,8 @@ if ($modeList -contains 'expedition') {
     if (Test-Path (Join-Path $runRootAbs 'expedition/Player-expedition-*.log')) {
         throw "Choose a new -OutDir to preserve the previous expedition run"
     }
+    $visibility = if ($Hidden) { 'hidden' } else { 'visible' }
+    Set-Content -LiteralPath (Join-Path $runRootAbs 'visibility.txt') -Value $visibility
     $assembly = Join-Path $game 'Mods/OpenWorld/Assemblies/OpenWorld.dll'
     (Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash | Set-Content (Join-Path $runRootAbs 'build.sha256')
 }
@@ -249,7 +260,7 @@ try {
             if ($env:OW_EXTRA_ARGS) { $gameArgs += $env:OW_EXTRA_ARGS -split ' ' }
 
             $started = Get-Date
-            $proc = Start-Process -FilePath $exe -ArgumentList $gameArgs -PassThru -WindowStyle $(if ($Visible -or $nextMode -eq "expedition") { "Normal" } else { "Hidden" })
+            $proc = Start-Process -FilePath $exe -ArgumentList $gameArgs -PassThru -WindowStyle $(if ($Visible -or ($nextMode -eq "expedition" -and -not $Hidden)) { "Normal" } else { "Hidden" })
             Write-Output "[OWTEST] launched mode=$nextMode pid=$($proc.Id)"
             $running.Add(@{
                 Mode      = $nextMode

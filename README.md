@@ -170,14 +170,14 @@ Other biomes and machines have not been measured.
 
 **Not done or approximate:**
 
-- **Vanilla map-edge events.** Hostile walk-in raids enter from loaded offscreen cells on torus windows, while visitors and non-hostile arrivals still use vanilla edge logic. Quest sites only generate into chunks when their 5x5 area is fresh. Ancient complexes and relic hunts work, but leaving a complex's 5x5 area counts as leaving the site, and its sleeping defenders wake one by one rather than as a group.
+- **Vanilla map-edge events.** Hostile walk-in raids enter from loaded offscreen cells on torus windows, while visitors and non-hostile arrivals still use vanilla edge logic. Quest sites are placed only where their 5x5 area is still unexplored, so a site quest with no such tile in range is not offered. Ancient complexes and relic hunts work, but leaving the 5x5 area of a complex counts as leaving the site.
 - **Catch-up is partial.** Weather while away is an average: no storms, fires or game conditions such as cold snaps. Only your animals get hungry; stored colonists and wild animals do not. Power grids that cross a chunk border only lose battery charge. Pregnancy does not progress.
 - **Raids while away are on paper.** There is no fight and there are no corpses. Pawns are never hurt.
-- **Plant density** matches vanilla only on temperate forest, where it was measured. Other biomes may be denser or sparser.
+- **Plant density** is within 15% of vanilla's fertility-based target in the 11 biomes measured ([docs/plant-density.md](docs/plant-density.md)). Plants favour fertile ground more than vanilla's do, so sand and Scarlands megastructure are barer. Where our terrain is less fertile than vanilla's map (Desert, Scarlands, glacial plain), visible cover is 20–40% lower. Swamps, cold bog and extreme desert are unmeasured.
 - **Terrain features** on ordinary tiles (rivers, coasts, mixed biomes, caves) are the mod's own approximation. Only landmarks run the vanilla generators, and some of their extra steps are skipped.
 - **Climate** changes up to 2 chunks after the group crosses a tile border. Snow and plants already on the map stay when the climate changes.
 - **Chunk borders.** A large object that crosses a chunk border belongs to the chunk of its root cell. Plans don't cross windows.
-- **Settlements.** Destroying a base in its chunk does not remove the settlement from the world map.
+- **Settlements.** Every 250 ticks, a built hostile base checks for free colonists within one chunk. Its defenders still count if they chase you farther away, sleep or hide in fog. If no defenders remain a threat when you arrive or return, the base disappears from the world map. You receive a letter and +20 goodwill with eligible enemies of that faction. Losing its last base defeats the faction. The ruins remain in the chunk without a destroyed-settlement marker or revenge-raid countdown.
 - **Chunk loader windows** have real map edges, so animals can leave and arrivals can enter there. A player animal left beside a loader keeps a full-size window open.
 - **Short visual delays.** A recently changed area can show its old look for a few frames.
 - **Walking around the whole planet.** Two groups a full circumference apart could both load the same chunk.
