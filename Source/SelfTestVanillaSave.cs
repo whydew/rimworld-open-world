@@ -9,6 +9,29 @@ namespace OpenWorld
 {
     public static partial class SelfTestScripts
     {
+        public static IEnumerable<Func<bool>> LegacySave()
+        {
+            foreach (var wait in WaitForGame()) yield return wait;
+            const string name = "OpenWorld_legacy_selftest";
+            var previous = Current.Game;
+            var store = ChunkStore.Current;
+            SelfTest.Check(store.SaveVersion == ChunkStore.CurrentSaveVersion, "legacysave: new game has the current format");
+            // Scribe omits default values. Keep the component and omit only its format marker.
+            store.SaveVersion = 0;
+            try { GameDataSaveLoader.SaveGame(name); }
+            finally { store.SaveVersion = ChunkStore.CurrentSaveVersion; }
+            string save = GenFilePaths.FilePathForSavedGame(name);
+            SelfTest.Check(!File.ReadLines(save).Any(line => line.Contains("<saveVersion")), "legacysave: fixture has no saveVersion element");
+            GameDataSaveLoader.LoadGame(name);
+            yield return () => Current.Game != previous && Current.ProgramState == ProgramState.Playing && Find.CurrentMap != null;
+            yield return Frames(30);
+            SelfTest.Check(ChunkStore.Current.LoadedFromSave && ChunkStore.Current.SaveVersion == 0, "legacysave: unversioned ChunkStore loaded");
+            SelfTest.Check(Log.Messages.Any(m => m.type == LogMessageType.Warning && m.text.Contains("[OpenWorld] This Open World save has no format marker")),
+                "legacysave: unsupported format warning logged");
+            SelfTest.Check(Windows.IsWindow(Find.CurrentMap) && Find.WindowStack.WindowOfType<Dialog_MessageBox>() == null,
+                "legacysave: window playable without the new-game dialog");
+        }
+
         // Loads a colony saved with Open World disabled (-FixtureSave): the mod must refuse it with a message and leave the file alone.
         public static IEnumerable<Func<bool>> VanillaSave()
         {

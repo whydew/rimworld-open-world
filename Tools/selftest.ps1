@@ -8,6 +8,7 @@
 # Modes: baseline (vanilla map with shared FPS, TPS, memory and save/load probe),
 #        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md),
 #        autosave (replay an Open World save with -FixtureSave <path.rws> in isolated data),
+#        legacysave (generate and reload an Open World save without a format marker),
 #        vanillasave (load a colony saved without Open World, -FixtureSave <path.rws>: "needs a new game" message, file unchanged),
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),

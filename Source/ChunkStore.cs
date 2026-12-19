@@ -37,7 +37,7 @@ namespace OpenWorld
         Dictionary<(int x, int z), int> frozenLookup;
         Dictionary<(int x, int z), int> snapshotLookup;
         public int SnapshotVersion { get; private set; }
-        // Open World save format. 0 = no version (saved before 1.0); saves are compatible from 1 on.
+        // Open World save format. 0 means the format marker is absent.
         // A future format change bumps this and branches on the loaded value.
         public const int CurrentSaveVersion = 1;
         public int SaveVersion;
@@ -57,7 +57,7 @@ namespace OpenWorld
                     "Main menu", GenScene.GoToMainMenu, title: "Open World needs a new game")));
             }
             else if (SaveVersion == 0)
-                Log.Warning("[OpenWorld] This save is from an Open World version before 1.0. Older saves are not supported; start a new game if anything goes wrong.");
+                Log.Warning("[OpenWorld] This Open World save has no format marker. Loading will continue, but this save is unsupported.");
         }
         public static ChunkStore Current => CurrentGame.GetComponent<ChunkStore>();
         static Game CurrentGame => Verse.Current.Game;
