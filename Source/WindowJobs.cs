@@ -354,6 +354,7 @@ namespace OpenWorld
             foreach (var step in FillSlotsBatchSteps(to, nearChunks)) yield return step;
 
             WindowCreation.Publish(to); Current.Game.CurrentMap = current; FollowInto(to, followed);
+            if (!shrink) PerformanceUi.ExtraWindow();
             Log.Message($"[OWTEST] perf splitPublish wallMs={splitWall.Elapsed.TotalMilliseconds:F1}");
             yield return true;
 
@@ -660,6 +661,7 @@ namespace OpenWorld
             FollowInto(to, followed);
             yield return true;
             if (Anchors(from).Count == 0) foreach (var step in CloseSteps(from)) yield return step;
+            else PerformanceUi.ExtraWindow();
         }
         static IEnumerable<bool> ArrivalSteps(Window w, IntVec3 arrivalChunk, int count, Action<List<IntVec3>> found)
         {
@@ -708,6 +710,7 @@ namespace OpenWorld
                 foreach (var step in Build(to, chunk)) yield return step;
                 if (!Live(to)) yield break;
                 WindowCreation.Publish(to);
+                PerformanceUi.ExtraWindow();
             }
             var arrival = to.ResolveChunk(chunk);
             List<IntVec3> cells = null;

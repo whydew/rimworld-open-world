@@ -10,11 +10,23 @@ namespace OpenWorld
 
         sealed class DiagnosticSample
         {
+            public int WarnedWindows = 1;
             public float NextRefresh;
             public string Label;
         }
 
         static readonly ConditionalWeakTable<Game, DiagnosticSample> samples = new();
+
+        // Announce each new peak once per session so repeated splits stay quiet.
+        internal static void ExtraWindow()
+        {
+            var sample = samples.GetValue(Current.Game, _ => new DiagnosticSample());
+            int count = Windows.All.Count;
+            if (count <= sample.WarnedWindows) return;
+            sample.WarnedWindows = count;
+            Messages.Message($"{count} windows are active. Each uses more memory and CPU time. Bring groups together to merge their windows.",
+                RimWorld.MessageTypeDefOf.CautionInput, false);
+        }
 
         // docs/world-map-perf-log.md: one-window recycle probes measured 4.5 GB at
         // 550 cells and 6.3 GB at 750. Model fixed overhead plus a cost per map cell.

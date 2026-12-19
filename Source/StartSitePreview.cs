@@ -57,7 +57,7 @@ namespace OpenWorld
             Widgets.Label(new Rect(panel.x + 12, panel.y + 34, panel.width - 24, height), body);
         }
 
-        static string DescribeTile(PlanetTile tile, int circumference, int latitude)
+        internal static string DescribeTile(PlanetTile tile, int circumference, int latitude)
         {
             if (!tile.Valid) return "Select a surface tile to preview nearby travel.";
             if (tile.Layer != Find.WorldGrid.Surface) return "Open World starts on the planet surface.";
