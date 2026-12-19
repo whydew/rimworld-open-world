@@ -50,6 +50,7 @@ namespace OpenWorld
                 var colonists = w.Group.Where(p => p.IsFreeColonist).ToList();
                 if (!SelfTest.Check(Windows.All.Count == 1 && colonists.Count > 0, "handoverdefeat: one window with colonists")) yield break;
                 solo = colonists[0];
+                solo.drafter.Drafted = true;
                 foreach (var p in w.map.mapPawns.AllPawnsSpawned.Where(p => p != solo && p.Faction == Faction.OfPlayer).ToList()) p.Destroy();
                 var home = Windows.Chunk(w, solo); WindowTeleport(solo, home);
                 var cell = w.SlotRect(home.x, home.z).CenterCell + new IntVec3(-8, 0, 8);
@@ -99,6 +100,13 @@ namespace OpenWorld
                 SelfTest.Check(solo.Dead && Find.GameEnder.gameEnding, "handoverdefeat: last colonist death starts the countdown");
                 yield return WindowTicks(450); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 SelfTest.Check(GameOverLetter(), "handoverdefeat: genuine game over sends the letter");
+                // Keep a live window for the shared performance summary after the negative control.
+                if (!SelfTest.NoPerf)
+                {
+                    var replacement = PawnGenerator.GeneratePawn(PawnKindDefOf.Colonist, Faction.OfPlayer);
+                    GenSpawn.Spawn(replacement, CellFinder.StandableCellNear(prisoner.Position, prisoner.Map, 10), prisoner.Map);
+                    replacement.drafter.Drafted = true;
+                }
                 SelfTest.Check(SelfTest.Errors == 0, $"handoverdefeat: zero red errors ({SelfTest.Errors})");
             }
             finally { Loading.StepDone = null; CatchUp.Enabled = catchup; Windows.AutoSplit = split; Windows.AutoMerge = merge; }
