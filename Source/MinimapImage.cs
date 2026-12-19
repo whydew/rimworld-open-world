@@ -19,9 +19,7 @@ namespace OpenWorld
     {
         internal const double FrameBudgetMs = 1.5;
         static readonly Color32 Rock = new(106, 105, 103, 255), Mountain = new(72, 71, 71, 255);
-        static readonly Dictionary<TerrainDef, Color> terrainColors = new(), realTerrain = new();
-        static readonly Dictionary<ThingDef, Color> plantColors = new();
-        static readonly HashSet<Def> colourQueue = new();
+        static readonly Dictionary<TerrainDef, Color> terrainColors = new();
         static readonly System.WeakReference<Map> lastMap = new(null);
         static Texture2D texture;
         static Color32[] pixels;
@@ -38,7 +36,7 @@ namespace OpenWorld
         {
             if (terrainColors.TryGetValue(terrain, out var color)) return color;
 
-            // Match the common surface textures at a glance without a GPU readback during a window change.
+            // Match the common surface textures at a glance.
             color = terrain.defName switch
             {
                 "Soil" => new Color32(109, 76, 48, 255),
@@ -62,78 +60,13 @@ namespace OpenWorld
             return color;
         }
 
+        // Colours come from tables and settings only: averaging textures on the GPU crashed some drivers (#55).
         static Color Ground(TerrainDef terrain)
         {
-            if (MinimapSettings.RealTerrain)
-            {
-                if (realTerrain.TryGetValue(terrain, out var real)) return real;
-                colourQueue.Add(terrain);
-                return TerrainColor(terrain);
-            }
+            if (MinimapSettings.RealTerrain) return TerrainColor(terrain);
             if (!terrain.IsWater) return MinimapSettings.Colour(PaletteSlot.Ground);
             var water = MinimapSettings.Colour(PaletteSlot.Water);
             return terrain.defName.IndexOf("Deep", StringComparison.OrdinalIgnoreCase) >= 0 ? Color.Lerp(water, Color.black, .35f) : water;
-        }
-
-        static Color PlantColor(ThingDef def)
-        {
-            if (!MinimapSettings.RealPlants) return MinimapSettings.Colour(PaletteSlot.Plants);
-            if (plantColors.TryGetValue(def, out var color)) return color;
-            colourQueue.Add(def);
-            return MinimapSettings.Colour(PaletteSlot.Plants);
-        }
-
-        /// <summary>Whether a terrain or plant already has a colour averaged from its texture.</summary>
-        internal static bool HasRealColour(Def def) => def is TerrainDef t ? realTerrain.ContainsKey(t) : def is ThingDef p && plantColors.ContainsKey(p);
-
-        /// <summary>Averages queued terrain and plant textures on the GPU, a few a frame, outside GUI drawing.</summary>
-        internal static void Update()
-        {
-            if (colourQueue.Count == 0) return;
-            int done = 0;
-            foreach (var def in new List<Def>(colourQueue))
-            {
-                if (done++ >= 4) break;
-                colourQueue.Remove(def);
-                if (def is TerrainDef terrain)
-                    realTerrain[terrain] = AverageColor(terrain.graphic?.MatSingle?.mainTexture, terrain.DrawColor) is { } t
-                        ? Color.Lerp(t, TerrainColor(terrain), .25f) : TerrainColor(terrain);
-                else if (def is ThingDef plant)
-                    plantColors[plant] = AverageColor(plant.graphic?.MatSingle?.mainTexture, plant.graphicData?.color ?? Color.white)
-                        ?? MinimapSettings.Colour(PaletteSlot.Plants);
-            }
-            if (colourQueue.Count == 0) Invalidate();
-        }
-
-        static Color? AverageColor(Texture source, Color tint)
-        {
-            if (source == null) return null;
-            const int size = 8;
-            var rt = RenderTexture.GetTemporary(size, size, 0, RenderTextureFormat.ARGB32);
-            var previous = RenderTexture.active;
-            try
-            {
-                Graphics.Blit(source, rt);
-                RenderTexture.active = rt;
-                var read = new Texture2D(size, size, TextureFormat.RGBA32, false);
-                read.ReadPixels(new Rect(0, 0, size, size), 0, 0);
-                read.Apply(false);
-                float r = 0, g = 0, b = 0, a = 0;
-                foreach (var p in read.GetPixels()) { r += p.r * p.a; g += p.g * p.a; b += p.b * p.a; a += p.a; }
-                UnityEngine.Object.Destroy(read);
-                if (a < .01f) return null;
-                return new Color(r / a * tint.r, g / a * tint.g, b / a * tint.b);
-            }
-            catch (Exception e)
-            {
-                Log.WarningOnce($"[OpenWorld] Minimap could not average a texture colour: {e.Message}", 0x5a17);
-                return null;
-            }
-            finally
-            {
-                RenderTexture.active = previous;
-                RenderTexture.ReleaseTemporary(rt);
-            }
         }
 
         static int LocalOrigin(int origin, int phase, int size) => GlobalGrid.Mod((origin - phase) * GlobalGrid.ChunkSize, size);
@@ -249,7 +182,7 @@ namespace OpenWorld
                             if (list[i] is Plant plant)
                             {
                                 // Trees read as dark specks, like canopy seen from above; grass only tints the ground.
-                                var leaf = PlantColor(plant.def);
+                                var leaf = MinimapSettings.Colour(PaletteSlot.Plants);
                                 color = plant.def.plant.IsTree ? Color.Lerp(color, leaf * .6f, .85f) : Color.Lerp(color, leaf, .1f + .2f * plant.Growth);
                                 break;
                             }

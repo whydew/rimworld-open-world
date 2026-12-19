@@ -53,7 +53,7 @@ namespace OpenWorld
 
         public static MinimapMode Mode;
         public static bool Docked = true, ShowButton = true, Coordinates = true, DrawPlants = true, FactionColours, AttackAlerts = true, Glow = true;
-        public static bool RealTerrain = true, RealBuildings, RealPlants;
+        public static bool RealTerrain = true, RealBuildings;
         public static float Size = DefaultSize, FloatX = -1, FloatY = -1, IconScale = 1, ColonistScale = 1;
         public static int ZoomIndex, PingButton;
         public static MarkerStyle[] Styles = DefaultStyles();
@@ -70,7 +70,7 @@ namespace OpenWorld
         public static void Reset()
         {
             Mode = MinimapMode.Free; Docked = ShowButton = Coordinates = DrawPlants = AttackAlerts = RealTerrain = Glow = true;
-            FactionColours = RealBuildings = RealPlants = false;
+            FactionColours = RealBuildings = false;
             Size = DefaultSize; FloatX = FloatY = -1; IconScale = ColonistScale = 1; ZoomIndex = PingButton = 0;
             Styles = DefaultStyles(); Palette = (Color[])PaletteDefaults.Clone();
             Minimap.Invalidate();
@@ -88,7 +88,6 @@ namespace OpenWorld
             Scribe_Values.Look(ref AttackAlerts, "minimapAttackAlerts", true);
             Scribe_Values.Look(ref RealTerrain, "minimapRealTerrain", true);
             Scribe_Values.Look(ref RealBuildings, "minimapRealBuildings");
-            Scribe_Values.Look(ref RealPlants, "minimapRealPlants");
             Scribe_Values.Look(ref Size, "minimapSize", DefaultSize);
             Scribe_Values.Look(ref FloatX, "minimapX", -1);
             Scribe_Values.Look(ref FloatY, "minimapY", -1);
@@ -201,9 +200,8 @@ namespace OpenWorld
             Check(list, "Faction colours", ref MinimapSettings.FactionColours, "Colour hostile and friendly pawns by their faction.");
             Check(list, "Glowing markers", ref MinimapSettings.Glow, "Draw a soft glow under every marker.");
             Check(list, "Draw plants", ref MinimapSettings.DrawPlants);
-            Check(list, "Real terrain colour", ref MinimapSettings.RealTerrain, "Colour each terrain like its texture. Off: use the ground and water colours below.");
+            Check(list, "Real terrain colour", ref MinimapSettings.RealTerrain, "Give each terrain its own colour. Off: use the ground and water colours below.");
             Check(list, "Real building colour", ref MinimapSettings.RealBuildings, "Colour buildings by what they are made of. Off: use the building colour below.");
-            Check(list, "Real plant colour", ref MinimapSettings.RealPlants, "Colour plants like their textures. Off: use the plant colour below.");
             list.CheckboxLabeled("Coordinates", ref MinimapSettings.Coordinates, "Show the cell under the cursor below the minimap.");
             list.CheckboxLabeled("Show minimap button", ref MinimapSettings.ShowButton, "Show the minimap toggle in the play-settings buttons at the bottom right.");
 
