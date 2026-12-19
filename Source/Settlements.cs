@@ -2,9 +2,11 @@ using System;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using HarmonyLib;
 using RimWorld;
 using RimWorld.BaseGen;
+using RimWorld.Planet;
 using Verse;
 using Verse.AI.Group;
 
@@ -98,6 +100,61 @@ namespace OpenWorld
                 var pawns = map.mapPawns.AllPawnsSpawned.Where(p => rect.Contains(p.Position) && p.Faction == faction && p.RaceProps.Humanlike && p.GetLord() == null).ToList();
                 if (pawns.Count > 0) LordMaker.MakeNewLord(faction, new LordJob_DefendBase(faction, rect.CenterCell, 25000), map, pawns);
             }
+        }
+        // Vanilla's SettlementDefeatUtility.CheckDefeated runs on the settlement's own map and re-parents that map to a
+        // DestroyedSettlement. Here the base is one chunk of a window map, so the same check and outcome run per chunk:
+        // a hostile base that was built (it got a trader) is defeated when free colonists are within a chunk of it and
+        // none of its faction's humanlikes there is a threat. Fogged ones count, as on vanilla's base map, and so do
+        // sleeping ones, because a chunk stays loaded while colonists merely pass by at night.
+        public static void CheckDefeated(Window w)
+        {
+            if (w.Transferring || w.Pending.Count > 0) return;
+            var colonists = w.map.mapPawns.FreeColonistsSpawned;
+            if (colonists.Count == 0) return;
+            foreach (var d in Destinations.Current.Entries)
+            {
+                var settlement = d.Settlement;
+                if (settlement == null || settlement.Destroyed || d.TraderId < 0 || settlement.Faction == null ||
+                    !settlement.Faction.HostileTo(Faction.OfPlayer)) continue;
+                var chunk = w.ResolveChunk(d.Chunk);
+                if (!w.Owns(chunk.x, chunk.z)) continue;
+                var near = colonists.Where(p => Windows.Distance(Windows.Chunk(w, p), d.Chunk) <= 1).ToList();
+                if (near.Count == 0 || w.map.mapPawns.SpawnedPawnsInFaction(settlement.Faction).Any(p => p.RaceProps.Humanlike &&
+                    Windows.Distance(Windows.Chunk(w, p), d.Chunk) <= 1 &&
+                    (GenHostility.IsActiveThreatToPlayer(p, canBeFogged: true) || (!p.Downed && !p.Awake() && !p.IsPrisoner && p.HostileTo(Faction.OfPlayer))))) continue;
+                Defeat(settlement, near);
+                return; // the destination list changes
+            }
+        }
+        // Vanilla's outcome without the map swap. A DestroyedSettlement only exists there as the map's parent and
+        // leaves with the map; the ruined base stays in its chunk here, so the settlement is just removed. No
+        // detection-raid countdown either: that comp raids the settlement's map, which doesn't exist.
+        static void Defeat(Settlement settlement, List<Pawn> colonists)
+        {
+            var faction = settlement.Faction;
+            IdeoUtility.Notify_PlayerRaidedSomeone(colonists);
+            var text = new StringBuilder();
+            text.Append("LetterFactionBaseDefeatedNoRaids".Translate(settlement.Label));
+            if (!Find.WorldObjects.Settlements.Any(s => s != settlement && s.Faction == faction))
+            {
+                faction.defeated = true;
+                text.AppendLine(); text.AppendLine();
+                text.Append("LetterFactionBaseDefeated_FactionDestroyed".Translate(faction.Name));
+            }
+            foreach (var other in Find.FactionManager.AllFactions)
+            {
+                if (other.Hidden || other.IsPlayer || other == faction || !other.HostileTo(faction)) continue;
+                var kind = other.PlayerRelationKind;
+                Faction.OfPlayer.TryAffectGoodwillWith(other, 20, canSendMessage: false, canSendHostilityLetter: false, HistoryEventDefOf.DestroyedEnemyBase);
+                text.AppendLine(); text.AppendLine();
+                text.Append("RelationsWith".Translate(other.Name) + ": " + 20.ToStringWithSign());
+                other.TryAppendRelationKindChangedInfo(text, kind, other.PlayerRelationKind);
+            }
+            Find.LetterStack.ReceiveLetter("LetterLabelFactionBaseDefeated".Translate(), text.ToString(), LetterDefOf.PositiveEvent,
+                new GlobalTargetInfo(settlement.Tile), faction);
+            settlement.Destroy();
+            TaleRecorder.RecordTale(TaleDefOf.CaravanAssaultSuccessful, colonists.RandomElement());
+            Destinations.Current.Refresh(); WorldOverlay.Invalidate();
         }
     }
     [HarmonyPatch(typeof(Map), "get_NextGenSeed")]

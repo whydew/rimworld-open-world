@@ -59,6 +59,7 @@ namespace OpenWorld
             if (byChunk == null) byChunk = Entries.GroupBy(d => Canonical(d.Chunk)).ToDictionary(g => g.Key, g => g.ToList());
         }
         void Add(Destination d) { if (!GlobalGrid.Current.IsPolar(d.Chunk.z)) Entries.Add(d); byChunk = null; }
+        public void Refresh() => reconciled = -1;
         public void Landing(IntVec3 chunk, int tile)
         {
             Ensure(); if (!Entries.Any(d => d.Landing)) Add(new Destination { Name = "Landing site", Tile = tile, Chunk = chunk, Discovered = true, Landing = true });

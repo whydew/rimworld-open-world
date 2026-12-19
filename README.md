@@ -154,7 +154,7 @@ Other biomes and machines have not been measured.
 - **Terrain features** on ordinary tiles (rivers, coasts, mixed biomes, caves) are the mod's own approximation. Only landmarks run the vanilla generators, and some of their extra steps are skipped.
 - **Climate** changes up to 2 chunks after the group crosses a tile border. Snow and plants already on the map stay when the climate changes.
 - **Chunk borders.** A large object that crosses a chunk border belongs to the chunk of its root cell. Plans don't cross windows.
-- **Settlements.** Destroying a base in its chunk does not remove the settlement from the world map.
+- **Settlements.** Defeating a hostile base in its chunk removes it from the world map, with vanilla's letter and goodwill changes, but leaves no destroyed-settlement marker and starts no revenge-raid countdown.
 - **Chunk loader windows** have real map edges, so animals can leave and arrivals can enter there. A player animal left beside a loader keeps a full-size window open.
 - **Short visual delays.** A recently changed area can show its old look for a few frames.
 - **Walking around the whole planet.** Two groups a full circumference apart could both load the same chunk.
