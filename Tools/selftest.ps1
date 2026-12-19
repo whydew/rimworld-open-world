@@ -9,7 +9,7 @@
 #        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md),
 #        autosave (replay an Open World save with -FixtureSave <path.rws> in isolated data),
 #        soak (hidden 1.0 gate: one quadrum with the storyteller on, in six cycles of walk, split/merge, raid, play and save/load;
-#              about 1.5 h, timeout 4 h),
+#              about 1 h, timeout 4 h),
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
 #        travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
