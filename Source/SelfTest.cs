@@ -133,6 +133,7 @@ namespace OpenWorld
                     "features" => SelfTestScripts.Features(),
                     "player" => SelfTestPlayer.Run(),
                     "psvehicle" => SelfTestPlayer.Run(),
+                    "handoverdefeat" => SelfTestScripts.HandoverDefeat(),
                     "windows" => SelfTestScripts.ManyWindows(),
                     "travel" => SelfTestScripts.Travel(),
                     "trade" => SelfTestScripts.Trade(),
@@ -152,7 +153,6 @@ namespace OpenWorld
                     "autosave" => SelfTestScripts.Autosave(),
                     "vehicles" => SelfTestScripts.Vehicles(),
                     "gravship" => SelfTestScripts.Gravship(),
-                    "defeat" => SelfTestScripts.Defeat(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }

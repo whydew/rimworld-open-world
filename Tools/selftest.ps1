@@ -9,7 +9,7 @@
 #        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md),
 #        autosave (replay an Open World save with -FixtureSave <path.rws> in isolated data),
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
-#        defeat (one colonist split, merged and relocated; vanilla game-over check forced through every transfer gap),
+#        handoverdefeat (split, merge and relocate the last colonist, then verify game over after death),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
 #        travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
 #        ui (world fast travel, colonist and base markers, stored base and window minimap),
