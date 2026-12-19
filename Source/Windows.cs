@@ -349,6 +349,9 @@ namespace OpenWorld
         {
             foreach (var w in Find.Maps.Select(m => m.GetComponent<Window>()).Where(w => w.Initialized)) FollowTile(w);
         }
+        // Vanilla calls this once, at the end of Game.InitNewGame; a loaded game gets LoadedGame instead.
+        public override void StartedNewGame() => Find.LetterStack.ReceiveLetter("OpenWorld_FirstGameLetterLabel".Translate(),
+            "OpenWorld_FirstGameLetterText".Translate(Window.RingSlots * GlobalGrid.ChunkSize, LinkDistance + 1), LetterDefOf.PositiveEvent);
         static readonly AccessTools.FieldRef<MapPlantGrowthRateCalculator, bool> growthDirty =
             AccessTools.FieldRefAccess<MapPlantGrowthRateCalculator, bool>("dirty");
         public static void FollowTile(Window w)
