@@ -55,7 +55,7 @@ namespace OpenWorld
         };
         public string SimulationDetails => State switch
         {
-            SimulationState.Stored => "Time away is simulated on return. A chunk loader keeps nearby chunks ticking.",
+            SimulationState.Stored => "Time catches up on return. Food ages, animals eat, plants grow, fuel burns and buildings deteriorate. Stored outposts may be raided.",
             SimulationState.Loader => "A chunk loader keeps this base ticking while you are away.",
             _ when StoredChunks > 0 => $"{StoredChunks} stored chunks catch up on return. Loaded chunks tick in real time.",
             _ => "This base is ticking in real time."

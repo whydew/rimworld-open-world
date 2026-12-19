@@ -153,14 +153,16 @@ namespace OpenWorld
                 GUI.color = color;
                 if (ShowBaseForTest || (hover && home.Contains(mouse)))
                 {
-                    const int width = 284, height = 173;
+                    const int width = 284;
+                    Text.Font = GameFont.Small;
+                    float height = 124 + Text.CalcHeight(Base.SimulationDetails, width - 18);
                     var panel = new Rect(Mathf.Clamp(home.xMax + 8, 8, UI.screenWidth - width - 8),
                         Mathf.Clamp(home.y, 8, UI.screenHeight - height - 8), width, height);
                     Widgets.DrawWindowBackground(panel);
                     Text.Font = GameFont.Small; Text.Anchor = TextAnchor.UpperLeft;
                     Widgets.Label(new Rect(panel.x + 9, panel.y + 6, panel.width - 18, 26), $"Player base ({Base.StatusLabel})");
                     Widgets.Label(new Rect(panel.x + 9, panel.y + 31, panel.width - 18, 84), Base.Details);
-                    Widgets.Label(new Rect(panel.x + 9, panel.y + 116, panel.width - 18, 52), Base.SimulationDetails);
+                    Widgets.Label(new Rect(panel.x + 9, panel.y + 116, panel.width - 18, height - 120), Base.SimulationDetails);
                     Text.Font = font; Text.Anchor = anchor;
                     return;
                 }
