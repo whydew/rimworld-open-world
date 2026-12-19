@@ -102,6 +102,15 @@ namespace OpenWorld
             w = group[0].Map.GetComponent<Window>(); w.AutoMove = false;
             SelfTest.Check(Landmarks.Builds.TryGetValue(landmarkTile, out int after) && after == buildsSaved, "fidelity: reloaded landmark refill does not build again");
             FidelityClimate(w, "refilled"); TravelInvariant("refilled", "fidelity");
+            var springs = Landmarks.All.Keys.FirstOrDefault(tile => Find.WorldGrid[tile].Mutators.Any(m => m.Worker is TileMutatorWorker_HotSprings)
+                && !ChunkStore.Current.BuiltLandmarks.Contains(tile.tileId) && Landmarks.Area(tile).All(c => !Landmarks.Generated(c)), PlanetTile.Invalid);
+            if (springs.Valid)
+            {
+                Windows.Relocate(w, Destinations.Address(springs)); yield return () => !Loading.Busy;
+                w = group[0].Map.GetComponent<Window>(); w.AutoMove = false;
+                SelfTest.Check(Landmarks.Reports.TryGetValue(springs.tileId, out var hot) && hot.Warnings == 0 &&
+                    hot.Mutators.Any(m => m.Worker is TileMutatorWorker_HotSprings), "fidelity: hot springs generated without rock noise errors");
+            }
             int ticks = Find.TickManager.TicksGame; var timer = Stopwatch.StartNew();
             yield return Until(() => { KeepAlive(w.Group); return timer.Elapsed.TotalSeconds >= (SelfTest.NoPerf ? 1 : 10); });
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
