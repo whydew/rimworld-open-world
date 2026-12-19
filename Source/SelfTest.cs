@@ -68,11 +68,12 @@ namespace OpenWorld
         }
 
         public static void Info(string what) => Log.Message($"{Tag} INFO: {what}");
-        /// <summary>A frame/step time budget: a failure in -openWorldNoPerf runs (parallel instances share the CPU) is only reported.</summary>
+        /// <summary>A frame/step time budget: a failure in -openWorldNoPerf runs (parallel instances share the CPU) and in the
+        /// hidden soak (shares the CPU with whatever else runs) is only reported.</summary>
         public static bool CheckTiming(bool ok, string what)
         {
-            if (ok || !NoPerf) return Check(ok, what);
-            Info("timing over budget (not failed under -NoPerf): " + what); return true;
+            if (ok || !(NoPerf || Mode == "soak")) return Check(ok, what);
+            Info("timing over budget (not failed under -NoPerf or soak): " + what); return true;
         }
     }
 
@@ -87,11 +88,12 @@ namespace OpenWorld
         }
     }
 
-    /// <summary>No raids or other incidents during a self-test: they kill the walkers and add noise to perf numbers.</summary>
+    /// <summary>No raids or other incidents during a self-test: they kill the walkers and add noise to perf numbers.
+    /// The soak plays a quadrum, so it keeps the storyteller.</summary>
     [HarmonyPatch(typeof(Storyteller), nameof(Storyteller.StorytellerTick))]
     public static class Patch_NoIncidentsInSelfTest
     {
-        public static bool Prefix() => !SelfTest.Enabled;
+        public static bool Prefix() => !SelfTest.Enabled || SelfTest.Mode == "soak";
     }
 
     [HarmonyPatch(typeof(MapGenerator), nameof(MapGenerator.GenerateMap))]
@@ -152,6 +154,7 @@ namespace OpenWorld
                     "autosave" => SelfTestScripts.Autosave(),
                     "vehicles" => SelfTestScripts.Vehicles(),
                     "gravship" => SelfTestScripts.Gravship(),
+                    "soak" => SelfTestScripts.Soak(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
@@ -1448,7 +1451,7 @@ namespace OpenWorld
         {
             pawn.jobs.StopAll(); pawn.Position = CellFinder.StandableCellNear(cell, pawn.Map, 10); pawn.Notify_Teleported(); pawn.drafter.Drafted = true;
         }
-        static List<ulong> LoadedHashes(Map map)
+        static List<ulong> LoadedHashes(Map map, List<List<string>> lines = null)
         {
             // Use vanilla's exact eligibility checks, including references from every map,
             // without serializing the compressor grid or altering the map's saved state.
@@ -1462,7 +1465,14 @@ namespace OpenWorld
                 }
                 var result = new List<ulong>();
                 var w = map.GetComponent<Window>();
-                foreach (var c in Windows.Addresses(w)) result.Add(ChunkSnapshot.Capture(map, w.SlotRect(c.x, c.z).Cells).ContentHash(t => t.IsSaveCompressible()));
+                foreach (var c in Windows.Addresses(w))
+                {
+                    var snapshot = ChunkSnapshot.Capture(map, w.SlotRect(c.x, c.z).Cells);
+                    // Vanilla load spawns buildings after filth and wipes filth under non-standable ones (GenSpawn.SpawningWipes).
+                    snapshot.Things.RemoveAll(t => t is Filth && t.Position.GetThingList(map).Any(b => b is Building && GenSpawn.SpawningWipes(b.def, t.def)));
+                    result.Add(snapshot.ContentHash(t => t.IsSaveCompressible()));
+                    lines?.Add(snapshot.ContentLines(t => t.IsSaveCompressible())); // the hashed lines, for diffing a mismatch
+                }
                 return result;
             }
             finally { foreach (var pair in original) pair.Key.compressor = pair.Value; }
