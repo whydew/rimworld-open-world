@@ -58,15 +58,16 @@ namespace OpenWorldBaseline
         public static void Update()
         {
             if (finished) return;
-            PerfProbe.OnFrame();
-            if (script == null && Find.CurrentMap != null)
-            {
-                var map = Find.CurrentMap;
-                PlantCensus.Log(map, "vanilla", new (CellRect, Func<IntVec3, int>)[] { (map.BoundsRect(), _ => map.Tile.tileId) });
-                script = PerfProbe.Summary("baseline").GetEnumerator();
-            }
             try
             {
+                if (script == null)
+                {
+                    var map = Find.CurrentMap;
+                    if (map == null) return;
+                    PlantCensus.Log(map, "vanilla", new (CellRect, Func<IntVec3, int>)[] { (map.BoundsRect(), _ => map.Tile.tileId) });
+                    script = PerfProbe.Summary("baseline").GetEnumerator();
+                }
+                PerfProbe.OnFrame();
                 if (waiting != null)
                 {
                     if (Time.realtimeSinceStartup - waitStart > 2400f)
