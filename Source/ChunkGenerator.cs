@@ -496,8 +496,9 @@ namespace OpenWorld
                     // vanilla's region/global saturation checks would depend on loaded slots.
                     // VanillaSaturation stands in for SaturatedAt, which has no per-cell closed form: measured on clear unroofed Soil,
                     // vanilla map gen gave 0.4959 plants per cell against our 0.6472 (TemperateForest, seed openworld, 2026-12-11).
-                    // Other biomes are unmeasured.
-                    float plantChance = Mathf.Clamp01(biome.plantDensity * data.PlantDensityFactor * terrain.fertility * terrain.fertility * VanillaSaturation);
+                    // Biomes more than 15% off with it have their own factor (docs/plant-density.md).
+                    float saturation = BiomeSaturation.TryGetValue(biome.defName, out float own) ? own : VanillaSaturation;
+                    float plantChance = Mathf.Clamp01(biome.plantDensity * data.PlantDensityFactor * terrain.fertility * terrain.fertility * saturation);
                     if (!settlement && !terrain.passability.Equals(Traversability.Impassable) && terrain.fertility > 0 && (roof == null || cavern) && Rand.Value < plantChance)
                     {
                         // As vanilla CanEverPlantAt (chunks are never polluted): a wild plant off its terrain tags or pollution dies, and each death scans whole-map lists.
@@ -607,6 +608,9 @@ namespace OpenWorld
             }
         }
         const float VanillaSaturation = 0.763f;
+        // Measured 2026-12-18 (docs/plant-density.md): vanilla Desert saturates on the whole map, not locally, and vanilla
+        // Scarlands puts more plants on its low-fertility megastructure ground; both were about 20% short with 0.763.
+        static readonly Dictionary<string, float> BiomeSaturation = new Dictionary<string, float> { { "Desert", 0.976f }, { "Scarlands", 0.949f } };
         readonly Dictionary<BiomeDef, PawnKindDef[]> sortedAnimalsByBiome = new Dictionary<BiomeDef, PawnKindDef[]>();
 
         void GenerateAnimals(Map map, CellRect rect, int cx, int cz)

@@ -243,6 +243,15 @@ namespace OpenWorld
             var grid = GlobalGrid.Current;
             var generator = window.Generator;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            // Each cell's tile as the generator picks it (warped near tile borders). Settlement chunks get no wild plants in their base area.
+            PlantCensus.Log(map, "openworld", Enumerable.Range(0, window.Slots * window.Slots)
+                .Select(i => (x: window.ChunkX[i], z: window.ChunkZ[i], rect: window.SlotRect(window.ChunkX[i], window.ChunkZ[i])))
+                .Where(c => Settlements.Clearing(c.x, c.z, c.rect) == null)
+                .Select(c => (c.rect, (Func<IntVec3, int>)(cell =>
+                {
+                    var at = generator.Warped(GlobalGrid.Mod(c.x, grid.CircumferenceChunks) * 50 + cell.x - c.rect.minX, c.z * 50 + cell.z - c.rect.minZ);
+                    return grid.TileAtCell(at.x, at.y);
+                }))));
             SelfTest.Check(Cylinder.On(map) && window.ChunkX.Count == window.Slots * window.Slots && window.ChunkZ.Count == window.Slots * window.Slots,
                 $"gen: torus enabled and all {window.Slots * window.Slots} slot owners recorded");
             foreach (int offset in new[] { 0, 3, 7, 14 })
