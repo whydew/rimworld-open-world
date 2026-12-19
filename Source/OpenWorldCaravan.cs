@@ -491,7 +491,13 @@ namespace OpenWorld
         protected override void TickInterval(int delta)
         {
             base.TickInterval(delta);
+            var lost = Members.FirstOrDefault(p => p != null && (p.Destroyed || p.Dead));
             Members.RemoveAll(p => p == null || p.Destroyed || p.Dead);
+            if (lost != null && HasOrder && Members.Count > 0)
+            {
+                PauseMarch($"{lost.LabelShortCap} lost. Check dropped cargo and food, then resume");
+                Messages.Message($"{LabelCap} stopped after losing {lost.LabelShortCap}. Check supplies before resuming.", this, MessageTypeDefOf.CautionInput, false);
+            }
             if (!Members.Any(p => CaravanUtility.IsOwner(p, Faction.OfPlayer)))
             {
                 Destroy();
@@ -836,6 +842,22 @@ namespace OpenWorld
                 GenDraw.DrawWorldLineBetween(prev, goal);
         }
 
+        internal string RecoveryHint()
+        {
+            if (EventPaused) return "Resolve the encounter to continue.";
+            var patient = Members.FirstOrDefault(p => p.Spawned && p.Downed);
+            if (patient != null) return $"Tend {patient.LabelShortCap}. Wait until they can walk.";
+            var distressed = Members.FirstOrDefault(p => p.Spawned && p.InMentalState);
+            if (distressed != null) return $"Wait for {distressed.LabelShortCap} to recover.";
+            return WaitReason switch
+            {
+                "Path blocked" => "Right-click a reachable waypoint or choose Return home.",
+                "Member drafted" => "Undraft the group, then resume.",
+                "Hostiles nearby" => "Deal with nearby enemies, then resume.",
+                _ => null
+            };
+        }
+
         string DestinationLabel => ArrivalKind == CaravanArrivalKind.ReturnHome ? "home"
             : TargetSettlement?.Label ?? (DestinationTile.Valid ? Find.WorldGrid[DestinationTile].PrimaryBiome.LabelCap.ToString() : "the destination");
 
@@ -848,6 +870,7 @@ namespace OpenWorld
             if (HasOrder)
             {
                 sb.AppendLine(WaitReason is string reason ? $"Stopped en route to {DestinationLabel} ({reason})" : $"Travelling to {DestinationLabel}");
+                if (WaitReason != null && RecoveryHint() is string hint) sb.AppendLine(hint);
                 int etaTicks = EstimateTicks(RemainingCells);
                 sb.AppendLine((Paused || EventPaused ? "Travel after resuming: about " : "Arrives in about ") + etaTicks.ToStringTicksToPeriod());
                 if (CarriedFoodDays() is float foodDays)

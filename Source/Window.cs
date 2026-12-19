@@ -54,6 +54,7 @@ namespace OpenWorld
         public int Recycles, SpreadMessages;
         int lastSpreadMessage = -100000;
         public static Action<Window, RecycleInfo> AfterRecycle;
+        internal volatile bool QuestHome;
         public bool AutoMove = true;
         byte[] savedSnow;
         public sealed class RecycleInfo
@@ -325,6 +326,7 @@ namespace OpenWorld
             int nextNorth = GlobalGrid.Mod((OriginZ + dz + Slots) * 50 - 1, Size);
             if (Group.Any(p => p.Position.x == nextEast || p.Position.z == nextNorth)) { WarnSpread(); return null; }
             if (Loading.ForWindow(this)) return null;
+            if (!SelfTest.Enabled && !Departure.Confirm(this, leaving)) return null;
             var info = new RecycleInfo { Dx = dx, Dz = dz };
             Loading.Enqueue("recycle", this, RecycleSteps(dx, dz, leaving, info), (steps, worst) => { info.Steps = steps; info.WorstStepMs = worst; AfterRecycle?.Invoke(this, info); });
             return info;
@@ -883,6 +885,7 @@ namespace OpenWorld
             listing.Label($"Item steal chance: {AwayEvents.ItemStealChance:P0}");
             AwayEvents.ItemStealChance = listing.Slider(AwayEvents.ItemStealChance, 0, 1);
             listing.Gap();
+            listing.CheckboxLabeled("Warn before leaving a settlement", ref Departure.Warn);
             if (listing.ButtonText("Minimap settings...")) Find.WindowStack.Add(new Dialog_MinimapSettings());
             SettingsHeight = listing.CurHeight + 8;
             listing.End();
@@ -895,6 +898,7 @@ namespace OpenWorld
         {
             Scribe_Values.Look(ref Window.SettingSlots, "windowSlots", Window.DefaultRingSlots);
             Scribe_Values.Look(ref Window.CompactSplits, "compactSplits");
+            Scribe_Values.Look(ref Departure.Warn, "warnBeforeDeparture", true);
             Scribe_Values.Look(ref PerformanceUi.ShowDiagnostics, "showChunkDiagnostics", false);
             Window.SettingSlots = Math.Clamp(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots);
             Scribe_Values.Look(ref FastTravel.Enabled, "fastTravel", false);
