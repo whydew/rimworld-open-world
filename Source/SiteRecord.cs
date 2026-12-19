@@ -72,6 +72,18 @@ namespace OpenWorld
                 map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                 foreach (var step in steps)
                     step.def.genStep.Generate(map, step.parms);
+                // The wild animals were generated before the site layout. Move any
+                // trapped by its walls while all 25 chunks are still on the same map.
+                foreach (var animal in map.mapPawns.AllPawnsSpawned.ToList())
+                {
+                    if (!animal.RaceProps.Animal || animal.Faction != null || animal.Position.Walkable(map)) continue;
+                    var free = GenRadial.RadialCellsAround(animal.Position, 20, false)
+                        .FirstOrDefault(c => c.InBounds(map) && c.Standable(map) && c.GetFirstPawn(map) == null, IntVec3.Invalid);
+                    if (!free.IsValid) continue;
+                    if (SelfTest.Enabled) SelfTest.Info($"site: moving {animal.ThingID} from blocked {animal.Position} to {free}");
+                    animal.Position = free;
+                    animal.Notify_Teleported();
+                }
             }
             finally { map.info.parent = parent; }
             // Ideology's relic hunt ends when its altar's relic leaves the site; track it like a stash stack.
