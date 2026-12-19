@@ -1431,17 +1431,20 @@ namespace OpenWorld
         }
         // Fogged walkable cells beside revealed walkable ground: a reveal that stopped short.
         // Cells across the invisible wrap edge are far apart in the world (unconnected caves meet there).
-        static int FogFrontier(Map map)
+        static int FogFrontier(Map map, List<IntVec3> examples = null)
         {
             int count = 0; bool torus = Cylinder.On(map);
             foreach (var c in map.AllCells)
             {
-                if (!map.fogGrid.IsFogged(c) || !c.Walkable(map)) continue;
+                if (!map.fogGrid.IsFogged(c) || !c.Walkable(map) || !FogReveal.CanRevealThrough(map, c)) continue;
                 foreach (var d in GenAdj.CardinalDirections)
                 {
                     if (torus && Cylinder.CrossesWrapEdge(map, c, d)) continue;
                     var n = torus ? Cylinder.Wrap(c + d) : c + d;
-                    if (n.InBounds(map) && !map.fogGrid.IsFogged(n) && n.Walkable(map)) { count++; break; }
+                    if (!FogReveal.CanRevealThrough(map, n) || map.fogGrid.IsFogged(n) || !n.Walkable(map)) continue;
+                    count++;
+                    if (examples?.Count < 10) examples.Add(c);
+                    break;
                 }
             }
             return count;

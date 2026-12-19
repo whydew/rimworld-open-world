@@ -17,6 +17,7 @@ namespace OpenWorld
             var w = map.GetComponent<Window>();
             var group = w.Group.Where(p => p.IsColonistPlayerControlled).ToList();
             if (!SelfTest.Check(w.Initialized && group.Count > 0, "stream: walkers on a live window")) yield break;
+            int initialFogFrontier = FogFrontier(map);
             bool split = Windows.AutoSplit;
             Windows.AutoSplit = false;
             const int n = 6;
@@ -75,7 +76,10 @@ namespace OpenWorld
             SelfTest.Check(crossed.All(t => t > 0) && ready.All(t => t > 0), "stream: six crossings with clean incoming sections");
             SelfTest.Check(Enumerable.Range(0, n).Count(i => ready[i] > 0 && ready[i] < crossed[i]) >= 4,
                 "stream: median strip ready before the group reaches the original trigger");
-            SelfTest.Check(FogFrontier(map) == 0 && w.Pending.Count == 0, "stream: no fog frontier or pending slots");
+            var fogExamples = new List<IntVec3>();
+            int fogFrontier = FogFrontier(map, fogExamples);
+            SelfTest.Check(fogFrontier == 0, $"stream: no fog frontier (initial={initialFogFrontier}, final={fogFrontier}, examples={string.Join(", ", fogExamples)})");
+            SelfTest.Check(w.Pending.Count == 0, $"stream: no pending slots (count={w.Pending.Count})");
         }
     }
 }

@@ -1,3 +1,5 @@
+using System;
+using System.Linq;
 using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
@@ -11,6 +13,41 @@ namespace OpenWorld
     /// </summary>
     static class GravshipLanding
     {
+        [HarmonyPatch(typeof(GenStep_ScatterThings), "TryFindScatterCell")]
+        static class Patch_OrbitalScenarioScatter
+        {
+            static readonly Func<GenStep_ScatterThings, IntVec3, Map, bool> canScatterAt =
+                AccessTools.MethodDelegate<Func<GenStep_ScatterThings, IntVec3, Map, bool>>(
+                    AccessTools.Method(typeof(GenStep_ScatterThings), "CanScatterAt"));
+
+            static bool Prefix(GenStep_ScatterThings __instance, Map map, ref IntVec3 result, ref bool __result)
+            {
+                // The relay's scenario scatters supplies across a small amount of usable ground.
+                // Place each stack on a validated cell instead of relying on a cluster centre.
+                if (map.generatorDef?.defName != "OrbitalRelay" || __instance.def != null ||
+                    __instance.nearPlayerStart || __instance.nearMapCenter) return true;
+
+                bool Valid(IntVec3 cell) => canScatterAt(__instance, cell, map);
+                __result = CellFinderLoose.TryFindRandomNotEdgeCellWith(5, Valid, map, out result);
+                if (__result) return false;
+
+                result = map.AllCells.FirstOrDefault(c => !c.CloseToEdge(map, 5) && Valid(c), IntVec3.Invalid);
+                if (!result.IsValid)
+                {
+                    float spacing = __instance.minSpacing;
+                    try
+                    {
+                        __instance.minSpacing = 0;
+                        result = map.AllCells.FirstOrDefault(c => !c.CloseToEdge(map, 5) && Valid(c), IntVec3.Invalid);
+                    }
+                    finally { __instance.minSpacing = spacing; }
+                }
+                __result = result.IsValid;
+                if (!__result) Log.Warning($"[OpenWorld] no suitable orbital relay scatter cell for {__instance.thingDef.defName}");
+                return false;
+            }
+        }
+
         static bool OnSurface(Gravship gravship) => gravship.destinationTile.Valid && gravship.destinationTile.Layer == Find.WorldGrid.Surface;
 
         // Mirrors GravshipUtility.ArriveExistingMap with the open-world map and landing cell. False: let vanilla land it.

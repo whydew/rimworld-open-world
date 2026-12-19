@@ -1006,4 +1006,26 @@ namespace OpenWorld
     {
         public static void Prefix(ref IEnumerable<GenStepWithParams> genStepDefs, Map map) => Patch_OpenWorldGenSteps.Prefix(ref genStepDefs, map);
     }
+
+    // FinalizeLoading invokes PostMapInit even though the plant's leafless state was saved.
+    // A travelling window may now be cold enough to change that state before its first tick.
+    [HarmonyPatch(typeof(Map), nameof(Map.FinalizeLoading))]
+    static class Patch_WindowPlantLoad
+    {
+        [ThreadStatic] static Map loadingWindow;
+
+        static void Prefix(Map __instance, out Map __state)
+        {
+            __state = loadingWindow;
+            if (__instance.GetComponent<Window>() is { Initialized: true }) loadingWindow = __instance;
+        }
+
+        static void Finalizer(Map __state) => loadingWindow = __state;
+
+        [HarmonyPatch(typeof(Plant), nameof(Plant.PostMapInit))]
+        static class Patch_PreserveLeaflessState
+        {
+            static bool Prefix(Plant __instance) => loadingWindow == null || __instance.Map != loadingWindow;
+        }
+    }
 }

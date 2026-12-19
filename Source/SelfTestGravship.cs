@@ -23,6 +23,9 @@ namespace OpenWorld
             var relay = Find.CurrentMap;
             SelfTest.Check(!Windows.IsWindow(relay) && relay.Tile.Layer != Find.WorldGrid.Surface && Windows.All.Count == 0,
                 $"gravship: start map is the vanilla orbital relay (layer={relay.Tile.Layer}, generator={relay.generatorDef?.defName}, windows={Windows.All.Count})");
+            var panels = DefDatabase<ThingDef>.GetNamed("GravlitePanel");
+            int scatteredPanels = relay.listerThings.ThingsOfDef(panels).Sum(thing => thing.stackCount);
+            SelfTest.Check(scatteredPanels >= 400, $"gravship: orbital relay has the scenario's gravlite panels ({scatteredPanels})");
             var engine = relay.listerThings.AllThings.OfType<Building_GravEngine>().FirstOrDefault();
             if (!SelfTest.Check(engine != null, "gravship: the start map has a grav engine")) yield break;
 
@@ -46,6 +49,7 @@ namespace OpenWorld
                 $"gravship: the emptied departure window closed and stored chunk {firstChunk}");
             string errors = Windows.CheckOwnership();
             SelfTest.Check(errors.Length == 0, "gravship: ownership " + (errors.Length == 0 ? "OK" : errors));
+            SelfTest.Check(SelfTest.Errors == 0, $"gravship: zero red errors ({SelfTest.Errors})");
         }
 
         // Board the crew, take off to the tile, confirm the landing at the first valid spot, wait until the ship stands.
