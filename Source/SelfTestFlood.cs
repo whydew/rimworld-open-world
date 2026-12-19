@@ -68,6 +68,9 @@ namespace OpenWorld
             int voidFlooded = centre.Cells.Count(c => map.terrainGrid.TempTerrainAt(c) != null);
             SelfTest.Check(flooded > 0 && voidFlooded == 0, $"flood: spreads onto {flooded} owned cells and {voidFlooded} void cells");
             CheckOwnership("after spreading");
+            var wetCell = pond.ExpandedBy(2).Cells.First(c => map.terrainGrid.TempTerrainAt(c) != null);
+            var wetChunk = ChunkSnapshot.Capture(map, new[] { wetCell });
+            SelfTest.Check(wetChunk.TerrainTimers.Any(t => t.Id >= 2000), "flood: an active flood gets a recession timer on capture");
 
             // 3. The centre chunk returns, then unloads again: the flood stays on its map.
             FloodRestore(w, cx, cz);
