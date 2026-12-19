@@ -65,16 +65,41 @@ namespace OpenWorld
                 if (SelfTest.Enabled && SelfTest.Mode == "catchup") SelfTest.Info($"catchup: weather chunk=({snapshot.X},{snapshot.Z}) sample={i} temp={temp:F3} rain={weather.rain:F4} snow={weather.snow:F4}");
             }
             float outdoor = GenTemperature.GetTemperatureFromSeasonAtTile(Find.TickManager.TicksAbs, tile);
+            var cellSet = new HashSet<IntVec3>(snapshot.Cells);
+            var poweredCoolers = ApplyPower(map, snapshot, cellSet, elapsed, meanSun);
+            var refrigerated = new Dictionary<Room, float>();
+            var refrigeratedRotRates = new Dictionary<Room, float>();
+            if (poweredCoolers != null)
+                foreach (var cooler in poweredCoolers)
+                {
+                    var cold = cooler.Position + IntVec3.South.RotatedBy(cooler.Rotation);
+                    var hot = cooler.Position + IntVec3.North.RotatedBy(cooler.Rotation);
+                    if (!cold.InBounds(map) || !hot.InBounds(map) || cold.Impassable(map) || hot.Impassable(map)) continue;
+                    var room = cold.GetRoom(map);
+                    if (room == null || room.UsesOutdoorTemperature || hot.GetRoom(map) == room || !room.Cells.All(cellSet.Contains)) continue;
+                    float target = cooler.GetComp<CompTempControl>().TargetTemperature;
+                    refrigerated[room] = refrigerated.TryGetValue(room, out float existing) ? Math.Min(existing, target) : target;
+                }
             // Only rooms wholly inside this chunk: a room reaching into loaded chunks kept running (coolers, heaters).
-            var rooms = new HashSet<Room>(); var cellSet = new HashSet<IntVec3>(snapshot.Cells);
+            var rooms = new HashSet<Room>();
             foreach (var c in snapshot.Cells)
             {
                 var room = c.GetRoom(map);
                 if (room != null && rooms.Add(room) && !room.UsesOutdoorTemperature && room.Cells.All(cellSet.Contains))
-                    room.Temperature = RoomTempAfterGap(room.Temperature, outdoor, elapsed);
+                {
+                    float drifted = RoomTempAfterGap(room.Temperature, outdoor, elapsed);
+                    if (refrigerated.TryGetValue(room, out float target))
+                    {
+                        room.Temperature = Math.Min(drifted, target);
+                        refrigeratedRotRates[room] = temperatures.Average(temp => GenTemperature.RotRateAtTemperature(Math.Min(temp, target)));
+                    }
+                    else room.Temperature = drifted;
+                }
             }
             int plants = 0, grown = 0, rotted = 0, deteriorated = 0, fuel = 0, batteries = 0, animals = 0;
-            ApplyPower(map, snapshot, cellSet, elapsed, meanSun);
+            int foodSpoiled = 0, animalDeaths = 0;
+            bool colonyChunk = snapshot.Zones.Count > 0
+                || snapshot.Things.Any(t => t is Building && t.Spawned && t.Map == map && t.Faction == Faction.OfPlayer);
             var growthFactors = new Dictionary<ThingDef, float>();
             // Plants start at a random age (as vanilla), so many reach their lifespan over a gap; one batched removal
             // instead of a whole-map list scan per plant (5 s for one fixture chunk).
@@ -132,8 +157,13 @@ namespace OpenWorld
                 if (rot != null && rot.Active)
                 {
                     float before = rot.RotProgress;
-                    rot.RotProgress += meanRot * elapsed;
+                    var room = refrigeratedRotRates.Count > 0 ? thing.Position.GetRoom(map) : null;
+                    float rate = room != null && refrigeratedRotRates.TryGetValue(room, out float roomRate) ? roomRate : meanRot;
+                    bool freshFood = colonyChunk && thing.def.category == ThingCategory.Item
+                        && thing.def.IsNutritionGivingIngestible && rot.Stage == RotStage.Fresh;
+                    rot.RotProgress += rate * elapsed;
                     if (rot.RotProgress > before) rotted++;
+                    if (freshFood && rot.Stage != RotStage.Fresh) foodSpoiled += thing.stackCount;
                     if (rot.Stage != RotStage.Fresh && rot.PropsRot.rotDestroys) thing.Destroy(DestroyMode.Vanish);
                     else
                     {
@@ -151,7 +181,13 @@ namespace OpenWorld
                 }
                 if (thing is Pawn pawn)
                 {
-                    if (!pawn.RaceProps.Humanlike) { pawn.ageTracker.AgeTickMothballed(elapsed); animals++; }
+                    if (!pawn.RaceProps.Humanlike)
+                    {
+                        bool playerAnimal = pawn.RaceProps.Animal && pawn.Faction == Faction.OfPlayer && !pawn.Dead;
+                        pawn.ageTracker.AgeTickMothballed(elapsed);
+                        if (playerAnimal && pawn.Dead) animalDeaths++;
+                        animals++;
+                    }
                     continue;
                 }
                 // As vanilla SteadyEnvironmentEffects.TryDoDeteriorate: the thing itself, plus a corpse's worn apparel.
@@ -188,10 +224,11 @@ namespace OpenWorld
             if (ApplySnow(map, snapshot, temperatures, snowRates, elapsed)) LastChangedVisuals = true;
             int regrown = Regrow(map, snapshot, elapsed);
             if (rotted > 0 || deteriorated > 0 || regrown > 0) LastChangedVisuals = true;
-            FeedAnimals(map, snapshot, elapsed);
+            animalDeaths += FeedAnimals(map, snapshot, elapsed);
             if (SelfTest.Enabled) SelfTest.Info($"catchup chunk=({snapshot.X},{snapshot.Z}) elapsedDays={elapsed / 60000f:F2} meanTemp={meanTemp:F2} plants={plants} grown={grown} died={deadPlants.Count} rotted={rotted} deteriorated={deteriorated} fuel={fuel} batteries={batteries} animals={animals} ms={timer.Elapsed.TotalMilliseconds:F2}");
             if (SelfTest.Enabled && SelfTest.Mode == "catchup") SelfTest.Info($"catchup: regrown={regrown}");
-            AwayEvents.Resolve(map, snapshot, elapsed);
+            if (AwayEvents.Resolve(map, snapshot, elapsed, colonyChunk ? deteriorated : 0, animalDeaths, foodSpoiled))
+                LastChangedVisuals = true;
         }
     }
 }

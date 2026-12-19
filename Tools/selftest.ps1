@@ -8,7 +8,13 @@
 # Modes: baseline (vanilla map with shared FPS, TPS, memory and save/load probe),
 #        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md),
 #        autosave (replay an Open World save with -FixtureSave <path.rws> in isolated data),
+#        commitment (two single-slot autosaves, anchored ship casket and stored Royalty shuttle),
+#        legacysave (generate and reload an Open World save without a format marker),
+#        vanillasave (load a colony saved without Open World, -FixtureSave <path.rws>: "needs a new game" message, file unchanged),
+#        soak (hidden 1.0 gate: one quadrum with the storyteller on, in six cycles of walk, split/merge, raid, play and save/load;
+#              about 1 h, timeout 4 h),
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
+#        handoverdefeat (split, merge and relocate the last colonist, then verify game over after death),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
 #        travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
 #        ui (world fast travel, colonist and base markers, stored base and window minimap),
@@ -21,6 +27,8 @@
 #        away (stored outpost raids, reports, controls and deterministic outcomes),
 #        droppods (real non-quick start: colonists fall in pods; the start window must stay open),
 #        gravship (Odyssey "The Gravship" start stays at the orbital relay; landings from orbit and from a window enter the open world),
+#        endgame (construct a ship, fire scheduled reactor startup raids and launch to victory credits),
+#        flood (Odyssey torrential-rain flood: void centre slot, no spread into void, stays on its map across unloads),
 #        recycle (12 forced recycles, timing through clean meshes and replaying mesh work on fresh strips),
 #        stream (walk east at ultrafast, checking six strips against the original two-chunk trigger),
 #        vehicles (Vehicle Framework grids and reachability around six recycles; needs -ExtraMods with
@@ -125,12 +133,17 @@ if ($Modes.Count -gt 0) {
 }
 
 $useNoPerf = $NoPerf.IsPresent -or ($Modes.Count -gt 0 -and -not $Perf.IsPresent)
-if ($modeList -contains 'autosave') {
+$fixtureMode = @('autosave', 'vanillasave') | Where-Object { $modeList -contains $_ } | Select-Object -First 1
+if ($fixtureMode) {
     if ($modeList.Count -ne 1 -or !$FixtureSave -or !(Test-Path -LiteralPath $FixtureSave -PathType Leaf)) {
-        throw "Run autosave alone with -FixtureSave <path.rws>"
+        throw "Run $fixtureMode alone with -FixtureSave <path.rws>"
     }
     $useNoPerf = $true
     if (!$PSBoundParameters.ContainsKey('Size')) { $Size = 550 }
+}
+if ($modeList -contains 'soak') {
+    if (!$PSBoundParameters.ContainsKey('Size')) { $Size = 550 }
+    if (!$PSBoundParameters.ContainsKey('TimeoutSeconds')) { $TimeoutSeconds = 14400 }
 }
 if ($modeList -contains 'expedition') {
     if ($modeList.Count -ne 1 -or $NoPerf) { throw "Run expedition alone with performance logging enabled" }
@@ -199,9 +212,9 @@ try {
             $dataDir = Join-Path $modeDir "data"
             $cfgDir = Join-Path $dataDir "Config"
             New-Item -ItemType Directory -Force $cfgDir | Out-Null
-            if ($nextMode -eq 'autosave') {
+            if ($nextMode -eq $fixtureMode) {
                 $saves = Join-Path $dataDir 'Saves'
-                if (Test-Path -LiteralPath $saves) { throw "Choose a fresh autosave -OutDir" }
+                if (Test-Path -LiteralPath $saves) { throw "Choose a fresh $fixtureMode -OutDir" }
                 New-Item -ItemType Directory -Path $saves | Out-Null
                 Copy-Item -LiteralPath $FixtureSave -Destination (Join-Path $saves 'OpenWorldFixture.rws')
                 (Get-FileHash -LiteralPath $FixtureSave).Hash | Set-Content (Join-Path $modeDir 'fixture.sha256')
@@ -334,7 +347,7 @@ foreach ($m in $modeList) {
             if ($m -eq 'baseline') {
                 if ($clean) { Set-Content -Path $baselineFile -Value $summary.Line -Encoding UTF8 }
                 else { Write-Output "[OWTEST] baseline run not clean; $baselineFile left unchanged" }
-            } elseif ($m -ne "expedition" -and (Test-Path $baselineFile)) {
+            } elseif ($m -notin @('expedition', 'soak') -and (Test-Path $baselineFile)) {
                 $comparison = @(Compare-PerfSummary $summary.Line (Get-Content $baselineFile -Raw))
                 $comparison | Write-Output
                 $comparison | Set-Content (Join-Path $inst.ModeDir 'perf-vs-baseline.txt') -Encoding UTF8

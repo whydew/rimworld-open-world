@@ -37,7 +37,34 @@ namespace OpenWorld
         Dictionary<(int x, int z), int> frozenLookup;
         Dictionary<(int x, int z), int> snapshotLookup;
         public int SnapshotVersion { get; private set; }
+        // Open World save format. 0 means the format marker is absent.
+        // A future format change bumps this and branches on the loaded value.
+        public const int CurrentSaveVersion = 1;
+        public int SaveVersion;
+        // True when the save held this component, i.e. the game was started with Open World.
+        internal bool LoadedFromSave;
         public ChunkStore(Game game) { }
+        public override void StartedNewGame() => SaveVersion = CurrentSaveVersion;
+        public override void LoadedGame()
+        {
+            if (SaveVersion > CurrentSaveVersion)
+            {
+                LongEventHandler.ExecuteWhenFinished(() => Find.WindowStack.Add(new Dialog_MessageBox(
+                    $"This colony needs Open World save format {SaveVersion}. Update Open World before loading it.",
+                    "Main menu", GenScene.GoToMainMenu, title: "Newer Open World save", cancelAction: GenScene.GoToMainMenu)));
+            }
+            else if (!LoadedFromSave)
+            {
+                // A colony started without the mod: its maps were never windows. Don't let it run or be saved.
+                Log.Warning("[OpenWorld] This save was not started with Open World; returning to the main menu without saving.");
+                LongEventHandler.ExecuteWhenFinished(() => Find.WindowStack.Add(new Dialog_MessageBox(
+                    "This colony wasn't started with Open World, and Open World can't be added to an existing save.\n\n" +
+                    "Your save file has not been changed. Start a new game to play Open World, or disable Open World to keep playing this colony.",
+                    "Main menu", GenScene.GoToMainMenu, title: "Open World needs a new game", cancelAction: GenScene.GoToMainMenu)));
+            }
+            else if (SaveVersion == 0)
+                Log.Warning("[OpenWorld] This Open World save has no format marker. Loading will continue, but this save is unsupported.");
+        }
         public static ChunkStore Current => CurrentGame.GetComponent<ChunkStore>();
         static Game CurrentGame => Verse.Current.Game;
         internal int? TestCircumference;
@@ -130,10 +157,15 @@ namespace OpenWorld
             snapshotLookup[(cx, z)] = Snapshots.Count;
             Snapshots.Add(snapshot);
             SnapshotVersion++;
+            WorldMapUi.Current?.RecordStored(snapshot);
         }
         public override void ExposeData()
         {
             if (Scribe.mode == LoadSaveMode.Saving) FrozenChunks.FlushPending();
+            if (Scribe.mode == LoadSaveMode.LoadingVars) LoadedFromSave = true;
+            if (Scribe.mode == LoadSaveMode.Saving && SaveVersion == 0 && LoadedFromSave)
+                SaveVersion = CurrentSaveVersion;
+            Scribe_Values.Look(ref SaveVersion, "saveVersion", 0);
             Scribe_Collections.Look(ref Snapshots, "openWorldChunks", LookMode.Deep);
             Scribe_Collections.Look(ref Sites, "chunkSites", LookMode.Deep);
             Scribe_Collections.Look(ref BuiltLandmarks, "builtLandmarks", LookMode.Value);
@@ -210,6 +242,7 @@ namespace OpenWorld
         internal List<IntVec3> customCells;
         public CellCollection Cells => new CellCollection(this);
         public List<Thing> Things = new List<Thing>();
+        internal List<int> PoweredCoolers;
         public PackedPlant[] PackedPlants;
         public PackedRock[] PackedRocks;
         public List<Designation> Designations = new List<Designation>();
@@ -312,6 +345,7 @@ namespace OpenWorld
         public void ExposeData()
         {
             Scribe_Values.Look(ref X, "x"); Scribe_Values.Look(ref Z, "z"); Scribe_Values.Look(ref UnloadTick, "unloadTick");
+            Scribe_Collections.Look(ref PoweredCoolers, "poweredCoolers", LookMode.Value);
             if (Scribe.mode == LoadSaveMode.Saving)
             {
                 if (customCells == null && CellCount == GlobalGrid.ChunkSize * GlobalGrid.ChunkSize)
@@ -509,6 +543,10 @@ namespace OpenWorld
             return false;
         }
 
+        // Odyssey's Flood is one map-wide controller that vanilla spawns at map.Center, whatever chunk
+        // (or void) is there. It stays with its map: never captured, unloaded or moved by a handover.
+        internal static bool MapScoped(Thing t) => t is Flood;
+
         public static ChunkSnapshot Capture(Map map, CellRect rect, bool metadata = true, bool intersecting = false)
             => CaptureInternal(map, rect.Cells, rect, metadata, intersecting);
 
@@ -645,7 +683,7 @@ namespace OpenWorld
                 for (int k = 0; k < list.Count; k++)
                 {
                     var t = list[k];
-                    if ((!intersecting && !Contains(t.Position)) || Window.PlayerPawn(t) || t is Fire || t.def.category == ThingCategory.Mote) continue;
+                    if ((!intersecting && !Contains(t.Position)) || Window.PlayerPawn(t) || t is Fire || t.def.category == ThingCategory.Mote || MapScoped(t)) continue;
                     if (n <= ushort.MaxValue)
                     {
                         if (t is Plant plant && plant.Position == c && CanPackPlant(plant, refs))
@@ -677,7 +715,14 @@ namespace OpenWorld
                 }
             }
             s.Things = new List<Thing>(things.Count);
-            foreach (var t in things) s.Things.Add(t);
+            foreach (var t in things)
+            {
+                s.Things.Add(t);
+                if (t is not Building_Cooler cooler) continue;
+                // Removing a transmitter can switch off its consumers before those consumers despawn.
+                s.PoweredCoolers ??= new List<int>();
+                if (cooler.GetComp<CompPowerTrader>().PowerOn) s.PoweredCoolers.Add(cooler.thingIDNumber);
+            }
             if (packedPlantsScratch.Count > 0) s.PackedPlants = packedPlantsScratch.ToArray();
             if (packedRocksScratch.Count > 0) s.PackedRocks = packedRocksScratch.ToArray();
             if (metadata && !intersecting)
@@ -730,6 +775,20 @@ namespace OpenWorld
                     int index = s.IndexOfCell(entry.cell);
                     if (index >= 0) s.TerrainTimers.Add(new CellMembership { Id = Math.Max(0, entry.tick - s.UnloadTick), Cells = new List<int> { index } });
                 }
+            if (ModsConfig.OdysseyActive)
+                foreach (var thing in map.thingGrid.ThingsListAtFast(map.Center))
+                    if (thing is TorrentialRainFlood rain && rainCells(rain).Count > 0)
+                    {
+                        var wet = rainCells(rain);
+                        int first = wet.Values.Min();
+                        foreach (var pair in wet)
+                        {
+                            int index = s.IndexOfCell(pair.Key);
+                            if (index >= 0 && map.terrainGrid.TempTerrainAt(pair.Key) != null &&
+                                !s.TerrainTimers.Any(timer => timer.Cells[0] == index))
+                                s.TerrainTimers.Add(new CellMembership { Id = 2000 + pair.Value - first, Cells = new List<int> { index } });
+                        }
+                    }
             sample?.End("snapshotCapture");
             return s;
         }
@@ -782,13 +841,14 @@ namespace OpenWorld
                     for (int i = 0; i < toRelease.Count; i++)
                         map.reservationManager.Release(toRelease[i].target, toRelease[i].claimant, toRelease[i].job);
                 RemovePendingTerrain(map, cells);
+                RemoveFloodSources(map, cells);
                 map.roofCollapseBuffer.CellsMarkedToCollapse.RemoveAll(cells.Contains);
             }
             UnloadPhaseMs[1] += phase.Elapsed.TotalMilliseconds; phase.Restart();
             var all = new HashSet<Thing>(set, ReferenceEqualityComparer.Instance);
             var tg = map.thingGrid;
             foreach (var c in cells) foreach (var t in tg.ThingsListAtFast(c))
-                if (cells.Contains(t.Position) && !Window.PlayerPawn(t)) all.Add(t);
+                if (cells.Contains(t.Position) && !Window.PlayerPawn(t) && !MapScoped(t)) all.Add(t);
             // Stopping a job above can drop a carried thing into these cells; it belongs to that cell's snapshot.
             var owner = new Dictionary<IntVec3, ChunkSnapshot>(cells.Count);
             foreach (var s in snapshots) foreach (var c in s.Cells) owner[c] = s;
@@ -913,9 +973,7 @@ namespace OpenWorld
                         map.reservationManager.ReleaseAllForTarget(t);
                         if (t is IAttackTarget attack) map.attackTargetReservationManager.ReleaseAllForTarget(attack);
                         if (t is Pawn p && Find.WorldPawns.Contains(p)) throw new InvalidOperationException("Snapshot pawn is also a world pawn: " + p);
-                        // A lord is map state; a pawn leaving the window (to the store or another map) leaves it.
-                        if (t is Pawn lordPawn) lordPawn.GetLord()?.Notify_PawnLost(lordPawn, PawnLostCondition.ExitedMap);
-                        t.DeSpawn(DestroyMode.Vanish);
+                        SnapshotTransfer.Remove(t);
                         if (timer.Elapsed.TotalMilliseconds >= 6)
                         {
                             BatchRemoval.AddDespawnMs(timer.Elapsed.TotalMilliseconds);
@@ -928,6 +986,9 @@ namespace OpenWorld
                 finally { BatchRemoval.End(); }
             }
             finally { SnapshotScope.Exit(); }
+            // Process delayed deregistration before the same comps can join a different map.
+            if (things.Any(t => t is Building b && b.GetComp<CompPower>() != null))
+                map.powerNetManager.UpdatePowerNetsAndConnections_First();
         }
 
         static void DespawnDroppedInCells(Map map, ThingGrid tg, HashSet<IntVec3> cells, HashSet<Thing> seen, Dictionary<IntVec3, ChunkSnapshot> owner)
@@ -935,7 +996,7 @@ namespace OpenWorld
             // A despawning pawn's job ends and can drop what it carried into these cells after capture.
             var dropped = new HashSet<Thing>(ReferenceEqualityComparer.Instance);
             foreach (var c in cells) foreach (var t in tg.ThingsListAtFast(c))
-                if (cells.Contains(t.Position) && !Window.PlayerPawn(t) && (seen == null || !seen.Contains(t)) && !(t is Fire) && t.def.category != ThingCategory.Mote && dropped.Add(t))
+                if (cells.Contains(t.Position) && !Window.PlayerPawn(t) && (seen == null || !seen.Contains(t)) && !(t is Fire) && t.def.category != ThingCategory.Mote && !MapScoped(t) && dropped.Add(t))
                     owner[t.Position].Things.Add(t);
             if (dropped.Count > 0)
                 using (new SnapshotScope())
@@ -1154,6 +1215,7 @@ namespace OpenWorld
             }
             nonItems.Sort((a, b) => (a is Building ? 0 : 1).CompareTo(b is Building ? 0 : 1));
             foreach (var step in SpawnThingsSliced(map, nonItems)) yield return step;
+            SnapshotTransfer.Current.Restore(map);
             if (PackedPlants != null && PackedPlants.Length > 0)
             {
                 int plantNext = 0;
@@ -1227,6 +1289,8 @@ namespace OpenWorld
                     try
                     {
                         t.def.randomizeRotationOnSpawn = false;
+                        if (t is SignalAction_Incident incident && incident.incidentParms != null && incident.incidentParms.target == null)
+                            incident.incidentParms.target = map;
                         GenSpawn.Spawn(t, position, map, rotation, WipeMode.Vanish, respawningAfterLoad: true);
                         // DeSpawn discards the pather; load-style SpawnSetup deliberately does not reset it.
                         // This is a live transfer, so there is no saved path state for PostMapInit to resume.
@@ -1364,6 +1428,25 @@ namespace OpenWorld
             }
             return result;
         }
+        // Vanilla keeps the controller at map.Center, but its spread sources belong to the
+        // departing terrain. GetNextCell checks only neighbors, even after the slot is reused.
+        static readonly AccessTools.FieldRef<Flood, HashSet<IntVec3>[]> floodSources =
+            AccessTools.FieldRefAccess<Flood, HashSet<IntVec3>[]>("openCellWeights");
+
+        static readonly AccessTools.FieldRef<TorrentialRainFlood, Dictionary<IntVec3, int>> rainCells =
+            AccessTools.FieldRefAccess<TorrentialRainFlood, Dictionary<IntVec3, int>>("floodedCells");
+
+        static void RemoveFloodSources(Map map, HashSet<IntVec3> cells)
+        {
+            foreach (var thing in map.thingGrid.ThingsListAtFast(map.Center))
+                if (thing is Flood flood)
+                    {
+                    foreach (var sources in floodSources(flood)) sources.RemoveWhere(cells.Contains);
+                    if (flood is TorrentialRainFlood rain)
+                        foreach (var cell in cells) rainCells(rain).Remove(cell);
+                }
+        }
+
         static void RemovePendingTerrain(Map map, HashSet<IntVec3> cells)
         {
             var entries = PendingTerrain(map);
@@ -1451,8 +1534,11 @@ namespace OpenWorld
             for (int n = 0; n < CellCount; n++)
                 lines.Add($"cell {CellAt(n)} " + string.Join(",", Enumerable.Range(0, 8).Select(k => k < 6 && values[n * 8 + k] != 0 ? Palette[values[n * 8 + k] - 1] : values[n * 8 + k].ToString())));
             var thingLines = Things.OrderBy(t => t.thingIDNumber).Select(t =>
-                $"thing {(normalizeId?.Invoke(t) == true ? "compressed" : t.ThingID)}:{t.def.defName}:{t.Position}:{t.Rotation.AsInt}:{t.stackCount}:{t.HitPoints}:{(t is Plant plant ? plant.Growth : 0)}");
-            // Vanilla regenerates IDs of unreferenced compressible map things on load.
+                normalizeId?.Invoke(t) == true
+                    ? $"thing compressed:{t.def.defName}:{t.Position}:-:{t.stackCount}:{t.HitPoints}:{(t is Plant p ? p.Growth : 0)}"
+                    : $"thing {t.ThingID}:{t.def.defName}:{t.Position}:{(normalizeId != null && t is Pawn ? "-" : t.Rotation.AsInt.ToString())}:{t.stackCount}:{t.HitPoints}:{(t is Plant plant ? plant.Growth : 0)}");
+            // Vanilla regenerates IDs and rotations of unreferenced compressible map things on load
+            // (MapFileCompressor.ThingsToSpawnAfterLoad saves only def and cell), and pawns re-face on spawn (Pawn_RotationTracker.Notify_Spawned).
             // Sort their records independently of those IDs only for loaded-map comparisons.
             lines.AddRange(normalizeId == null ? thingLines : thingLines.OrderBy(line => line, StringComparer.Ordinal));
             if (PackedRocks != null && PackedRocks.Length > 0)
@@ -1503,6 +1589,9 @@ namespace OpenWorld
     static class Patch_SnapshotRoof { static bool Prefix() => !SnapshotScope.Active; }
     [HarmonyPatch(typeof(CompAssignableToPawn), nameof(CompAssignableToPawn.PostDeSpawn))]
     static class Patch_SnapshotOwners { static bool Prefix() => !SnapshotScope.Active; }
+    // A reliquary drops its relic when it despawns; a stored chunk keeps the relic inside.
+    [HarmonyPatch(typeof(CompThingContainer), nameof(CompThingContainer.PostDeSpawn))]
+    static class Patch_SnapshotContainer { static bool Prefix() => !SnapshotScope.Active; }
     [HarmonyPatch(typeof(Building_Bed), nameof(Building_Bed.DeSpawn))]
     static class Patch_SnapshotBed
     {

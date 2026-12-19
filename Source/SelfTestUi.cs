@@ -74,17 +74,33 @@ namespace OpenWorld
             var w = Find.CurrentMap.GetComponent<Window>(); w.AutoMove = false;
             var group = w.map.mapPawns.FreeColonistsSpawned.ToList();
             if (!SelfTest.Check(group.Count >= 2, "ui: start group has colonists")) yield break;
+            var grid = GlobalGrid.Current;
+            var preview = StartSitePreview.DescribeTile(w.map.Tile, grid.CircumferenceCells, grid.LatitudeCells);
+            SelfTest.Check(preview.Contains("cells") && (preview.Contains("On foot") || preview.Contains("No reachable settlements")),
+                "ui: landing site distances and travel estimate " + preview.Replace('\n', ' '));
             SelfTest.Check(OpenWorldMod.Presets.Length == 3 && OpenWorldMod.Presets.All(p => p.Slots >= Window.MinRingSlots && p.Slots <= Window.MaxRingSlots)
                 && OpenWorldMod.Presets.Any(p => p.Slots == Window.DefaultRingSlots), "ui: render distance presets are in range and include the default");
             var settings = new Dialog_ModSettings(LoadedModManager.GetMod<OpenWorldMod>());
             Find.WindowStack.Add(settings);
             foreach (var wait in Screenshot("ui_settings", group[0].Position, 40)) yield return wait;
+            SelfTest.Check(LoadedModManager.GetMod<OpenWorldMod>().SettingsHeight > 400,
+                "ui: settings use a continuous scrolling column through the final controls");
             // A changed slider shows that this colony keeps its size.
             int savedSlots = Window.SettingSlots; Window.SettingSlots = savedSlots == Window.MinRingSlots ? savedSlots + 2 : Window.MinRingSlots;
             SelfTest.Check(Window.LiveRingSlots() == w.Slots && Window.RingSlots == w.Slots, $"ui: running colony keeps {w.Slots} chunks after the setting changed");
             foreach (var wait in Screenshot("ui_settings_changed", group[0].Position, 40)) yield return wait;
             Window.SettingSlots = savedSlots;
             settings.Close(false);
+            var (activeWindows, loadedChunks, storedChunks) = PerformanceUi.ReadCounts();
+            SelfTest.Check(activeWindows == 1 && loadedChunks == w.Slots * w.Slots && storedChunks == 0,
+                $"ui: diagnostics report one start window, {w.Slots * w.Slots} loaded chunks and no snapshots ({activeWindows}/{loadedChunks}/{storedChunks})");
+            bool savedDiagnostics = PerformanceUi.ShowDiagnostics;
+            PerformanceUi.ShowDiagnostics = true;
+            try
+            {
+                foreach (var wait in Screenshot("ui_chunk_diagnostics", group[0].Position, 40)) yield return wait;
+            }
+            finally { PerformanceUi.ShowDiagnostics = savedDiagnostics; }
             Destinations.Current.Ensure();
             var home = Destinations.Current.Entries.Single(d => d.Landing);
             var places = Places.Options();
@@ -131,10 +147,27 @@ namespace OpenWorld
                 UnityEngine.Vector3.Dot(m.Point.normalized, GlobalGrid.Current.DirectionOfCell(m.Cell.x + .5f, m.Cell.z + .5f)) > .999999f),
                 "ui: marker positions match each colonist's exact global cell");
             float expectedWealth = walls.Sum(t => t.MarketValue) + bed.MarketValue + steel.MarketValue * steel.stackCount;
-            if (!SelfTest.Check(ui.Base?.Loaded == w && ui.Base.Buildings >= walls.Count + 1 && ui.Base.Chunks >= 1
+            if (!SelfTest.Check(ui.Base?.Loaded == w && ui.Base.State == WorldBase.SimulationState.Active && ui.Base.Buildings >= walls.Count + 1 && ui.Base.Chunks >= 1
                 && ui.Base.Colonists > 0 && ui.Base.Wealth >= expectedWealth - .01f,
                 $"ui: loaded base has fixture buildings, colonists and plausible wealth ({ui.Base?.Wealth:F2} >= {expectedWealth:F2})")) yield break;
             float wealth = ui.Base.Wealth; var baseChunk = ui.Base.Arrival;
+            ui.Primary = baseChunk;
+            ui.places.Add(new WorldMapUi.Place { Name = "Greenfield", Site = true, Chunk = baseChunk });
+            ui.places.Add(new WorldMapUi.Place { Name = "Ore", Chunk = baseChunk + IntVec3.East });
+            ui.Refresh(true);
+            SelfTest.Check(ui.Base.Name == "Greenfield" && Departure.Risk(w, null) != null, "ui: named home has departure warning");
+            bool continued = false;
+            SelfTest.Check(!Departure.Confirm(w, null, () => continued = true), "ui: travel waits for a departure decision");
+            var warning = Find.WindowStack.WindowOfType<Dialog_MessageBox>();
+            if (SelfTest.Check(warning?.buttonBText == "Stay", "ui: can cancel a departure"))
+            {
+                warning.buttonBAction(); warning.Close();
+                SelfTest.Check(!continued && !Departure.Confirm(w, null, () => continued = true), "ui: Stay cancels without suppressing the next trip");
+                warning = Find.WindowStack.WindowOfType<Dialog_MessageBox>();
+                warning.buttonAAction(); warning.Close();
+                SelfTest.Check(continued, "ui: Continue resumes travel");
+            }
+            SelfTest.Check(Diagnostics.Report().Contains("matt.openworld"), "ui: diagnostics include active mod list");
 
             Minimap.Enabled = true;
             var minimap = MinimapImage.Build(w);
@@ -238,15 +271,21 @@ namespace OpenWorld
             Find.Selector.ClearSelection();
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
 
+            int StorageWarnings() => Find.Archive.ArchivablesListForReading.OfType<Message>()
+                .Count(m => m.text == WorldBase.StoredWarning);
+            int warningsBefore = StorageWarnings();
             Windows.Relocate(w, w.Center + new IntVec3(30, 0, 0));
             yield return () => !Loading.Busy;
+            yield return Frames(2);
             w = group[0].Map.GetComponent<Window>();
             var snapshot = ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == baseChunk.x && s.Z == baseChunk.z);
             ui.Refresh(true);
             if (!SelfTest.Check(snapshot != null && ui.Base?.Arrival == baseChunk && ui.Base.Loaded == null &&
-                ui.Base.Colonists == 0 && Math.Abs(ui.Base.Wealth - wealth) < .1f && ui.Base.Details.Contains("last seen"),
+                ui.Base.State == WorldBase.SimulationState.Stored && ui.Base.SimulationDetails.Contains("on return")
+                && ui.Base.Colonists == 0 && Math.Abs(ui.Base.Wealth - wealth) < .1f && ui.Base.Details.Contains("last seen"),
                 $"ui: stored base retains its buildings and wealth ({ui.Base?.Wealth:F2}/{wealth:F2}) and displays last seen")) yield break;
             SelfTest.Check(FastTravel.GroupOptions(ui.Base.Target()).Any(o => !o.Disabled), "ui: stored base offers fast travel to the active group");
+            SelfTest.Check(StorageWarnings() == warningsBefore + 1, "ui: actual transition to storage sends one warning");
             TravelInvariant("away", "ui");
 
             // Reproduce scrolling west to a stored chunk while the minimap shows the live window.
@@ -270,6 +309,17 @@ namespace OpenWorld
             group = w.map.mapPawns.FreeColonistsSpawned.ToList();
             snapshot = ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == baseChunk.x && s.Z == baseChunk.z);
             SelfTest.Check(snapshot?.ContentHash() == hash, "ui: base snapshot survives save/load");
+            ui = WorldMapUi.Current;
+            SelfTest.Check(ui.Primary == baseChunk && ui.places.Any(p => p.Name == "Ore") && Places.Options().Any(o => o.Label.StartsWith("Ore  (")) && w.map.IsPlayerHome,
+                $"ui: primary home, map marker and a live quest home survive travel and reload (home={ui.Primary}, expected={baseChunk}, markers={ui.places.Count}, questHome={w.map.IsPlayerHome})");
+            var designation = ui.places.Single(p => p.Site);
+            designation.Retired = true;
+            ui.Refresh(true);
+            SelfTest.Check(ui.Base?.Arrival != baseChunk && snapshot.ContentHash() == hash,
+                "ui: abandoning excludes the outpost without deleting its contents");
+            designation.Retired = false;
+            ui.Refresh(true);
+            SelfTest.Check(ui.Base?.Arrival == baseChunk, "ui: reclaim restores the named destination");
             home = Destinations.Current.Entries.Single(d => d.Landing);
             var landingEntry = Places.Options().Single(o => o.Label.StartsWith(home.Name + "  ("));
             SelfTest.Check(landingEntry.Label.EndsWith(" away)") && landingEntry.Label.Contains("(0 chunks") == false,

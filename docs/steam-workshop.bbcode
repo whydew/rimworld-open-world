@@ -27,12 +27,12 @@
 [h2]How to Play[/h2]
 
 [h3]Starting & Walking[/h3]
-Enable [b]Harmony[/b] and [b]Open World[/b], then start a new colony as usual. Every new game starts inside an Open World window. Order colonists to move or draft them across the map—new terrain streams in automatically as they travel. Drafted colonists can also be sent into greyed-out areas you have seen before.
+Enable [b]Harmony[/b] and [b]Open World[/b], then start a new colony as usual. Select a landing tile to preview world size, nearby walking distances and the estimated journey to the nearest reachable settlement. Every new game starts inside an Open World window. Order colonists to move or draft them across the map—new terrain streams in automatically as they travel. Drafted colonists can also be sent into greyed-out areas you have seen before.
 
 Keep each group together: a window can only stretch so far. A colonist 4+ chunks from the rest (default window size) splits off into a window of their own.
 
 [h3]Caravans & Settlement Trade[/h3]
-Form a caravan from the world map or a colonist marker's [b]Form caravan...[/b] menu. Pawns pack on the spot and the caravan auto-walks to its target tile or settlement, pausing for meals, sleep, drafts, manual orders, threats and caravan events on the live map. The destination picker and inspect pane show an estimated travel time. Colonists visiting a discovered settlement on foot can right-click its marked trader ([b]?[/b]) to trade or offer gifts.
+Form a caravan from the world map or a colonist marker's [b]Form caravan...[/b] menu. Pawns pack on the spot and the caravan auto-walks to its target tile or settlement, pausing for meals, sleep, drafts, manual orders, threats and caravan events on the live map. The destination picker and inspect pane show an estimated travel time. Select a caravan to compare carried food for people with the journey, see why it stopped or order it home. Click the arrival message to jump to the group. Colonists visiting a discovered settlement on foot can right-click its marked trader ([b]?[/b]) to trade or offer gifts.
 
 [h3]Fast Travel (Opt-in)[/h3]
 Turn on [b]Enable fast travel[/b] in mod settings (off by default). Then open the [b]World[/b] screen, click a colonist dot, choose [b]Fast travel...[/b] and click a discovered destination. Refused near hostiles (100 cells), while carrying a pawn, or inside buildings like cryptosleep caskets.
@@ -49,7 +49,7 @@ Turn on [b]Enable fast travel[/b] in mod settings (off by default). Then open th
 Build a [b]chunk loader[/b] from the [b]Misc[/b] architect tab (100 steel, 4 components; no power or research). When every colonist is far away, it keeps a small 3×3-chunk window running around itself; it merges back when colonists return. Each far-off loader runs an extra map, which costs memory and speed.
 
 [h3]Raids While Away[/h3]
-Saved chunks with your buildings are outposts and may be raided while away—damaging structures or stealing items (pawns are never harmed). One [b]Raided while away[/b] letter per load.
+Saved chunks with your buildings are outposts and may be raided while away—damaging structures or stealing items (pawns are never harmed). A [b]Return report[/b] groups raids, deterioration, animal deaths and food spoilage. The house marker shows whether your base is active, stored or running with a loader. You get a warning when it enters storage. Stored freezers can keep food cold if the sealed room and power network fit in one chunk and the cooler has enough power throughout your absence.
 
 [hr][/hr]
 
@@ -58,6 +58,7 @@ Configure under [b]Options → Mod settings → Open World[/b]:
 
 [list]
 [*][b]Render distance:[/b] 350–950 cells across (default 550×550, 11×11 chunks), with Light / Balanced / Large presets
+[*][b]Show live chunk diagnostics:[/b] active windows and loaded and stored chunk counts (default off)
 [*][b]Compact travel windows:[/b] on / off (default off). Tightly grouped expeditions use a smaller 5×5-chunk window for speed
 [*][b]Enable fast travel:[/b] on / off (default off)
 [*][b]Raids on outposts while away:[/b] on / off (default on)
@@ -80,11 +81,14 @@ Configure under [b]Options → Mod settings → Open World[/b]:
 
 [hr][/hr]
 
+[h2]Managing expeditions[/h2]
+Right-click a world tile with no caravan selected to add a named marker or manage home and outposts. Send a walking caravan to a marker or choose a new primary home. Abandoning a designation keeps your buildings and supplies. Check Open World settings for departure warnings and a copyable diagnostics report.
+
 [h2]Compatibility & Known Limits[/h2]
 [list]
-[*][b]New saves recommended:[/b] Replaces standard colony map generation; enable before starting a new colony. Save compatibility between prototype versions is not guaranteed.
+[*][b]New game required:[/b] Replaces standard colony map generation; enable before starting a new colony. Open World can't be added to an existing colony (loading one shows a message and returns to the main menu without changing the save), and removing it from an Open World save isn't supported. New Open World saves use save format 1. Unmarked Open World saves load with a warning and upgrade on the next save. Back up prototype colonies first.
 [*][b]Other mods:[/b] Includes compatibility for [b]Biomes! Caverns[/b] and [b]Perspective Shift[/b] (walking, interactions, and vehicle steering across wrap edges). Mods that cache cell positions, keep per-map caches, or assume a fixed map edge may misbehave or leak memory.
-[*][b]Map-edge events & quests:[/b] Hostile walk-in raids enter from loaded offscreen cells, while visitors and other non-hostile arrivals still use vanilla edge logic. Quest sites only generate into chunks when their 5×5 area is fresh; ancient complexes and multi-part objectives are only partly covered.
+[*][b]Map-edge events & quests:[/b] Hostile walk-in raids enter from loaded offscreen cells, while visitors and other non-hostile arrivals still use vanilla edge logic. Quest sites only generate into chunks when their 5×5 area is fresh. Ancient complexes and relic hunts work, but leaving a complex's 5×5 area counts as leaving the site, and its sleeping defenders wake one by one rather than as a group.
 [*][b]Partial catch-up:[/b] Away weather is an average (no storms, fires or cold snaps). Only your animals get hungry while away. Pregnancy does not progress.
 [*][b]Settlements:[/b] Destroying a faction base in its chunk does not yet remove it from the world map.
 [/list]

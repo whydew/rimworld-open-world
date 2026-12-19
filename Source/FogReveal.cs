@@ -7,6 +7,27 @@ namespace OpenWorld
     // Keep FogGrid.Unfog's notifications; never reveal or flood through an unowned void slot.
     static class FogReveal
     {
+        internal static bool CanRevealThrough(Map map, IntVec3 cell)
+            => cell.InBounds(map) && cell.GetTerrain(map) != VoidEnvironment.VoidTerrain && cell.GetEdifice(map)?.def.MakeFog != true;
+
+        // A filled slot can connect fogged ground on either side of its boundary to revealed ground.
+        internal static IEnumerable<IntVec3> BoundaryRoots(Map map, IEnumerable<IntVec3> cells)
+        {
+            bool torus = Cylinder.On(map);
+            var neighbours = torus ? new Cylinder.Neighbours(map) : default;
+            foreach (var cell in cells)
+            {
+                if (!CanRevealThrough(map, cell)) continue;
+                bool fogged = map.fogGrid.IsFogged(cell);
+                foreach (var direction in GenAdj.CardinalDirections)
+                {
+                    var next = torus ? neighbours.Step(cell, direction) : cell + direction;
+                    if (CanRevealThrough(map, next) && fogged != map.fogGrid.IsFogged(next))
+                        yield return fogged ? cell : next;
+                }
+            }
+        }
+
         public static IEnumerable<bool> Steps(Map map, IEnumerable<IntVec3> roots)
         {
             bool torus = Cylinder.On(map);

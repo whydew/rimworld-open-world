@@ -68,11 +68,12 @@ namespace OpenWorld
         }
 
         public static void Info(string what) => Log.Message($"{Tag} INFO: {what}");
-        /// <summary>A frame/step time budget: a failure in -openWorldNoPerf runs (parallel instances share the CPU) is only reported.</summary>
+        /// <summary>A frame/step time budget: a failure in -openWorldNoPerf runs (parallel instances share the CPU) and in the
+        /// hidden soak (shares the CPU with whatever else runs) is only reported.</summary>
         public static bool CheckTiming(bool ok, string what)
         {
-            if (ok || !NoPerf) return Check(ok, what);
-            Info("timing over budget (not failed under -NoPerf): " + what); return true;
+            if (ok || !(NoPerf || Mode == "soak")) return Check(ok, what);
+            Info("timing over budget (not failed under -NoPerf or soak): " + what); return true;
         }
     }
 
@@ -87,11 +88,12 @@ namespace OpenWorld
         }
     }
 
-    /// <summary>No raids or other incidents during a self-test: they kill the walkers and add noise to perf numbers.</summary>
+    /// <summary>No raids or other incidents during a self-test: they kill the walkers and add noise to perf numbers.
+    /// The soak plays a quadrum, so it keeps the storyteller.</summary>
     [HarmonyPatch(typeof(Storyteller), nameof(Storyteller.StorytellerTick))]
     public static class Patch_NoIncidentsInSelfTest
     {
-        public static bool Prefix() => !SelfTest.Enabled;
+        public static bool Prefix() => !SelfTest.Enabled || SelfTest.Mode == "soak";
     }
 
     [HarmonyPatch(typeof(MapGenerator), nameof(MapGenerator.GenerateMap))]
@@ -133,12 +135,14 @@ namespace OpenWorld
                     "features" => SelfTestScripts.Features(),
                     "player" => SelfTestPlayer.Run(),
                     "psvehicle" => SelfTestPlayer.Run(),
+                    "handoverdefeat" => SelfTestScripts.HandoverDefeat(),
                     "windows" => SelfTestScripts.ManyWindows(),
                     "travel" => SelfTestScripts.Travel(),
                     "trade" => SelfTestScripts.Trade(),
                     "ui" => SelfTestScripts.Ui(),
                     "fidelity" => SelfTestScripts.Fidelity(),
                     "site" => SelfTestScripts.SiteQuest(),
+                    "complex" => SelfTestScripts.Complex(),
                     "loader" => SelfTestScripts.Loader(),
                     "chunks" => SelfTestScripts.Chunks(),
                     "stream" => SelfTestScripts.Stream(),
@@ -150,8 +154,14 @@ namespace OpenWorld
                     "caravan" => SelfTestScripts.Caravan(),
                     "expedition" => SelfTestScripts.Expedition(),
                     "autosave" => SelfTestScripts.Autosave(),
+                    "commitment" => SelfTestScripts.Commitment(),
+                    "legacysave" => SelfTestScripts.LegacySave(),
+                    "vanillasave" => SelfTestScripts.VanillaSave(),
                     "vehicles" => SelfTestScripts.Vehicles(),
                     "gravship" => SelfTestScripts.Gravship(),
+                    "endgame" => SelfTestScripts.Endgame(),
+                    "flood" => SelfTestScripts.Flood(),
+                    "soak" => SelfTestScripts.Soak(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
@@ -992,6 +1002,7 @@ namespace OpenWorld
                 System.IO.File.WriteAllText(path, Scribe.saver.DebugOutputFor(sample));
                 SelfTest.Info($"perf snapshotKB={new System.IO.FileInfo(path).Length / 1024d:F1}");
             }
+            SelfTest.Check(ChunkStore.Current.SaveVersion == ChunkStore.CurrentSaveVersion, $"chunks: new game has save version {ChunkStore.CurrentSaveVersion} ({ChunkStore.Current.SaveVersion})");
             string saveName = "OpenWorld_chunks_selftest";
             GameDataSaveLoader.SaveGame(saveName);
             SelfTest.Info($"perf saveKB={new System.IO.FileInfo(GenFilePaths.FilePathForSavedGame(saveName)).Length / 1024d:F1}");
@@ -1002,6 +1013,7 @@ namespace OpenWorld
             map = Find.CurrentMap; window = map.GetComponent<Window>(); window.AutoMove = false;
             SelfTest.Check(loadedHashes.SequenceEqual(LoadedHashes(map)), $"chunks: all {loadedHashes.Count} loaded chunk hashes survive save/load");
             SelfTest.Check(storedHashes.SequenceEqual(StoreHashes()), "chunks: snapshot count and every stored hash survive save/load");
+            SelfTest.Check(ChunkStore.Current.LoadedFromSave && ChunkStore.Current.SaveVersion == ChunkStore.CurrentSaveVersion, $"chunks: save version {ChunkStore.Current.SaveVersion} survives save/load");
             SelfTest.Check(ownership == window.DumpOwnership(), "chunks: origin and ownership table survive save/load");
             SelfTest.Check(Cylinder.On(map) && ChunkStore.Current.FrozenTiles.Count == frozenCount, "chunks: torus and frozen tiles survive save/load");
             foreach (var wait in Screenshot("chunks_loaded", center, 35)) yield return wait;
@@ -1155,6 +1167,41 @@ namespace OpenWorld
                 netBattery.SetStoredEnergyPct(0); lamp.PowerOn = true;
                 SelfTest.Check(netBattery.PowerNet != null && netBattery.PowerNet == solar.PowerNet && netBattery.PowerNet == lamp.PowerNet,
                     "catchup: solar, empty battery and lamp share a closed net");
+                (Thing meat, CompRottable rot, CompPowerTrader power) Freezer(int dx, int chargedBatteries)
+                {
+                    var roomCenter = center + new IntVec3(dx, 0, 17);
+                    var roomRect = CellRect.CenteredOn(roomCenter, 2);
+                    ClearFixture(map, new CellRect(roomRect.minX, roomRect.minZ, 5, 9));
+                    var coolerCell = roomCenter + IntVec3.North * 2;
+                    var cooler = ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed("Cooler"));
+                    cooler.SetFaction(Faction.OfPlayer);
+                    GenSpawn.Spawn(cooler, coolerCell, map, Rot4.North);
+                    BuildWalls(map, roomRect, true);
+                    cooler.TryGetComp<CompTempControl>().TargetTemperature = -20;
+                    var power = cooler.TryGetComp<CompPowerTrader>();
+                    int batteries = Math.Max(1, chargedBatteries);
+                    var bank = new List<CompPowerBattery>();
+                    for (int i = 0; i < batteries; i++)
+                    {
+                        int bx = dx + i - 1;
+                        Spawn("PowerConduit", bx, 20).SetFaction(Faction.OfPlayer);
+                        var storedPower = Spawn("Battery", bx, 21).TryGetComp<CompPowerBattery>();
+                        storedPower.parent.SetFaction(Faction.OfPlayer);
+                        storedPower.SetStoredEnergyPct(chargedBatteries > 0 ? 1 : 0);
+                        bank.Add(storedPower);
+                    }
+                    map.powerNetManager.UpdatePowerNetsAndConnections_First();
+                    power.PowerOn = true;
+                    SelfTest.Check(power.PowerNet != null && bank.All(b => b.PowerNet == power.PowerNet),
+                        $"catchup: freezer shares a closed net with its {batteries} batteries");
+                    var food = Spawn("Meat_Cow", dx, 17);
+                    food.stackCount = 13;
+                    var foodRot = food.TryGetComp<CompRottable>();
+                    foodRot.RotProgress = foodRot.PropsRot.TicksToRotStart - 1;
+                    return (food, foodRot, power);
+                }
+                var freezer = Freezer(0, 4);
+                var depletedFreezer = Freezer(10, 0);
                 Pawn PlayerAnimal(int dx)
                 {
                     var pen = CellRect.CenteredOn(center + new IntVec3(dx, 0, 0), 2);
@@ -1260,6 +1307,11 @@ namespace OpenWorld
                 SelfTest.Check(crops.Append(roofed).All(p => p.Age == 2000 + elapsed), "catchup: plant ages advanced by elapsed");
                 SelfTest.Check(rotFactor > 0 ? meat.Destroyed : rot.RotProgress == rot0,
                     $"catchup: meat {(rotFactor > 0 ? "rotted away" : "rot progress stayed frozen")} meanRotRate={rotFactor:F4}");
+                SelfTest.Check(freezer.power.PowerOn && freezer.meat.Spawned && freezer.rot.Stage == RotStage.Fresh
+                    && freezer.rot.RotProgress == rot0 && freezer.meat.Position.GetRoom(map)?.Temperature <= -20,
+                    "catchup: powered freezer stays cold and stored meat stays fresh");
+                SelfTest.Check(!depletedFreezer.power.PowerOn && (rotFactor > 0 ? depletedFreezer.meat.Destroyed : depletedFreezer.rot.RotProgress == rot0),
+                    "catchup: a freezer without enough energy follows ambient spoilage");
                 float rate = SteadyEnvironmentEffects.FinalDeteriorationRate(wood) / Mathf.Lerp(1f, 5f, map.weatherManager.RainRate) * Mathf.Lerp(1f, 5f, meanRain);
                 int expectedHp = hp0 - Mathf.FloorToInt(rate * elapsed / 60000f);
                 SelfTest.Check(!wood.Destroyed && Math.Abs(wood.HitPoints - expectedHp) <= 1, $"catchup: wood HP={wood.HitPoints} expected={expectedHp} rate={rate:F3}");
@@ -1271,6 +1323,10 @@ namespace OpenWorld
                 for (int n = 0; n < snowCells.Length; n++)
                     SelfTest.Check(Math.Abs(map.snowGrid.GetDepth(snowCells[n]) - snowExpected[n]) < .01f,
                         $"catchup: snow cell={n} depth={map.snowGrid.GetDepth(snowCells[n]):F4} expected={snowExpected[n]:F4} roofed={n == 2}");
+                map.powerNetManager.UpdatePowerNetsAndConnections_First();
+                SelfTest.Check(lamp.PowerNet != null && lamp.PowerNet == solar.PowerNet &&
+                    lamp.PowerNet.connectors.Count(c => c == lamp) == 1 && lamp.connectParent.connectChildren.Count(c => c == lamp) == 1,
+                    "catchup: restored lamp belongs to exactly one transmitter and net");
                 float netWatts = -solar.Props.PowerConsumption * meanSun - lamp.Props.PowerConsumption;
                 float expectedEnergy = Mathf.Clamp(netWatts * 10 * netBattery.Props.efficiency - 50, 0, netBattery.Props.storedEnergyMax);
                 SelfTest.Check(Math.Abs(netBattery.StoredEnergy - expectedEnergy) < 1,
@@ -1283,6 +1339,11 @@ namespace OpenWorld
                 float severity = hungryAnimal.health.hediffSet.GetFirstHediffOfDef(HediffDefOf.Malnutrition)?.Severity ?? 0;
                 SelfTest.Check(expectedSeverity >= HediffDefOf.Malnutrition.lethalSeverity ? hungryAnimal.Dead : !hungryAnimal.Dead && Math.Abs(severity - expectedSeverity) < .02f,
                     $"catchup: starving animal dead={hungryAnimal.Dead} severity={severity:F4} expected={expectedSeverity:F4}");
+                var returnReport = AwayEvents.Last;
+                SelfTest.Check(returnReport != null && returnReport.X == stored.X && returnReport.Z == stored.Z
+                    && returnReport.Raids == 0 && returnReport.Deteriorated > 0
+                    && returnReport.AnimalDeaths == (hungryAnimal.Dead ? 1 : 0) && returnReport.FoodSpoiled == (rotFactor > 0 ? 33 : 0),
+                    "catchup: return report records deterioration, animal deaths and only spoiled food");
                 var newPlants = regrowthRect.Cells.Select(c => c.GetPlant(map)).Where(p => p != null).ToList();
                 float densityChance = map.wildPlantSpawner.CachedChanceFromDensity;
                 float spawnChance = Mathf.Clamp01(densityChance) * Mathf.Clamp01(10000f / (map.Biome.wildPlantRegrowDays * 60000f));
@@ -1429,17 +1490,20 @@ namespace OpenWorld
         }
         // Fogged walkable cells beside revealed walkable ground: a reveal that stopped short.
         // Cells across the invisible wrap edge are far apart in the world (unconnected caves meet there).
-        static int FogFrontier(Map map)
+        static int FogFrontier(Map map, List<IntVec3> examples = null)
         {
             int count = 0; bool torus = Cylinder.On(map);
             foreach (var c in map.AllCells)
             {
-                if (!map.fogGrid.IsFogged(c) || !c.Walkable(map)) continue;
+                if (!map.fogGrid.IsFogged(c) || !c.Walkable(map) || !FogReveal.CanRevealThrough(map, c)) continue;
                 foreach (var d in GenAdj.CardinalDirections)
                 {
                     if (torus && Cylinder.CrossesWrapEdge(map, c, d)) continue;
                     var n = torus ? Cylinder.Wrap(c + d) : c + d;
-                    if (n.InBounds(map) && !map.fogGrid.IsFogged(n) && n.Walkable(map)) { count++; break; }
+                    if (!FogReveal.CanRevealThrough(map, n) || map.fogGrid.IsFogged(n) || !n.Walkable(map)) continue;
+                    count++;
+                    if (examples?.Count < 10) examples.Add(c);
+                    break;
                 }
             }
             return count;
@@ -1448,7 +1512,7 @@ namespace OpenWorld
         {
             pawn.jobs.StopAll(); pawn.Position = CellFinder.StandableCellNear(cell, pawn.Map, 10); pawn.Notify_Teleported(); pawn.drafter.Drafted = true;
         }
-        static List<ulong> LoadedHashes(Map map)
+        static List<ulong> LoadedHashes(Map map, List<List<string>> lines = null)
         {
             // Use vanilla's exact eligibility checks, including references from every map,
             // without serializing the compressor grid or altering the map's saved state.
@@ -1462,7 +1526,14 @@ namespace OpenWorld
                 }
                 var result = new List<ulong>();
                 var w = map.GetComponent<Window>();
-                foreach (var c in Windows.Addresses(w)) result.Add(ChunkSnapshot.Capture(map, w.SlotRect(c.x, c.z).Cells).ContentHash(t => t.IsSaveCompressible()));
+                foreach (var c in Windows.Addresses(w))
+                {
+                    var snapshot = ChunkSnapshot.Capture(map, w.SlotRect(c.x, c.z).Cells);
+                    // Vanilla load spawns buildings after filth and wipes filth under non-standable ones (GenSpawn.SpawningWipes).
+                    snapshot.Things.RemoveAll(t => t is Filth && t.Position.GetThingList(map).Any(b => b is Building && GenSpawn.SpawningWipes(b.def, t.def)));
+                    result.Add(snapshot.ContentHash(t => t.IsSaveCompressible()));
+                    lines?.Add(snapshot.ContentLines(t => t.IsSaveCompressible())); // the hashed lines, for diffing a mismatch
+                }
                 return result;
             }
             finally { foreach (var pair in original) pair.Key.compressor = pair.Value; }

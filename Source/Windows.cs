@@ -19,9 +19,7 @@ namespace OpenWorld
             foreach (var step in RevealSteps(w, chunks)) { }
         }
         public static IEnumerable<bool> RevealSteps(Window w, IEnumerable<IntVec3> chunks)
-            => FogReveal.Steps(w.map, chunks.SelectMany(a => w.SlotRect(a.x, a.z).EdgeCells)
-                .Where(c => c.Walkable(w.map) && c.GetEdifice(w.map) == null &&
-                    GenAdj.CardinalDirections.Select(d => Cylinder.On(w.map) ? Cylinder.Wrap(c + d) : c + d).Any(n => n.InBounds(w.map) && !w.map.fogGrid.IsFogged(n) && n.Walkable(w.map))));
+            => FogReveal.Steps(w.map, FogReveal.BoundaryRoots(w.map, chunks.SelectMany(a => w.SlotRect(a.x, a.z).EdgeCells)));
         public static void Enqueue(Window from, Window to, List<IntVec3> chunks)
             => Loading.Enqueue("handover", from, Steps(from, to, chunks));
         static IEnumerable<bool> Steps(Window from, Window to, List<IntVec3> chunks)
@@ -208,7 +206,7 @@ namespace OpenWorld
         public const int Hysteresis = 2;
         const int SplitCellHysteresis = 25;
         public static IntVec3? SplitCenter;
-        public Windows(Game game) { }
+        public Windows(Game game) { inTransit.Clear(); }
         static List<Window> cachedAll = new List<Window>();
         static int cachedAllKey;
         static int cachedAllCount = -1;
@@ -394,10 +392,23 @@ namespace OpenWorld
             }
             throw new InvalidOperationException("No unoccupied tile for window parent");
         }
+        // Between Despawn and Spawn a split, merge or relocate holds pawns on no map, caravan or transporter.
+        // Vanilla's game-over check runs on any pawn spawn, death or faction change and would then see no colonist.
+        static readonly HashSet<Pawn> inTransit = new HashSet<Pawn>();
+        internal static bool ColonistInTransit => Loading.Busy && inTransit.Any(p => !p.Spawned && !p.Dead && p.IsFreeColonist);
         static void Despawn(Pawn pawn)
         {
             pawn.jobs.StopAll(); pawn.mindState?.priorityWork?.ClearPrioritizedWorkAndJobQueue();
-            pawn.GetLord()?.Notify_PawnLost(pawn, PawnLostCondition.ExitedMap); pawn.DeSpawn();
+            pawn.GetLord()?.Notify_PawnLost(pawn, PawnLostCondition.ExitedMap); pawn.DeSpawn(); inTransit.Add(pawn);
+        }
+        [HarmonyPatch(typeof(GameEnder), nameof(GameEnder.CheckOrUpdateGameOver))]
+        static class Patch_NoGameOverInTransit
+        {
+            static bool Prefix(GameEnder __instance)
+            {
+                if (!ColonistInTransit) return true;
+                __instance.gameEnding = false; return false;
+            }
         }
         static void Spawn(List<(Pawn pawn, IntVec3 cell, bool drafted, Area area)> pawns, Window to, Window from = null)
         {
@@ -419,7 +430,7 @@ namespace OpenWorld
                         cell = anchor != null ? CellFinder.RandomClosewalkCellNear(anchor.Position, to.map, 4) : to.LocalCell(toGlobal);
                     }
                 }
-                GenSpawn.Spawn(p.pawn, cell, to.map); if (p.pawn.drafter != null) p.pawn.drafter.Drafted = p.drafted;
+                inTransit.Remove(p.pawn); GenSpawn.Spawn(p.pawn, cell, to.map); if (p.pawn.drafter != null) p.pawn.drafter.Drafted = p.drafted;
                 if (from != null && from != to && from.TryTakeWalkOrder(p.pawn, out var walkTarget, out bool reqDrafted))
                     to.SetWalkOrder(p.pawn, walkTarget + new IntVec3(chunkShiftX * 50, 0, 0), reqDrafted);
                 if (p.area != null && p.pawn.playerSettings != null) p.pawn.playerSettings.AreaRestrictionInPawnCurrentMap = ChunkSnapshot.Twin(p.area, to.map);
@@ -489,8 +500,8 @@ namespace OpenWorld
                     // Staged fills own nothing yet, but may contain restored grids/things while
                     // the entire map is suspended. Ordinary pending foreign slots must stay void.
                     if (w.Transferring && w.Pending.Contains(w.SlotIndex(c.x, c.z))) continue;
-                    var bad = w.SlotRect(c.x, c.z).Cells.Where(cell => cell.Walkable(w.map) || cell.GetThingList(w.map).Any(t =>
-                        !t.Position.InBounds(w.map) || !w.Owns(w.ChunkX[t.Position.z / 50 * w.Slots + t.Position.x / 50], w.ChunkZ[t.Position.z / 50 * w.Slots + t.Position.x / 50]))).DefaultIfEmpty(IntVec3.Invalid).First();
+                    var bad = w.SlotRect(c.x, c.z).Cells.Where(cell => cell.Walkable(w.map) || cell.GetThingList(w.map).Any(t => !ChunkSnapshot.MapScoped(t) &&
+                        (!t.Position.InBounds(w.map) || !w.Owns(w.ChunkX[t.Position.z / 50 * w.Slots + t.Position.x / 50], w.ChunkZ[t.Position.z / 50 * w.Slots + t.Position.x / 50])))).DefaultIfEmpty(IntVec3.Invalid).First();
                     if (bad.IsValid)
                         errors.Add($"map {w.map.uniqueID} foreign {c}: cell {bad} {bad.GetTerrain(w.map).defName} holds [{string.Join(",", bad.GetThingList(w.map).Select(t => $"{t.ThingID}@{t.Position}"))}]");
                 }

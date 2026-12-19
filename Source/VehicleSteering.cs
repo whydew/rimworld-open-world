@@ -103,8 +103,8 @@ namespace OpenWorld
 
         internal static Vector3 AlignSpringPos(Vector3 tweenedPos, IntVec3 cell, int size)
         {
-            if (Mathf.Abs(tweenedPos.x - cell.x) > size / 2) tweenedPos.x += Mathf.Sign(cell.x - tweenedPos.x) * size;
-            if (Mathf.Abs(tweenedPos.z - cell.z) > size / 2) tweenedPos.z += Mathf.Sign(cell.z - tweenedPos.z) * size;
+            if (Mathf.Abs(tweenedPos.x - cell.x) > size / 2f) tweenedPos.x += Mathf.Sign(cell.x - tweenedPos.x) * size;
+            if (Mathf.Abs(tweenedPos.z - cell.z) > size / 2f) tweenedPos.z += Mathf.Sign(cell.z - tweenedPos.z) * size;
             return tweenedPos;
         }
 

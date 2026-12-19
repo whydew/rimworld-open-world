@@ -54,6 +54,7 @@ namespace OpenWorld
         public int Recycles, SpreadMessages;
         int lastSpreadMessage = -100000;
         public static Action<Window, RecycleInfo> AfterRecycle;
+        internal volatile bool QuestHome;
         public bool AutoMove = true;
         byte[] savedSnow;
         public sealed class RecycleInfo
@@ -205,8 +206,12 @@ namespace OpenWorld
             if (Find.TickManager.TicksGame % 250 == 0) PathPoolTrim.Trim(map);
             DriveWalk();
         }
-        public override void MapComponentOnGUI() => Minimap.OnGUI(this);
-        public override void MapComponentUpdate() => MinimapImage.Update();
+        public override void MapComponentOnGUI()
+        {
+            Minimap.OnGUI(this);
+            PerformanceUi.DrawDiagnostics(this);
+        }
+
         public int ClimateWanted = -1;
         internal static (int dx, int dz, int width, bool wide, bool tall, int offX, int offZ) ComputeRecenter(
             IReadOnlyList<IntVec3> cells, IntVec3 center, int liveSlots, int circumference)
@@ -321,6 +326,7 @@ namespace OpenWorld
             int nextNorth = GlobalGrid.Mod((OriginZ + dz + Slots) * 50 - 1, Size);
             if (Group.Any(p => p.Position.x == nextEast || p.Position.z == nextNorth)) { WarnSpread(); return null; }
             if (Loading.ForWindow(this)) return null;
+            if (!SelfTest.Enabled && !Departure.Confirm(this, leaving)) return null;
             var info = new RecycleInfo { Dx = dx, Dz = dz };
             Loading.Enqueue("recycle", this, RecycleSteps(dx, dz, leaving, info), (steps, worst) => { info.Steps = steps; info.WorstStepMs = worst; AfterRecycle?.Invoke(this, info); });
             return info;
@@ -532,7 +538,7 @@ namespace OpenWorld
                     for (int k = 0; k < list.Count; k++)
                     {
                         var t = list[k];
-                        if (!rect.Contains(t.Position)) continue;
+                        if (!rect.Contains(t.Position) || ChunkSnapshot.MapScoped(t)) continue;
                         if (t.def.size == IntVec2.One) count++;
                         else if ((seen ??= new HashSet<Thing>(ReferenceEqualityComparer.Instance)).Add(t)) count++;
                     }
@@ -810,6 +816,8 @@ namespace OpenWorld
     public class OpenWorldMod : Mod
     {
         readonly OpenWorldSettings settings;
+        Vector2 settingsScroll;
+        internal float SettingsHeight { get; private set; }
         public OpenWorldMod(ModContentPack content) : base(content)
         {
             settings = GetSettings<OpenWorldSettings>();
@@ -827,13 +835,16 @@ namespace OpenWorld
         {
             ("Light", Window.MinRingSlots, "The smallest windows: least memory and CPU time, for big mod lists or older computers."),
             ("Balanced", Window.DefaultRingSlots, "The default."),
-            ("Large", 15, "750 x 750 cells, the size the mod's performance was measured at. Sees farther and costs more memory and CPU time."),
+            ("Large", 15, "750 x 750 cells. Sees farther and costs more memory and CPU time."),
         };
         public override string SettingsCategory() => "Open World";
         public override void WriteSettings() { if (!SelfTest.Enabled) base.WriteSettings(); }
         public override void DoSettingsWindowContents(UnityEngine.Rect inRect)
         {
-            var listing = new Listing_Standard(); listing.Begin(inRect);
+            var content = new Rect(0, 0, inRect.width - 16, Mathf.Max(inRect.height, SettingsHeight));
+            Widgets.BeginScrollView(inRect, ref settingsScroll, content);
+            var listing = new Listing_Standard { maxOneColumn = true };
+            listing.Begin(content);
             int width = Window.SettingSlots * GlobalGrid.ChunkSize;
             listing.Label($"Render distance: {width} x {width} cells ({Window.SettingSlots} chunks across)");
             Window.SettingSlots = UnityEngine.Mathf.RoundToInt(listing.Slider(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots));
@@ -847,6 +858,9 @@ namespace OpenWorld
                 if (Window.SettingSlots == slots) Widgets.DrawHighlightSelected(button);
             }
             listing.Label("Sets the area loaded and simulated in each window. Only new colonies use it: a running or loaded colony keeps the size it started with. Larger areas cost more memory and CPU time.");
+            listing.Label(PerformanceUi.MemoryLabel(Window.SettingSlots)
+                + " Biome, mods and colony activity affect actual use.");
+            listing.Label("Extra active windows increase memory use and CPU load. On slower machines, choose Light for new colonies, enable compact travel windows and keep traveling groups together.");
             if (Window.LiveRingSlots() is int live && live != Window.SettingSlots)
             {
                 int liveWidth = live * GlobalGrid.ChunkSize;
@@ -856,6 +870,8 @@ namespace OpenWorld
             }
             listing.CheckboxLabeled("Compact travel windows", ref Window.CompactSplits,
                 "New small groups that split off simulate only the central 5 or 6 chunks across. Existing windows keep their loaded area.");
+            listing.CheckboxLabeled("Show live chunk diagnostics", ref PerformanceUi.ShowDiagnostics,
+                "Show active windows, loaded chunks and stored chunk snapshots while viewing an Open World map.");
             listing.Gap();
             listing.CheckboxLabeled("Enable fast travel", ref FastTravel.Enabled, "Opt-in: allow instant fast travel between discovered destinations on the world map.");
             listing.Gap();
@@ -869,8 +885,12 @@ namespace OpenWorld
             listing.Label($"Item steal chance: {AwayEvents.ItemStealChance:P0}");
             AwayEvents.ItemStealChance = listing.Slider(AwayEvents.ItemStealChance, 0, 1);
             listing.Gap();
+            listing.CheckboxLabeled("Warn before leaving a settlement", ref Departure.Warn);
+            if (listing.ButtonText("Compatibility and diagnostics...")) Find.WindowStack.Add(new Diagnostics.Panel());
             if (listing.ButtonText("Minimap settings...")) Find.WindowStack.Add(new Dialog_MinimapSettings());
+            SettingsHeight = listing.CurHeight + 8;
             listing.End();
+            Widgets.EndScrollView();
         }
     }
     public sealed class OpenWorldSettings : ModSettings
@@ -879,6 +899,8 @@ namespace OpenWorld
         {
             Scribe_Values.Look(ref Window.SettingSlots, "windowSlots", Window.DefaultRingSlots);
             Scribe_Values.Look(ref Window.CompactSplits, "compactSplits");
+            Scribe_Values.Look(ref Departure.Warn, "warnBeforeDeparture", true);
+            Scribe_Values.Look(ref PerformanceUi.ShowDiagnostics, "showChunkDiagnostics", false);
             Window.SettingSlots = Math.Clamp(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots);
             Scribe_Values.Look(ref FastTravel.Enabled, "fastTravel", false);
             Scribe_Values.Look(ref AwayEvents.Enabled, "awayRaids", true);
@@ -989,5 +1011,27 @@ namespace OpenWorld
     public static class Patch_OpenWorldPostGenSteps
     {
         public static void Prefix(ref IEnumerable<GenStepWithParams> genStepDefs, Map map) => Patch_OpenWorldGenSteps.Prefix(ref genStepDefs, map);
+    }
+
+    // FinalizeLoading invokes PostMapInit even though the plant's leafless state was saved.
+    // A travelling window may now be cold enough to change that state before its first tick.
+    [HarmonyPatch(typeof(Map), nameof(Map.FinalizeLoading))]
+    static class Patch_WindowPlantLoad
+    {
+        [ThreadStatic] static Map loadingWindow;
+
+        static void Prefix(Map __instance, out Map __state)
+        {
+            __state = loadingWindow;
+            if (__instance.GetComponent<Window>() is { Initialized: true }) loadingWindow = __instance;
+        }
+
+        static void Finalizer(Map __state) => loadingWindow = __state;
+
+        [HarmonyPatch(typeof(Plant), nameof(Plant.PostMapInit))]
+        static class Patch_PreserveLeaflessState
+        {
+            static bool Prefix(Plant __instance) => loadingWindow == null || __instance.Map != loadingWindow;
+        }
     }
 }

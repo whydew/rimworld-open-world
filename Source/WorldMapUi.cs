@@ -10,7 +10,7 @@ using Verse;
 
 namespace OpenWorld
 {
-    public sealed class WorldMapUi : GameComponent
+    public sealed partial class WorldMapUi : GameComponent
     {
         internal readonly record struct Colonist(Pawn Pawn, IntVec3 Cell, Vector3 Point, string Name);
         readonly List<Colonist> colonists = new();
@@ -24,6 +24,7 @@ namespace OpenWorld
         readonly List<int> membership = new();
         readonly List<string> counts = new() { "", "" };
         readonly StringBuilder names = new();
+        readonly HashSet<ChunkSnapshot> newlyStored = new();
         float nextColonists, nextBase;
         int hovered = -1;
         string hoveredNames;
@@ -31,14 +32,32 @@ namespace OpenWorld
         internal bool ShowBaseForTest;
         internal WorldBase Base { get; private set; }
         internal IReadOnlyList<Colonist> Colonists => colonists;
-        internal static WorldMapUi Current => Verse.Current.Game.GetComponent<WorldMapUi>();
+        internal static WorldMapUi Current => Verse.Current.Game?.GetComponent<WorldMapUi>();
         public WorldMapUi(Game game) { }
 
         public override void GameComponentUpdate()
         {
+            if (Verse.Current.ProgramState == ProgramState.Playing && !LongEventHandler.AnyEventNowOrWaiting) UpdateQuestHome();
+            if (newlyStored.Count > 0 && !Loading.Busy && Verse.Current.ProgramState == ProgramState.Playing && !LongEventHandler.AnyEventNowOrWaiting)
+            {
+                var windows = Windows.All;
+                if (!windows.Any(w => w.Transferring || w.Building))
+                {
+                    var home = WorldBase.FindBase(windows, new List<Colonist>(), newlyStored);
+                    newlyStored.Clear();
+                    nextBase = nextColonists = 0;
+                    if (home?.State == WorldBase.SimulationState.Stored && home.NewlyStored)
+                        Messages.Message(WorldBase.StoredWarning, MessageTypeDefOf.CautionInput);
+                }
+            }
             if (!active || WorldRendererUtility.WorldSelected) return;
             active = false;
             colonists.Clear(); Base = null; nextColonists = nextBase = 0;
+        }
+
+        internal void RecordStored(ChunkSnapshot snapshot)
+        {
+            if (WorldBase.BuildingCount(snapshot) > 0) newlyStored.Add(snapshot);
         }
 
         internal void Refresh(bool force = false)
@@ -46,8 +65,7 @@ namespace OpenWorld
             float now = Time.realtimeSinceStartup;
             if (!force && now < nextColonists) return;
             nextColonists = now + .5f;
-            var windows = Windows.All;
-            windows.RemoveAll(w => w.Building || w.Transferring);
+            var windows = Windows.All.Where(w => !w.Building && !w.Transferring).ToList();
             colonists.Clear(); hovered = -1;
             foreach (var w in windows)
                 foreach (var p in w.map.mapPawns.SpawnedPawnsInFaction(Faction.OfPlayer))
@@ -60,11 +78,13 @@ namespace OpenWorld
             if (force || now >= nextBase)
             {
                 nextBase = now + 2f;
-                Base = WorldBase.FindBase(windows, colonists);
+                outposts.Clear();
+                Base = WorldBase.FindBase(windows, colonists, catalog: outposts);
             }
         }
 
         static Vector3 Point(float x, float z) => GlobalGrid.Current.DirectionOfCell(x, z) * 100f;
+        static Rect Centered(Vector2 point, float width, float height) => new Rect(point.x - width / 2, point.y - height / 2, width, height);
         static Rect Centered(Vector2 point, float width) => new Rect(point.x - width / 2, point.y - width / 2, width, width);
         static bool Project(Vector3 point, Vector3 camera, out Vector2 screen)
         {
@@ -104,6 +124,7 @@ namespace OpenWorld
             if (Event.current.type != EventType.Repaint) return;
             active = true;
             var home = Layout();
+            DrawPlaces();
             var mouse = Event.current.mousePosition;
             bool hover = !Find.WorldTargeter.IsTargeting && !Mouse.IsInputBlockedNow;
             var color = GUI.color; var font = Text.Font; var anchor = Text.Anchor;
@@ -126,16 +147,26 @@ namespace OpenWorld
             if (home.width > 0)
             {
                 Widgets.DrawWindowBackground(home);
+                GUI.color = Base.State switch
+                {
+                    WorldBase.SimulationState.Stored => new Color(.95f, .70f, .39f),
+                    WorldBase.SimulationState.Loader => new Color(.47f, .83f, 1f),
+                    _ => new Color(.71f, .92f, .52f)
+                };
                 GUI.DrawTexture(home.ContractedBy(3), TexButton.AutoHomeArea);
+                GUI.color = color;
                 if (ShowBaseForTest || (hover && home.Contains(mouse)))
                 {
-                    const int width = 262, height = 118;
+                    const int width = 284;
+                    Text.Font = GameFont.Small;
+                    float height = 124 + Text.CalcHeight(Base.SimulationDetails, width - 18);
                     var panel = new Rect(Mathf.Clamp(home.xMax + 8, 8, UI.screenWidth - width - 8),
                         Mathf.Clamp(home.y, 8, UI.screenHeight - height - 8), width, height);
                     Widgets.DrawWindowBackground(panel);
                     Text.Font = GameFont.Small; Text.Anchor = TextAnchor.UpperLeft;
-                    Widgets.Label(new Rect(panel.x + 9, panel.y + 6, panel.width - 18, 26), "Player base");
-                    Widgets.Label(new Rect(panel.x + 9, panel.y + 31, panel.width - 18, 82), Base.Details);
+                    Widgets.Label(new Rect(panel.x + 9, panel.y + 6, panel.width - 18, 26), $"{Base.Name} ({Base.StatusLabel})");
+                    Widgets.Label(new Rect(panel.x + 9, panel.y + 31, panel.width - 18, 84), Base.Details);
+                    Widgets.Label(new Rect(panel.x + 9, panel.y + 116, panel.width - 18, height - 120), Base.SimulationDetails);
                     Text.Font = font; Text.Anchor = anchor;
                     return;
                 }
@@ -170,7 +201,7 @@ namespace OpenWorld
         {
             if (e.button == 1)
             {
-                if (!FastTravel.Enabled || Find.WorldSelector.SelectedObjects.Any(o => o is OpenWorldCaravan || o is Caravan)) return;
+                if (Find.WorldSelector.SelectedObjects.Any(o => o is OpenWorldCaravan || o is Caravan)) return;
                 Destination d = null;
                 foreach (var obj in GenWorldUI.WorldObjectsUnderMouse(UI.MousePositionOnUI))
                 {
@@ -179,8 +210,7 @@ namespace OpenWorld
                     if (d != null) break;
                 }
                 d ??= FastTravel.AtTile(GenWorld.MouseTile());
-                if (d == null) return;
-                FastTravel.GroupMenu(d); e.Use(); return;
+                PlaceMenu(e, FastTravel.Enabled ? d : null); return;
             }
             if (e.button != 0) return;
             var home = Layout();

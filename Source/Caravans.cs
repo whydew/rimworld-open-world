@@ -283,13 +283,13 @@ namespace OpenWorld
         [HarmonyPatch(typeof(Pawn_JobTracker), nameof(Pawn_JobTracker.TryTakeOrderedJob))]
         static class PauseCaravanOnManualOrder
         {
-            static void Postfix(Pawn ___pawn)
+            static void Postfix(Pawn ___pawn, bool __result)
             {
-                if (OpenWorldCaravan.IssuingCaravanJob || Window.IssuingWalkJob || ___pawn == null) return;
+                if (!__result || OpenWorldCaravan.IssuingCaravanJob || Window.IssuingWalkJob || ___pawn == null) return;
                 if (___pawn.IsFormingCaravan()) return;
                 var owc = OpenWorldCaravan.ForPawn(___pawn);
                 if (owc != null && owc.HasOrder && !owc.Paused && !owc.EventPaused)
-                    owc.Paused = true;
+                    owc.PauseMarch("Member given a manual order", ___pawn);
             }
         }
 

@@ -15,7 +15,11 @@ namespace OpenWorld
             Destinations.Current.Ensure();
             var groups = Windows.All.Where(w => !w.Idle && w.Group.Count > 0).Select(w => w.Center).ToList();
             int Chunks(Destination d) => groups.Count == 0 ? 0 : groups.Min(c => Windows.Distance(c, d.Chunk));
-            var options = Destinations.Current.Entries.Where(d => d.Discovered)
+            var markers = WorldMapUi.Current.places.Where(p => !p.Retired).Select(p => new Destination
+            {
+                Name = p.Name, Chunk = p.Chunk, Tile = p.TileId >= 0 ? p.TileId : GlobalGrid.Current.TileAtChunk(p.Chunk.x, p.Chunk.z)
+            });
+            var options = Destinations.Current.Entries.Where(d => d.Discovered).Concat(markers)
                 .Select(d => (place: d, chunks: Chunks(d))).OrderBy(p => p.chunks).ThenBy(p => p.place.Name)
                 .Select(p => new FloatMenuOption($"{p.place.Name}  ({p.chunks} {(p.chunks == 1 ? "chunk" : "chunks")} away)", () => Show(p.place)))
                 .ToList();
