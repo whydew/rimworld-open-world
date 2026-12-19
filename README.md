@@ -147,7 +147,7 @@ Other biomes and machines have not been measured.
 
 **Not done or approximate:**
 
-- **Vanilla map-edge events.** Hostile walk-in raids enter from loaded offscreen cells on torus windows, while visitors and non-hostile arrivals still use vanilla edge logic. Quest sites only generate into chunks when their 5x5 area is fresh; ancient complexes and multi-part objectives are only partially covered.
+- **Vanilla map-edge events.** Hostile walk-in raids enter from loaded offscreen cells on torus windows, while visitors and non-hostile arrivals still use vanilla edge logic. Quest sites only generate into chunks when their 5x5 area is fresh. Ancient complexes and relic hunts work, but leaving a complex's 5x5 area counts as leaving the site, and its sleeping defenders wake one by one rather than as a group.
 - **Catch-up is partial.** Weather while away is an average: no storms, fires or game conditions such as cold snaps. Only your animals get hungry; stored colonists and wild animals do not. Power grids that cross a chunk border only lose battery charge. Pregnancy does not progress.
 - **Raids while away are on paper.** There is no fight and there are no corpses. Pawns are never hurt.
 - **Plant density** matches vanilla only on temperate forest, where it was measured. Other biomes may be denser or sparser.

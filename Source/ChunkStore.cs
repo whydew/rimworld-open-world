@@ -1503,6 +1503,9 @@ namespace OpenWorld
     static class Patch_SnapshotRoof { static bool Prefix() => !SnapshotScope.Active; }
     [HarmonyPatch(typeof(CompAssignableToPawn), nameof(CompAssignableToPawn.PostDeSpawn))]
     static class Patch_SnapshotOwners { static bool Prefix() => !SnapshotScope.Active; }
+    // A reliquary drops its relic when it despawns; a stored chunk keeps the relic inside.
+    [HarmonyPatch(typeof(CompThingContainer), nameof(CompThingContainer.PostDeSpawn))]
+    static class Patch_SnapshotContainer { static bool Prefix() => !SnapshotScope.Active; }
     [HarmonyPatch(typeof(Building_Bed), nameof(Building_Bed.DeSpawn))]
     static class Patch_SnapshotBed
     {
