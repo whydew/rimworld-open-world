@@ -15,12 +15,14 @@ namespace OpenWorld
         public int Tile;
         public Settlement Settlement;
         public int TraderId = -1;
+        public List<int> DefenderIds;
         public bool Discovered, Landing;
         public IntVec3 Arrival => Settlement == null ? Chunk : Chunk + new IntVec3(0, 0, GlobalGrid.Current.IsPolar(Chunk.z - 1) ? 1 : -1);
         public void ExposeData()
         {
             Scribe_Values.Look(ref Name, "name"); Scribe_Values.Look(ref Chunk, "chunk"); Scribe_Values.Look(ref Tile, "tile");
             Scribe_Values.Look(ref TraderId, "traderId", -1);
+            if (TraderId >= 0) Scribe_Collections.Look(ref DefenderIds, "defenderIds", LookMode.Value);
             Scribe_References.Look(ref Settlement, "settlement"); Scribe_Values.Look(ref Discovered, "discovered"); Scribe_Values.Look(ref Landing, "landing");
         }
     }
@@ -59,6 +61,7 @@ namespace OpenWorld
             if (byChunk == null) byChunk = Entries.GroupBy(d => Canonical(d.Chunk)).ToDictionary(g => g.Key, g => g.ToList());
         }
         void Add(Destination d) { if (!GlobalGrid.Current.IsPolar(d.Chunk.z)) Entries.Add(d); byChunk = null; }
+        public void Refresh() => reconciled = -1;
         public void Landing(IntVec3 chunk, int tile)
         {
             Ensure(); if (!Entries.Any(d => d.Landing)) Add(new Destination { Name = "Landing site", Tile = tile, Chunk = chunk, Discovered = true, Landing = true });

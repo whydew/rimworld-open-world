@@ -11,6 +11,7 @@
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
 #        travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
+#        defeat (hostile base defenders kited then killed, chunk stored and reloaded: vanilla defeat letter, settlement and destination removed),
 #        ui (world fast travel, colonist and base markers, stored base and window minimap),
 #        windows (split, ownership handovers, two-window recycle/save/load, merge, twins and perf),
 #        chunks (four-direction recycling, exact snapshots, straggler rule, save/load and perf),
