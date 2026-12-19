@@ -46,7 +46,7 @@ Build with `dotnet build -c Release` in `Source/` (and in `Baseline/` for the `b
 
 ## Known gaps
 
-- **Performance edges.** The end-probe 1× frame is over vanilla's in four modes (56–82 ms vs 18–30 ms). Private memory after closing windows is up to 1.26× vanilla's. Plant density is calibrated on TemperateForest only.
+- **Performance edges.** The end-probe 1× frame is over vanilla's in four modes (56–82 ms vs 18–30 ms). Private memory after closing windows is up to 1.26× vanilla's. Plant density is measured in 11 biomes ([plant-density.md](plant-density.md)); swamps, cold bog and extreme desert are not.
 - **Vanilla map-edge assumptions.** Edge raids, visitors and map exits still use vanilla edge logic; a fixed loader window has real edges. Map-wide lords and quests aren't part of a chunk.
 - **Chunk borders.** A multi-cell thing that straddles a chunk border is owned by its root cell's chunk. Plans and absorbed-map bills don't cross windows. Chunk ownership doesn't wrap addresses (two groups a whole circumference apart).
 - **Scope cuts.** Catch-up weather is an average (no storms, fires or game conditions); only player animals get hungry; power nets crossing a chunk border only self-discharge. Raids while away are a paper rule. Ordinary tiles' mutators (rivers, coasts, caves) are approximated by our generator; mutator `extraGenSteps` are skipped.

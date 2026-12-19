@@ -14,6 +14,9 @@ namespace OpenWorld.Perf
     /// </summary>
     public static class PlantCensus
     {
+        /// <summary>Off by default: a whole-map scan in the first frame would count in the baseline perf run.</summary>
+        public static bool Enabled => GenCommandLine.CommandLineArgPassed("openWorldPlantCensus");
+
         sealed class Group
         {
             public readonly HashSet<int> Tiles = new HashSet<int>();
@@ -25,6 +28,7 @@ namespace OpenWorld.Perf
         /// <param name="areas">Map rects with the world tile each cell was generated from.</param>
         public static void Log(Map map, string label, IEnumerable<(CellRect rect, Func<IntVec3, int> tileAt)> areas)
         {
+            if (!Enabled) return;
             var groups = new Dictionary<string, Group>();
             foreach (var (rect, tileAt) in areas)
             {
