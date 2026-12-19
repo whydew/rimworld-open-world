@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection.Emit;
 using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
@@ -8,6 +9,41 @@ using Verse;
 
 namespace OpenWorld
 {
+    // 1.7.5005 retries an ancient soldier with disabled Shooting without discarding
+    // the failed roll. A colonist can retain a relationship to that unsaved pawn.
+    [HarmonyPatch(typeof(PawnGenerator), "TryGenerateNewPawnInternal")]
+    static class Patch_RejectedSitePawn
+    {
+        static readonly Action<Pawn> discard = AccessTools.MethodDelegate<Action<Pawn>>(
+            AccessTools.Method(typeof(PawnGenerator), "DiscardGeneratedPawn"));
+
+        static void DiscardSiteRoll(Pawn pawn)
+        {
+            if (MapGenerator.mapBeingGenerated?.Parent is not Site || !WindowCreation.Constructing(MapGenerator.mapBeingGenerated)) return;
+            if (SelfTest.Enabled) SelfTest.Info($"site: discard failed {pawn.kindDef.defName} roll {pawn.ThingID} relations={pawn.relations?.DirectRelations.Count}");
+            discard(pawn);
+        }
+
+        static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
+        {
+            // Reuse the pawn load from the adjacent rejection branch. Leave a
+            // version or another mod that already discards this roll alone.
+            var code = instructions.ToList();
+            int skill = code.FindIndex(i => i.operand as string == "Generated pawn incapable of required skill: ");
+            if (skill < 5 || code[skill - 1].opcode != OpCodes.Ldarg_1 ||
+                code[skill - 2].opcode.FlowControl != FlowControl.Cond_Branch) return code;
+            var method = AccessTools.Method(typeof(PawnGenerator), "DiscardGeneratedPawn");
+            int prior = code.FindLastIndex(skill, i => i.Calls(method));
+            if (prior < 2 || code[prior - 2].opcode != OpCodes.Ldloc_0 || code[prior - 1].opcode != OpCodes.Ldfld) return code;
+            code.InsertRange(skill - 1, new[] {
+                new CodeInstruction(OpCodes.Ldloc_0),
+                new CodeInstruction(OpCodes.Ldfld, code[prior - 1].operand),
+                new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(Patch_RejectedSitePawn), nameof(DiscardSiteRoll)))
+            });
+            return code;
+        }
+    }
+
     public sealed class SiteRecord : IExposable
     {
         public int Id;

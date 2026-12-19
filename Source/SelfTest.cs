@@ -1561,7 +1561,9 @@ namespace OpenWorld
         static void ClearFixture(Map map, CellRect rect)
         {
             var things = new HashSet<Thing>();
-            foreach (var c in rect) foreach (var t in c.GetThingList(map)) if (!Window.PlayerPawn(t)) things.Add(t);
+            // Keep bonded pets too. Despawning one here leaves its owner's saved relation dangling.
+            foreach (var c in rect) foreach (var t in c.GetThingList(map))
+                if (!Window.PlayerPawn(t) && !(t is Pawn p && p.Faction == Faction.OfPlayer)) things.Add(t);
             using (new SnapshotScope())
                 BatchRemoval.Run(map, things, () => { foreach (var t in things) if (t.Spawned) t.DeSpawn(); });
             foreach (var c in rect) ChunkSnapshot.ClearCell(map, c);

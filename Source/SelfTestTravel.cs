@@ -26,9 +26,11 @@ namespace OpenWorld
         static List<string> SettlementLines(Map map, IntVec3 chunk)
         {
             var rect = map.GetComponent<Window>().SlotRect(chunk.x, chunk.z);
+            // Packed rock is reconstructed from its cell and properties, with a fresh thing ID.
+            string Identity(Building b) => b is Mineable && b.Faction == null && b.HitPoints == b.MaxHitPoints ? "rock" : b.ThingID;
             return rect.Cells.Select(c => $"{c}:{c.GetTerrain(map).defName}:{c.GetRoof(map)?.defName}")
-                .Concat(map.listerThings.AllThings.OfType<Building>().Where(b => rect.Contains(b.Position)).OrderBy(b => b.thingIDNumber)
-                    .Select(b => $"{b.ThingID}:{b.def.defName}:{b.Stuff?.defName}:{b.Position}:{(b is Building_Door && b.def.size == IntVec2.One ? "door" : b.Rotation.AsInt.ToString())}:{b.HitPoints}")).ToList();
+                .Concat(map.listerThings.AllThings.OfType<Building>().Where(b => rect.Contains(b.Position)).OrderBy(b => b.Position.z).ThenBy(b => b.Position.x).ThenBy(Identity)
+                    .Select(b => $"{Identity(b)}:{b.def.defName}:{b.Stuff?.defName}:{b.Position}:{(b is Building_Door && b.def.size == IntVec2.One ? "door" : b.Rotation.AsInt.ToString())}:{b.HitPoints}")).ToList();
         }
         static bool Defended(Window w, Destination d, bool defend = true)
         {
@@ -52,7 +54,7 @@ namespace OpenWorld
             var destinations = Destinations.Current; destinations.Ensure(); var home = destinations.Entries.Single(d => d.Landing);
             SelfTest.Check(home.Discovered && Windows.Distance(home.Chunk, Windows.Chunk(w, group[0])) <= 1, "travel: Landing site discovered at start chunk");
             var settlements = Find.WorldObjects.Settlements.Where(s => s.Faction != null && s.Faction != Faction.OfPlayer && s.Tile.Layer == Find.WorldGrid.Surface && !GlobalGrid.Current.IsPolar(Destinations.Address(s.Tile).z)).ToList();
-            var landmarks = Find.World.landmarks.landmarks.Where(p => p.Key.Layer == Find.WorldGrid.Surface && !GlobalGrid.Current.IsPolar(Destinations.Address(p.Key).z)).ToList();
+            var landmarks = Landmarks.All.Where(p => p.Key.Layer == Find.WorldGrid.Surface && !GlobalGrid.Current.IsPolar(Destinations.Address(p.Key).z)).ToList();
             SelfTest.Check(settlements.All(s => destinations.Entries.Any(d => d.Settlement == s)) && landmarks.All(p => destinations.Entries.Any(d => d.Settlement == null && !d.Landing && d.Tile == p.Key.tileId)) && destinations.Entries.Count == settlements.Count + landmarks.Count + 1,
                 "travel: every surface non-player settlement and landmark has a destination");
             SelfTest.Check(FastTravel.Offered.SequenceEqual(destinations.Entries.Where(d => d.Discovered)), "travel: world targeting offers exactly discovered destinations");
@@ -60,6 +62,7 @@ namespace OpenWorld
             // Pick a peaceful town far enough away to unload home; hostile towns correctly prevent the trip home.
             var town = destinations.Entries.Where(d => d.Settlement != null && !d.Settlement.Faction.HostileTo(Faction.OfPlayer) && !d.Discovered && Windows.Distance(d.Chunk, home.Chunk) > 20 && !GlobalGrid.Current.IsPolar(d.Chunk.z - 3))
                 .OrderBy(d => Windows.Distance(d.Chunk, home.Chunk)).FirstOrDefault();
+            var pets = Windows.Travellers(w).Where(p => p.RaceProps.Animal).Select(p => p.thingIDNumber).ToArray();
             foreach (var p in group) WindowTeleport(p, home.Chunk);
             var marked = home.Chunk + new IntVec3(2, 0, 0); var rect = w.SlotRect(marked.x, marked.z); var steelCell = rect.CenterCell;
             ClearFixture(w.map, rect);
@@ -125,6 +128,8 @@ namespace OpenWorld
             SelfTest.Check(start != null && start.Faction == Faction.OfPlayer && start.HasMap == !removedHome &&
                 Find.Maps.Any(m => m.uniqueID == homeMapId) == !removedHome && Find.Maps.Count == 1,
                 "travel: start settlement and removed-map state survive save/load without an idle shell");
+            SelfTest.Check(pets.All(id => Windows.Travellers(w).Count(p => p.thingIDNumber == id) == 1),
+                $"travel: all {pets.Length} original player animals survive setup, travel and reload");
             SelfTest.Check(w.map.mapPawns.AllPawnsSpawned.Any(p => p.thingIDNumber == animalId && p.Faction == Faction.OfPlayer), "travel: travelling player animal survives save/load");
             Windows.Relocate(w, home.Chunk);
             yield return () => !Loading.Busy; w = Windows.LastBuilt; group = w.Group.Where(p => p.IsColonistPlayerControlled).ToList();
