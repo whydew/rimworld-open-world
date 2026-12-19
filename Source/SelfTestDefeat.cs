@@ -45,7 +45,7 @@ namespace OpenWorld
             foreach (var step in Go(chunk)) yield return step;
             if (!SelfTest.Check(town.TraderId >= 0 && Defenders().Count > 0, $"defeat: base built with {Defenders().Count} defenders")) yield break;
             var defenders = Defenders();
-            var kind = defenders[0].kindDef;
+            var kind = defenders.First(p => GenHostility.IsActiveThreatToPlayer(p, canBeFogged: true)).kindDef;
             var ids = defenders.Select(p => p.thingIDNumber).ToList();
             var distant = w.SlotRect(chunk.x + 2, chunk.z).CenterCell;
             foreach (var p in defenders)
@@ -70,6 +70,9 @@ namespace OpenWorld
             Reacquire();
             Settlements.CheckDefeated(w);
             if (!SelfTest.Check(settlement is { Destroyed: false } && Defenders().Count == 0, "defeat: distant defenders still protect the base after save/load")) yield break;
+            // Relocation builds the next window while the current map can still tick.
+            // Leave the approach radius before killing the pursuers.
+            foreach (var colonist in w.map.mapPawns.FreeColonistsSpawned.ToList()) Teleport(colonist, distant);
             foreach (var p in w.map.mapPawns.SpawnedPawnsInFaction(faction).Where(p => ids.Contains(p.thingIDNumber)).ToList()) p.Kill(null);
             foreach (var step in Go(home)) yield return step;
             yield return WindowTicks(300);
@@ -82,14 +85,16 @@ namespace OpenWorld
             yield return () => Current.Game != game && Current.ProgramState == ProgramState.Playing && Find.CurrentMap?.GetComponent<Window>().Initialized == true;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             Reacquire();
-            SelfTest.Check(stored.SequenceEqual(StoreHashes()) && settlement is { Destroyed: false }, "defeat: stored chunk and settlement survive save/load");
+            if (!SelfTest.Check(stored.SequenceEqual(StoreHashes()) && settlement is { Destroyed: false }, "defeat: stored chunk and settlement survive save/load")) yield break;
             int goodwill = friend?.PlayerGoodwill ?? 0;
             int letters = Find.LetterStack.LettersListForReading.Count;
 
             foreach (var step in Go(chunk)) yield return step;
             var outsider = PawnGenerator.GeneratePawn(new PawnGenerationRequest(kind, faction));
-            GenSpawn.Spawn(outsider, CellFinder.StandableCellNear(w.SlotRect(chunk.x, chunk.z).CenterCell, w.map, 10), w.map);
-            SelfTest.Check(GenHostility.IsActiveThreatToPlayer(outsider, canBeFogged: true), "defeat: unrelated same-faction enemy present");
+            GenSpawn.Spawn(outsider, CellFinder.StandableCellNear(w.map.mapPawns.FreeColonistsSpawned.First().Position, w.map, 5), w.map);
+            FloodFillerFog.FloodUnfog(outsider.Position, w.map);
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            SelfTest.Check(!settlement.Destroyed && Defenders().Contains(outsider) && outsider.Faction == faction && GenHostility.IsActiveThreatToPlayer(outsider, canBeFogged: true), $"defeat: unrelated same-faction enemy present (active={outsider.mindState.Active}, disabled={outsider.ThreatDisabled(null)}, baseDestroyed={settlement.Destroyed})");
             Settlements.CheckDefeated(w);
             SelfTest.Check(settlement.Destroyed, "defeat: unrelated enemy does not protect the base");
             outsider.Destroy();
