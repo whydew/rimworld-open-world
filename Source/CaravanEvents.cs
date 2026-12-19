@@ -138,7 +138,7 @@ namespace OpenWorld
                 if (lordJob != null)
                     LordMaker.MakeNewLord(parms.faction, lordJob, map, generated);
 
-                owc.Paused = true;
+                owc.PauseMarch("Ambush");
 
                 string rawLabel = (string)getLetterLabel.Invoke(__instance, new object[] { generated[0], parms });
                 string rawText = (string)getLetterText.Invoke(__instance, new object[] { generated[0], parms });
@@ -229,7 +229,7 @@ namespace OpenWorld
                         }
                     }
                     owc.EventPaused = false;
-                    owc.Paused = true;
+                    owc.PauseMarch("Caravan demand turned hostile");
                 };
                 fight.resolveTree = true;
                 node.options.Add(fight);
@@ -416,7 +416,7 @@ namespace OpenWorld
                     }
                     if (!metCaravan.Destroyed) metCaravan.Destroy();
                     owc.EventPaused = false;
-                    owc.Paused = true;
+                    owc.PauseMarch("Attacked another caravan");
                 };
                 attackOpt.resolveTree = true;
                 node.options.Add(attackOpt);
