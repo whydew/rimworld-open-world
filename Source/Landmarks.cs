@@ -31,13 +31,33 @@ namespace OpenWorld
         public static bool Generated(IntVec3 c) =>
             ChunkStore.Current.HasSnapshot(c.x, c.z) ||
             Windows.All.Any(w => Windows.Addresses(w).Any(a => w.Owns(a.x, a.z) && Windows.Distance(a, c) == 0));
+        static IEnumerable<MapParent> PendingSites() => Find.WorldObjects.AllWorldObjects.OfType<MapParent>().Where(s => s is not Settlement &&
+            s.Tile.Valid && s.Tile.Layer == Find.WorldGrid.Surface && !s.HasMap &&
+            !ChunkStore.Current.Sites.Any(record => record.Id == s.ID) && s.ExtraGenStepDefs.Any());
+        static bool Fresh(IntVec3 c, Func<IntVec3, bool> generated) => !GlobalGrid.Current.IsPolar(c.z) && !generated(c) &&
+            !Settlements.Clearing(c.x, c.z, new CellRect(0, 0, 50, 50)).HasValue;
+        // Build skips a site unless its whole area is fresh. Accept a site tile only if its area is fresh now
+        // and not claimed by another unbuilt site or landmark (a landmark on the same tile is built with the site).
+        public static Predicate<PlanetTile> SiteAreaFree()
+        {
+            int circumference = GlobalGrid.Current.CircumferenceChunks;
+            IntVec3 Key(IntVec3 c) => new IntVec3(GlobalGrid.Mod(c.x, circumference), 0, c.z);
+            var owned = new HashSet<IntVec3>(Windows.All.SelectMany(w => Windows.Addresses(w).Where(a => w.Owns(a.x, a.z))).Select(Key));
+            var claims = new Dictionary<IntVec3, int>();
+            void Claim(PlanetTile tile)
+            {
+                foreach (var c in Area(tile)) claims[Key(c)] = claims.TryGetValue(Key(c), out int other) && other != tile.tileId ? -1 : tile.tileId;
+            }
+            foreach (var site in PendingSites()) Claim(site.Tile);
+            foreach (var tile in All.Keys.Where(t => t.Layer == Find.WorldGrid.Surface && !ChunkStore.Current.BuiltLandmarks.Contains(t.tileId))) Claim(tile);
+            bool Generated(IntVec3 c) => ChunkStore.Current.HasSnapshot(c.x, c.z) || owned.Contains(Key(c));
+            return tile => tile.Layer != Find.WorldGrid.Surface || Area(tile).All(c => Fresh(c, Generated) &&
+                (!claims.TryGetValue(Key(c), out int owner) || owner == tile.tileId));
+        }
         public static IEnumerable<string> EnsureSteps(IntVec3 chunk)
         {
             if (GlobalGrid.Current.IsPolar(chunk.z)) yield break;
-            foreach (var site in Find.WorldObjects.AllWorldObjects.OfType<MapParent>().Where(s => s is not Settlement &&
-                s.Tile.Valid && s.Tile.Layer == Find.WorldGrid.Surface && !s.HasMap &&
-                !ChunkStore.Current.Sites.Any(record => record.Id == s.ID) && Windows.Distance(chunk, Destinations.Address(s.Tile)) <= 2 &&
-                s.ExtraGenStepDefs.Any()).ToList())
+            foreach (var site in PendingSites().Where(s => Windows.Distance(chunk, Destinations.Address(s.Tile)) <= 2).ToList())
             {
                 All.TryGetValue(site.Tile, out var landmark);
                 foreach (var step in Build(site.Tile, landmark, site)) yield return step;
@@ -50,8 +70,7 @@ namespace OpenWorld
         static IEnumerable<string> Build(PlanetTile tile, Landmark landmark, MapParent site = null)
         {
             var center = Destinations.Address(tile);
-            var fresh = Area(tile).Where(c => !GlobalGrid.Current.IsPolar(c.z) && !Generated(c) &&
-                !Settlements.Clearing(c.x, c.z, new CellRect(0, 0, 50, 50)).HasValue).ToList();
+            var fresh = Area(tile).Where(c => Fresh(c, Generated)).ToList();
             // Site steps may place quest-owned things anywhere in the scratch area. Never lose
             // one to scratch disposal or overwrite a player chunk when only part of the area is fresh.
             if (site != null && fresh.Count != 25) yield break;
@@ -174,6 +193,55 @@ namespace OpenWorld
                 if (remaining != null && Find.Maps.Contains(remaining)) { Current.Game.DeinitAndRemoveMap(remaining, false); WindowCreation.Forget(remaining); }
                 if (!parent.Destroyed) parent.Destroy();
             }
+        }
+    }
+    // Vanilla picks quest site tiles here (QuestNode_GetSiteTile and the site quest roots).
+    [HarmonyPatch(typeof(TileFinder), nameof(TileFinder.TryFindNewSiteTile), new[] { typeof(PlanetTile), typeof(PlanetTile), typeof(int), typeof(int),
+        typeof(bool), typeof(List<LandmarkDef>), typeof(float), typeof(bool), typeof(TileFinderMode), typeof(bool), typeof(bool), typeof(PlanetLayer),
+        typeof(Predicate<PlanetTile>) }, new[] { ArgumentType.Out, ArgumentType.Normal, ArgumentType.Normal, ArgumentType.Normal, ArgumentType.Normal,
+        ArgumentType.Normal, ArgumentType.Normal, ArgumentType.Normal, ArgumentType.Normal, ArgumentType.Normal, ArgumentType.Normal, ArgumentType.Normal, ArgumentType.Normal })]
+    static class Patch_SiteTileFresh
+    {
+        static void Prefix(ref Predicate<PlanetTile> validator)
+        {
+            if (Find.World == null) return;
+            var inner = validator; var free = Landmarks.SiteAreaFree();
+            validator = tile => (inner == null || inner(tile)) && free(tile);
+        }
+    }
+    // Work sites flood-fill their own candidate tiles instead of using the site tile finder.
+    [HarmonyPatch(typeof(RimWorld.QuestGen.QuestNode_Root_WorkSite), nameof(RimWorld.QuestGen.QuestNode_Root_WorkSite.PotentialSiteTiles))]
+    static class Patch_WorkSiteTileFresh
+    {
+        static void Postfix(List<PlanetTile> __result)
+        {
+            if (Find.World == null) return;
+            var free = Landmarks.SiteAreaFree(); __result.RemoveAll(tile => !free(tile));
+        }
+    }
+    // Odyssey site quests pick at random from a FastTileFinder query; re-pick from that query's results.
+    [HarmonyPatch(typeof(RimWorld.QuestGen.QuestNode_Root_Site), "TryFindSiteTile")]
+    static class Patch_RootSiteTileFresh
+    {
+        static readonly AccessTools.FieldRef<FastTileFinder, List<PlanetTile>> results = AccessTools.FieldRefAccess<FastTileFinder, List<PlanetTile>>("tmpOutputResults");
+        static void Postfix(ref bool __result, ref PlanetTile tile)
+        {
+            if (!__result || Find.World == null) return;
+            var free = Landmarks.SiteAreaFree();
+            if (free(tile)) return;
+            __result = results(tile.Layer.FastTileFinder).Where(t => free(t)).TryRandomElement(out tile);
+            if (!__result) tile = PlanetTile.Invalid;
+        }
+    }
+    // Sites offered before acceptance spawn days later at their stored tile; re-pick it if the area was explored or claimed since.
+    [HarmonyPatch(typeof(QuestPart_SpawnWorldObject), nameof(QuestPart_SpawnWorldObject.Notify_QuestSignalReceived))]
+    static class Patch_SpawnSiteTileFresh
+    {
+        static void Prefix(QuestPart_SpawnWorldObject __instance, Signal signal, bool ___spawned)
+        {
+            if (signal.tag != __instance.inSignal || ___spawned || __instance.worldObject is not Site site || !site.Tile.Valid ||
+                !site.ExtraGenStepDefs.Any() || Landmarks.SiteAreaFree()(site.Tile)) return;
+            if (TileFinder.TryFindNewSiteTile(out var tile)) site.Tile = tile;
         }
     }
 }
