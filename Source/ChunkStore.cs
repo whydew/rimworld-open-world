@@ -786,6 +786,7 @@ namespace OpenWorld
                     for (int i = 0; i < toRelease.Count; i++)
                         map.reservationManager.Release(toRelease[i].target, toRelease[i].claimant, toRelease[i].job);
                 RemovePendingTerrain(map, cells);
+                RemoveFloodSources(map, cells);
                 map.roofCollapseBuffer.CellsMarkedToCollapse.RemoveAll(cells.Contains);
             }
             UnloadPhaseMs[1] += phase.Elapsed.TotalMilliseconds; phase.Restart();
@@ -1368,6 +1369,18 @@ namespace OpenWorld
             }
             return result;
         }
+        // Vanilla keeps the controller at map.Center, but its spread sources belong to the
+        // departing terrain. GetNextCell checks only neighbors, even after the slot is reused.
+        static readonly AccessTools.FieldRef<Flood, HashSet<IntVec3>[]> floodSources =
+            AccessTools.FieldRefAccess<Flood, HashSet<IntVec3>[]>("openCellWeights");
+
+        static void RemoveFloodSources(Map map, HashSet<IntVec3> cells)
+        {
+            foreach (var thing in map.thingGrid.ThingsListAtFast(map.Center))
+                if (thing is Flood flood)
+                    foreach (var sources in floodSources(flood)) sources.RemoveWhere(cells.Contains);
+        }
+
         static void RemovePendingTerrain(Map map, HashSet<IntVec3> cells)
         {
             var entries = PendingTerrain(map);

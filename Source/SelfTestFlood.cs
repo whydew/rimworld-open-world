@@ -97,6 +97,47 @@ namespace OpenWorld
             SelfTest.Check(flood != null && flood.Destroyed && !map.listerThings.ThingsOfDef(ThingDefOf.TorrentialRainFlood).Any(),
                 "flood: rain end destroys the flood");
             CheckOwnership("after rain");
+            // 5. Let vanilla seed real river banks, then reuse the west slot for a dry chunk.
+            int west = w.LiveX;
+            var river = w.SlotRect(west, cz).CenterCell;
+            var retained = w.SlotRect(west + 1, cz).CenterCell;
+            foreach (var bank in new[] { river, retained })
+            {
+                foreach (var c in CellRect.CenteredOn(bank, 2))
+                {
+                    foreach (var t in c.GetThingList(map).ToList()) if (!(t is Pawn)) t.Destroy(DestroyMode.Vanish);
+                    map.terrainGrid.SetTerrain(c, c == bank ? TerrainDefOf.WaterMovingShallow : TerrainDefOf.Soil);
+                }
+            }
+            var seasonal = (SeasonalFlood)GenSpawn.Spawn(ThingDefOf.SeasonalFlood, map.Center, map);
+            var weights = (HashSet<IntVec3>[])AccessTools.Field(typeof(RimWorld.Flood), "openCellWeights").GetValue(seasonal);
+            if (!SelfTest.Check(seasonal.Spawned && weights.Any(s => s.Contains(river)) && weights.Any(s => s.Contains(retained)),
+                "flood: seasonal flood seeded both river banks")) yield break;
+            foreach (var set in weights) set.RemoveWhere(c => c != river && c != retained);
+            if (!SelfTest.Check(w.Recycle(1, 0) != null, "flood: recycle the west river slot")) yield break;
+            yield return () => !Loading.Busy;
+            SelfTest.Check(seasonal.Spawned && weights.Any(s => s.Contains(retained))
+                && !weights.Any(s => s.Contains(river)), "flood: unload prunes only the departed seasonal source");
+            var dry = CellRect.CenteredOn(river, 2);
+            foreach (var c in dry)
+            {
+                foreach (var t in c.GetThingList(map).ToList()) if (!(t is Pawn)) t.Destroy(DestroyMode.Vanish);
+                map.terrainGrid.SetTerrain(c, TerrainDefOf.Soil);
+            }
+            map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            SelfTest.Check(w.Owns(west + w.Slots, cz) && dry.Cells.All(c => c.GetTerrain(map) == TerrainDefOf.Soil),
+                "flood: replacement owns the dry river coordinates");
+            CheckOwnership("dry replacement");
+            // Leave only a stale source, if present, so a random choice cannot mask the bug.
+            var retainedSet = weights.FirstOrDefault(s => s.Remove(retained));
+            spread.Invoke(seasonal, null);
+            SelfTest.Check(dry.Cells.All(c => map.terrainGrid.TempTerrainAt(c) == null),
+                "flood: former river cannot spread into the dry replacement");
+            retainedSet?.Add(retained);
+            spread.Invoke(seasonal, null);
+            SelfTest.Check(GenAdj.CardinalDirections.Any(d => map.terrainGrid.TempTerrainAt(retained + d) == TerrainDefOf.ShallowFloodwater),
+                "flood: surviving seasonal river still spreads");
+            seasonal.Destroy();
             SelfTest.Check(SelfTest.Errors == 0, $"flood: no errors logged ({SelfTest.Errors})");
         }
 
