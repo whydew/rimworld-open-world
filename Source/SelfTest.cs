@@ -150,6 +150,8 @@ namespace OpenWorld
                     "caravan" => SelfTestScripts.Caravan(),
                     "expedition" => SelfTestScripts.Expedition(),
                     "autosave" => SelfTestScripts.Autosave(),
+                    "legacysave" => SelfTestScripts.LegacySave(),
+                    "vanillasave" => SelfTestScripts.VanillaSave(),
                     "vehicles" => SelfTestScripts.Vehicles(),
                     "gravship" => SelfTestScripts.Gravship(),
                     _ => SelfTestScripts.Unknown(),
@@ -992,6 +994,7 @@ namespace OpenWorld
                 System.IO.File.WriteAllText(path, Scribe.saver.DebugOutputFor(sample));
                 SelfTest.Info($"perf snapshotKB={new System.IO.FileInfo(path).Length / 1024d:F1}");
             }
+            SelfTest.Check(ChunkStore.Current.SaveVersion == ChunkStore.CurrentSaveVersion, $"chunks: new game has save version {ChunkStore.CurrentSaveVersion} ({ChunkStore.Current.SaveVersion})");
             string saveName = "OpenWorld_chunks_selftest";
             GameDataSaveLoader.SaveGame(saveName);
             SelfTest.Info($"perf saveKB={new System.IO.FileInfo(GenFilePaths.FilePathForSavedGame(saveName)).Length / 1024d:F1}");
@@ -1002,6 +1005,7 @@ namespace OpenWorld
             map = Find.CurrentMap; window = map.GetComponent<Window>(); window.AutoMove = false;
             SelfTest.Check(loadedHashes.SequenceEqual(LoadedHashes(map)), $"chunks: all {loadedHashes.Count} loaded chunk hashes survive save/load");
             SelfTest.Check(storedHashes.SequenceEqual(StoreHashes()), "chunks: snapshot count and every stored hash survive save/load");
+            SelfTest.Check(ChunkStore.Current.LoadedFromSave && ChunkStore.Current.SaveVersion == ChunkStore.CurrentSaveVersion, $"chunks: save version {ChunkStore.Current.SaveVersion} survives save/load");
             SelfTest.Check(ownership == window.DumpOwnership(), "chunks: origin and ownership table survive save/load");
             SelfTest.Check(Cylinder.On(map) && ChunkStore.Current.FrozenTiles.Count == frozenCount, "chunks: torus and frozen tiles survive save/load");
             foreach (var wait in Screenshot("chunks_loaded", center, 35)) yield return wait;
