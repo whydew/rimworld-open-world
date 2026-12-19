@@ -21,6 +21,20 @@ namespace OpenWorld
             var home = Windows.Chunk(w, sleeper);
             var cell = w.SlotRect(home.x, home.z).CenterCell + new IntVec3(10, 0, 0);
             ClearFixture(w.map, CellRect.CenteredOn(cell, 6));
+            var shelf = (Building_Bookcase)ThingMaker.MakeThing(ThingDef.Named("BookcaseSmall"), ThingDefOf.WoodLog);
+            GenSpawn.Spawn(shelf, cell + IntVec3.East * 4, w.map);
+            var novel = ThingMaker.MakeThing(ThingDef.Named("Novel"));
+            int novelId = novel.thingIDNumber;
+            SelfTest.Check(shelf.GetDirectlyHeldThings().TryAdd(novel), "commitment: book filed");
+            int packId = -1;
+            if (ModsConfig.BiotechActive)
+            {
+                var bank = ThingMaker.MakeThing(ThingDef.Named("GeneBank"));
+                GenSpawn.Spawn(bank, cell + IntVec3.North * 4, w.map);
+                var pack = ThingMaker.MakeThing(ThingDefOf.Genepack);
+                packId = pack.thingIDNumber;
+                SelfTest.Check(bank.TryGetComp<CompGenepackContainer>().innerContainer.TryAdd(pack), "commitment: gene bank filled");
+            }
             int shuttleId = -1;
             if (ModsConfig.RoyaltyActive)
             {
@@ -69,6 +83,11 @@ namespace OpenWorld
                 TravelInvariant("reloaded", "commitment");
                 pod = Find.Maps.SelectMany(m => m.listerThings.AllThings).OfType<Building_CryptosleepCasket>().Single(p => p.thingIDNumber == podId);
                 SelfTest.Check(pod.ContainedThing?.thingIDNumber == sleeperId, "commitment: sleeper restored");
+                SelfTest.Check(Stored().OfType<Building_Bookcase>().Any(b => b.HeldBooks.Any(book => book.thingIDNumber == novelId)),
+                    "commitment: book stays in stored shelf");
+                if (packId >= 0)
+                    SelfTest.Check(Stored().Any(t => t.TryGetComp<CompGenepackContainer>()?.innerContainer.Any(pack => pack.thingIDNumber == packId) == true),
+                        "commitment: genepack stays inside the stored bank");
                 if (shuttleId >= 0)
                 {
                     var shuttle = Stored().Single(t => t.thingIDNumber == shuttleId);
