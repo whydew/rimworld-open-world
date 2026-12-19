@@ -36,6 +36,11 @@ namespace OpenWorld
         {
             foreach (var wait in WaitForGame()) yield return wait;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            // Closing a naming dialog without accepting leaves it eligible every tick.
+            // Use the vanilla completion path in this isolated test colony only.
+            if (!Faction.OfPlayer.HasName) NamePlayerFactionDialogUtility.Named("Open World Testers");
+            foreach (var settlement in Find.WorldObjects.Settlements.Where(s => s.Faction == Faction.OfPlayer && !s.namedByPlayer))
+                NamePlayerSettlementDialogUtility.Named(settlement, $"Test colony {settlement.ID}");
             DebugSettings.enablePlayerDamage = false; // raids and storyteller threats must not end the run
             DebugSettings.enableRandomMentalStates = false;
             // Storyteller diseases kill without damage (a plague killed a colonist in a trial run); reuse the expedition guard.
