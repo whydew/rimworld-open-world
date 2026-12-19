@@ -869,6 +869,7 @@ namespace OpenWorld
             listing.Label($"Item steal chance: {AwayEvents.ItemStealChance:P0}");
             AwayEvents.ItemStealChance = listing.Slider(AwayEvents.ItemStealChance, 0, 1);
             listing.Gap();
+            if (listing.ButtonText("Compatibility and diagnostics...")) Find.WindowStack.Add(new Diagnostics.Panel());
             if (listing.ButtonText("Minimap settings...")) Find.WindowStack.Add(new Dialog_MinimapSettings());
             listing.End();
         }

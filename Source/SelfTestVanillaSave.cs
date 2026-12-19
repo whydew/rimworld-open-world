@@ -30,6 +30,10 @@ namespace OpenWorld
                 "legacysave: unsupported format warning logged");
             SelfTest.Check(Windows.IsWindow(Find.CurrentMap) && Find.WindowStack.WindowOfType<Dialog_MessageBox>() == null,
                 "legacysave: window playable without the new-game dialog");
+            GameDataSaveLoader.SaveGame("OpenWorld_migrated");
+            SelfTest.Check(File.ReadLines(GenFilePaths.FilePathForSavedGame("OpenWorld_migrated"))
+                .Any(line => line.Contains($"<saveVersion>{ChunkStore.CurrentSaveVersion}</saveVersion>")),
+                "legacysave: re-saving migrates the old colony to the current format");
         }
 
         // Loads a colony saved with Open World disabled (-FixtureSave): the mod must refuse it with a message and leave the file alone.

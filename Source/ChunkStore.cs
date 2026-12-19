@@ -47,14 +47,20 @@ namespace OpenWorld
         public override void StartedNewGame() => SaveVersion = CurrentSaveVersion;
         public override void LoadedGame()
         {
-            if (!LoadedFromSave)
+            if (SaveVersion > CurrentSaveVersion)
+            {
+                LongEventHandler.ExecuteWhenFinished(() => Find.WindowStack.Add(new Dialog_MessageBox(
+                    $"This colony needs Open World save format {SaveVersion}. Update Open World before loading it.",
+                    "Main menu", GenScene.GoToMainMenu, title: "Newer Open World save", cancelAction: GenScene.GoToMainMenu)));
+            }
+            else if (!LoadedFromSave)
             {
                 // A colony started without the mod: its maps were never windows. Don't let it run or be saved.
                 Log.Warning("[OpenWorld] This save was not started with Open World; returning to the main menu without saving.");
                 LongEventHandler.ExecuteWhenFinished(() => Find.WindowStack.Add(new Dialog_MessageBox(
                     "This colony wasn't started with Open World, and Open World can't be added to an existing save.\n\n" +
                     "Your save file has not been changed. Start a new game to play Open World, or disable Open World to keep playing this colony.",
-                    "Main menu", GenScene.GoToMainMenu, title: "Open World needs a new game")));
+                    "Main menu", GenScene.GoToMainMenu, title: "Open World needs a new game", cancelAction: GenScene.GoToMainMenu)));
             }
             else if (SaveVersion == 0)
                 Log.Warning("[OpenWorld] This Open World save has no format marker. Loading will continue, but this save is unsupported.");
@@ -156,6 +162,8 @@ namespace OpenWorld
         {
             if (Scribe.mode == LoadSaveMode.Saving) FrozenChunks.FlushPending();
             if (Scribe.mode == LoadSaveMode.LoadingVars) LoadedFromSave = true;
+            if (Scribe.mode == LoadSaveMode.Saving && SaveVersion == 0 && LoadedFromSave)
+                SaveVersion = CurrentSaveVersion;
             Scribe_Values.Look(ref SaveVersion, "saveVersion", 0);
             Scribe_Collections.Look(ref Snapshots, "openWorldChunks", LookMode.Deep);
             Scribe_Collections.Look(ref Sites, "chunkSites", LookMode.Deep);

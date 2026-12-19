@@ -45,6 +45,7 @@ namespace OpenWorld
             GameDataSaveLoader.LoadGame(name);
             yield return () => Current.Game != previous && Perf.PerfProbe.Ready;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            SelfTest.Check(ChunkStore.Current.SaveVersion == ChunkStore.CurrentSaveVersion, "autosave: migrated save format survives reload");
             SelfTest.Check(Windows.All.Count == windows && Find.TickManager.TicksGame == tick, "autosave: windows and tick restored");
             SelfTest.Check(stored.SequenceEqual(StoreHashes()), "autosave: snapshot contents restored");
             SelfTest.Check(images.SequenceEqual(FrozenHashes()), "autosave: every frozen JPEG restored byte for byte");
