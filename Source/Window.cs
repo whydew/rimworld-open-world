@@ -205,7 +205,11 @@ namespace OpenWorld
             if (Find.TickManager.TicksGame % 250 == 0) PathPoolTrim.Trim(map);
             DriveWalk();
         }
-        public override void MapComponentOnGUI() => Minimap.OnGUI(this);
+        public override void MapComponentOnGUI()
+        {
+            Minimap.OnGUI(this);
+            PerformanceUi.DrawDiagnostics(this);
+        }
         public override void MapComponentUpdate() => MinimapImage.Update();
         public int ClimateWanted = -1;
         internal static (int dx, int dz, int width, bool wide, bool tall, int offX, int offZ) ComputeRecenter(
@@ -810,6 +814,8 @@ namespace OpenWorld
     public class OpenWorldMod : Mod
     {
         readonly OpenWorldSettings settings;
+        Vector2 settingsScroll;
+        float settingsHeight;
         public OpenWorldMod(ModContentPack content) : base(content)
         {
             settings = GetSettings<OpenWorldSettings>();
@@ -827,13 +833,15 @@ namespace OpenWorld
         {
             ("Light", Window.MinRingSlots, "The smallest windows: least memory and CPU time, for big mod lists or older computers."),
             ("Balanced", Window.DefaultRingSlots, "The default."),
-            ("Large", 15, "750 x 750 cells, the size the mod's performance was measured at. Sees farther and costs more memory and CPU time."),
+            ("Large", 15, "750 x 750 cells. Sees farther and costs more memory and CPU time."),
         };
         public override string SettingsCategory() => "Open World";
         public override void WriteSettings() { if (!SelfTest.Enabled) base.WriteSettings(); }
         public override void DoSettingsWindowContents(UnityEngine.Rect inRect)
         {
-            var listing = new Listing_Standard(); listing.Begin(inRect);
+            var content = new Rect(0, 0, inRect.width - 16, settingsHeight);
+            Widgets.BeginScrollView(inRect, ref settingsScroll, content);
+            var listing = new Listing_Standard(); listing.Begin(content);
             int width = Window.SettingSlots * GlobalGrid.ChunkSize;
             listing.Label($"Render distance: {width} x {width} cells ({Window.SettingSlots} chunks across)");
             Window.SettingSlots = UnityEngine.Mathf.RoundToInt(listing.Slider(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots));
@@ -847,6 +855,9 @@ namespace OpenWorld
                 if (Window.SettingSlots == slots) Widgets.DrawHighlightSelected(button);
             }
             listing.Label("Sets the area loaded and simulated in each window. Only new colonies use it: a running or loaded colony keeps the size it started with. Larger areas cost more memory and CPU time.");
+            listing.Label(PerformanceUi.MemoryLabel(Window.SettingSlots)
+                + " Biome, mods and colony activity affect actual use.");
+            listing.Label("Extra active windows increase memory use and CPU load. On slower machines, choose Light for new colonies, enable compact travel windows and keep traveling groups together.");
             if (Window.LiveRingSlots() is int live && live != Window.SettingSlots)
             {
                 int liveWidth = live * GlobalGrid.ChunkSize;
@@ -856,6 +867,8 @@ namespace OpenWorld
             }
             listing.CheckboxLabeled("Compact travel windows", ref Window.CompactSplits,
                 "New small groups that split off simulate only the central 5 or 6 chunks across. Existing windows keep their loaded area.");
+            listing.CheckboxLabeled("Show live chunk diagnostics", ref PerformanceUi.ShowDiagnostics,
+                "Show active windows, loaded chunks and stored chunk snapshots while viewing an Open World map.");
             listing.Gap();
             listing.CheckboxLabeled("Enable fast travel", ref FastTravel.Enabled, "Opt-in: allow instant fast travel between discovered destinations on the world map.");
             listing.Gap();
@@ -870,7 +883,9 @@ namespace OpenWorld
             AwayEvents.ItemStealChance = listing.Slider(AwayEvents.ItemStealChance, 0, 1);
             listing.Gap();
             if (listing.ButtonText("Minimap settings...")) Find.WindowStack.Add(new Dialog_MinimapSettings());
+            settingsHeight = listing.CurHeight + 8;
             listing.End();
+            Widgets.EndScrollView();
         }
     }
     public sealed class OpenWorldSettings : ModSettings
@@ -879,6 +894,7 @@ namespace OpenWorld
         {
             Scribe_Values.Look(ref Window.SettingSlots, "windowSlots", Window.DefaultRingSlots);
             Scribe_Values.Look(ref Window.CompactSplits, "compactSplits");
+            Scribe_Values.Look(ref PerformanceUi.ShowDiagnostics, "showChunkDiagnostics", false);
             Window.SettingSlots = Math.Clamp(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots);
             Scribe_Values.Look(ref FastTravel.Enabled, "fastTravel", false);
             Scribe_Values.Look(ref AwayEvents.Enabled, "awayRaids", true);

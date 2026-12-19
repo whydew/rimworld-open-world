@@ -85,6 +85,16 @@ namespace OpenWorld
             foreach (var wait in Screenshot("ui_settings_changed", group[0].Position, 40)) yield return wait;
             Window.SettingSlots = savedSlots;
             settings.Close(false);
+            var (activeWindows, loadedChunks, storedChunks) = PerformanceUi.ReadCounts();
+            SelfTest.Check(activeWindows == 1 && loadedChunks == w.Slots * w.Slots && storedChunks == 0,
+                $"ui: diagnostics report one start window, {w.Slots * w.Slots} loaded chunks and no snapshots ({activeWindows}/{loadedChunks}/{storedChunks})");
+            bool savedDiagnostics = PerformanceUi.ShowDiagnostics;
+            PerformanceUi.ShowDiagnostics = true;
+            try
+            {
+                foreach (var wait in Screenshot("ui_chunk_diagnostics", group[0].Position, 40)) yield return wait;
+            }
+            finally { PerformanceUi.ShowDiagnostics = savedDiagnostics; }
             Destinations.Current.Ensure();
             var home = Destinations.Current.Entries.Single(d => d.Landing);
             var places = Places.Options();
