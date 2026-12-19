@@ -153,6 +153,7 @@ namespace OpenWorld
                     "commitment" => SelfTestScripts.Commitment(),
                     "vehicles" => SelfTestScripts.Vehicles(),
                     "gravship" => SelfTestScripts.Gravship(),
+                    "endgame" => SelfTestScripts.Endgame(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }

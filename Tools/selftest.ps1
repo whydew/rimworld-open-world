@@ -22,6 +22,7 @@
 #        away (stored outpost raids, reports, controls and deterministic outcomes),
 #        droppods (real non-quick start: colonists fall in pods; the start window must stay open),
 #        gravship (Odyssey "The Gravship" start stays at the orbital relay; landings from orbit and from a window enter the open world),
+#        endgame (construct a ship, fire scheduled reactor startup raids and launch to victory credits),
 #        recycle (12 forced recycles, timing through clean meshes and replaying mesh work on fresh strips),
 #        stream (walk east at ultrafast, checking six strips against the original two-chunk trigger),
 #        vehicles (Vehicle Framework grids and reachability around six recycles; needs -ExtraMods with
