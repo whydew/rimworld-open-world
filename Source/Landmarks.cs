@@ -233,15 +233,39 @@ namespace OpenWorld
             if (!__result) tile = PlanetTile.Invalid;
         }
     }
-    // Sites offered before acceptance spawn days later at their stored tile; re-pick it if the area was explored or claimed since.
+    // Spawn parts persist the site, not the original finder constraints. Only the offered tile is known
+    // to satisfy them. Expire before PreQuestAccept can charge costs or initiate other quest parts.
+    [HarmonyPatch(typeof(Quest), nameof(Quest.Accept))]
+    static class Patch_AcceptSiteOffer
+    {
+        internal static bool Blocked(QuestPart_SpawnWorldObject part)
+        {
+            if (part.worldObject is not Site site || !site.ExtraGenStepDefs.Any()) return false;
+            var tile = site.Tile;
+            return !tile.Valid || (tile.Layer == Find.WorldGrid.Surface &&
+                (Find.WorldObjects.AnyWorldObjectAt(tile) || !Landmarks.SiteAreaFree()(tile)));
+        }
+
+        static bool Prefix(Quest __instance)
+        {
+            if (__instance.State != QuestState.NotYetAccepted ||
+                !__instance.PartsListForReading.OfType<QuestPart_SpawnWorldObject>().Any(p =>
+                    p.inSignal == __instance.InitiateSignal && Blocked(p))) return true;
+            __instance.acceptanceExpireTick = Find.TickManager.TicksGame;
+            __instance.CleanupQuestParts();
+            return false;
+        }
+    }
+
+    // Later signals can race exploration or another spawn. Never enter vanilla's occupied-tile fallback.
     [HarmonyPatch(typeof(QuestPart_SpawnWorldObject), nameof(QuestPart_SpawnWorldObject.Notify_QuestSignalReceived))]
     static class Patch_SpawnSiteTileFresh
     {
-        static void Prefix(QuestPart_SpawnWorldObject __instance, Signal signal, bool ___spawned)
+        static bool Prefix(QuestPart_SpawnWorldObject __instance, Signal signal, bool ___spawned)
         {
-            if (signal.tag != __instance.inSignal || ___spawned || __instance.worldObject is not Site site || !site.Tile.Valid ||
-                !site.ExtraGenStepDefs.Any() || Landmarks.SiteAreaFree()(site.Tile)) return;
-            if (TileFinder.TryFindNewSiteTile(out var tile)) site.Tile = tile;
+            if (signal.tag != __instance.inSignal || ___spawned || !Patch_AcceptSiteOffer.Blocked(__instance)) return true;
+            if (__instance.quest is { Historical: false } quest) quest.End(QuestEndOutcome.Unknown, sendLetter: false);
+            return false;
         }
     }
 }

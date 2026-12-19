@@ -96,6 +96,20 @@ namespace OpenWorld
             bool before = TileFinder.TryFindNewSiteTile(out var control, home, 1, distance + 3, selectLandmarkChance: 0f, validator: t => t == target);
             SelfTest.Check(before && control == target,
                 $"site: finders accept tile {target} before it is explored (found={before})");
+            Quest Offer(PlanetTile tile, bool delayed = false)
+            {
+                var offer = Quest.MakeRaw();
+                offer.root = DefDatabase<QuestScriptDef>.GetNamed("OpportunitySite_ItemStash");
+                offer.AddPart(new QuestPart_SpawnWorldObject
+                {
+                    worldObject = SiteMaker.MakeSite(DefDatabase<SitePartDef>.GetNamed("ItemStash"), tile, null, true, 200f),
+                    inSignal = delayed ? $"Quest{offer.id}.Later" : offer.InitiateSignal
+                });
+                Find.QuestManager.Add(offer);
+                return offer;
+            }
+            var restricted = Offer(control);
+            int restrictedId = restricted.id;
             var homeChunk = Windows.Chunk(w, pawn);
             yield return () => !Loading.Busy;
             Windows.Relocate(w, Destinations.Address(target));
@@ -108,13 +122,21 @@ namespace OpenWorld
             bool found = TileFinder.TryFindNewSiteTile(out var probe, home, 1, distance + 3, selectLandmarkChance: 0f, validator: t => t == target);
             SelfTest.Check(!found, $"site: finder rejects the explored tile (found={found} tile={probe})");
             SelfTest.Check(!RimWorld.QuestGen.QuestNode_Root_WorkSite.PotentialSiteTiles(home).Contains(target), "site: work site candidates skip the explored tile");
-            // A site offered before the player explored its area is moved when the quest spawns it.
-            var offered = SiteMaker.MakeSite(DefDatabase<SitePartDef>.GetNamed("ItemStash"), target, null, true, 200f);
-            var spawn = new QuestPart_SpawnWorldObject { worldObject = offered, inSignal = "OpenWorld.SiteSelfTest" };
-            spawn.Notify_QuestSignalReceived(new Signal("OpenWorld.SiteSelfTest"));
-            SelfTest.Check(offered.Spawned && offered.Tile != target && Landmarks.Area(offered.Tile).All(c => !Landmarks.Generated(c)),
-                $"site: accepted site moved off explored land to {offered.Tile}");
-            if (offered.Spawned) offered.Destroy();
+            // A second quest takes the same fresh tile between acceptance and a delayed signal.
+            if (!SelfTest.Check(TileFinder.TryFindNewSiteTile(out var available, home, 1, distance + 6,
+                selectLandmarkChance: 0f), "site: found a free control tile")) yield break;
+            var delayed = Offer(available, true);
+            delayed.Accept(pawn);
+            var success = Offer(available);
+            success.Accept(pawn);
+            var occupant = success.GetFirstPartOfType<QuestPart_SpawnWorldObject>().worldObject;
+            SelfTest.Check(occupant.Spawned && occupant.Tile == available, "site: valid offer spawns on the original tile");
+            var later = delayed.GetFirstPartOfType<QuestPart_SpawnWorldObject>();
+            delayed.Notify_SignalReceived(new Signal(later.inSignal));
+            SelfTest.Check(delayed.Historical && !later.worldObject.Spawned && later.worldObject.Tile == available &&
+                occupant.Spawned, "site: occupied delayed spawn ends without vanilla relocation");
+            occupant.Destroy();
+            success.End(QuestEndOutcome.Unknown, sendLetter: false);
             var slate = new RimWorld.QuestGen.Slate();
             slate.Set("points", 200f); slate.Set("map", w.map); slate.Set("siteDistRange", new IntRange(distance, distance + 3));
             var quest = QuestUtility.GenerateQuestAndMakeAvailable(DefDatabase<QuestScriptDef>.GetNamed("OpportunitySite_ItemStash"), slate);
@@ -142,6 +164,12 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             w = Windows.All.Single();
             pawn = w.map.mapPawns.FreeColonistsSpawned.First();
+            restricted = Find.QuestManager.QuestsListForReading.Single(q => q.id == restrictedId);
+            var stale = restricted.GetFirstPartOfType<QuestPart_SpawnWorldObject>().worldObject;
+            restricted.Accept(pawn);
+            SelfTest.Check(restricted.State == QuestState.EndedOfferExpired && !restricted.EverAccepted &&
+                stale.Destroyed && !stale.Spawned && stale.Tile == target,
+                "site: loaded single-tile offer expires when its only candidate is exhausted");
             quest = Find.QuestManager.QuestsListForReading.Single(q => q.id == questId);
             site = Find.WorldObjects.Sites.Single(s => s.ID == id);
             loot = w.map.listerThings.AllThings.Single(t => t.thingIDNumber == rewardId);
