@@ -17,6 +17,7 @@ function Write-Fixture([string]$Name, [string[]]$Records) {
         '[OWTEST] perf summary mode=expedition fps=60'
         '[OWTEST] DONE mode=expedition size=550 passed=1 failed=0 errors=0'
     ) | Set-Content "$dir/expedition/Player-expedition-550.log"
+    Set-Content "$dir/visibility.txt" 'visible'
     return $dir
 }
 function Assert-Rejected([string]$Reason, [scriptblock]$Action) {
@@ -35,6 +36,32 @@ try {
     $legacy = Write-Fixture legacy @($all)
     $valid = Write-Fixture valid @($all,$total,$gap,$merge)
     & $reader -Before $legacy -After $valid -MaxExcessMsPer10kTicks 350 | Out-Null
+    $runner = Join-Path $PSScriptRoot 'selftest.ps1'
+    # Stop at launch and verify the recorded visibility matches the window style.
+    function Start-Process($FilePath, $ArgumentList, [switch]$PassThru, $WindowStyle) {
+        throw "Fixture launch $WindowStyle"
+    }
+    New-Item -ItemType Directory -Path "$root/Mods/OpenWorld/Assemblies" -Force | Out-Null
+    Set-Content "$root/Mods/OpenWorld/Assemblies/OpenWorld.dll" 'fixture'
+    foreach ($hide in $false,$true) {
+        $style = if ($hide) { 'Hidden' } else { 'Normal' }
+        $expected = if ($hide) { 'hidden' } else { 'visible' }
+        $out = "$root/launch-$style"
+        Assert-Rejected "Fixture launch $style" { & $runner -Mode expedition -Hidden:$hide -GameDir $root -OutDir $out }
+        if ((Get-Content "$out/visibility.txt") -ne $expected) { throw "Wrong visibility for $style" }
+    }
+    $hidden = Write-Fixture hidden @($all,$total,$gap,$merge)
+    Set-Content "$hidden/visibility.txt" 'hidden'
+    & $reader -After $hidden | Out-Null
+    Assert-Rejected 'Hidden expeditions' { & $runner -Mode expedition -Hidden -CompareTo $valid -GameDir $root }
+    Assert-Rejected 'Only visible' { & $runner -Mode expedition -CompareTo $hidden -GameDir $root }
+    Assert-Rejected 'Only visible' { & $reader -Before $hidden -After $valid }
+    Assert-Rejected 'Only visible' { & $reader -Before $valid -After $hidden }
+    Remove-Item -LiteralPath "$legacy/visibility.txt"
+    Assert-Rejected 'Missing visibility' { & $reader -Before $legacy -After $valid }
+    Assert-Rejected 'Missing visibility' { & $reader -Before $valid -After $legacy }
+    Set-Content "$legacy/visibility.txt" 'unknown'
+    Assert-Rejected 'Only visible' { & $reader -Before $legacy -After $valid }
     $zero = Write-Fixture zero @($all.Replace('900.00 over300=2','300.00 over300=0'),$total.Replace('700','0').Replace('350','0'))
     & $reader -After $zero -MaxExcessMsPer10kTicks 0 | Out-Null
     Assert-Rejected 'budget exceeded' { & $reader -After $valid -MaxExcessMsPer10kTicks 349 }

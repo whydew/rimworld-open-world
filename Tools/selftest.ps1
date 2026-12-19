@@ -135,6 +135,12 @@ if ($modeList -contains 'autosave') {
     if (!$PSBoundParameters.ContainsKey('Size')) { $Size = 550 }
 }
 if ($modeList -contains 'expedition') {
+    if ($Hidden -and $CompareTo) { throw "Hidden expeditions cannot use -CompareTo" }
+    if ($Hidden -and $Visible) { throw "Choose either -Visible or -Hidden" }
+    if ($CompareTo) {
+        . (Join-Path $PSScriptRoot 'expedition-visibility.ps1')
+        Assert-VisibleExpedition $CompareTo
+    }
     if ($modeList.Count -ne 1 -or $NoPerf) { throw "Run expedition alone with performance logging enabled" }
     if (!$PSBoundParameters.ContainsKey('Size')) { $Size = 550 }
     $Biome = 'TropicalRainforest'
@@ -177,6 +183,8 @@ if ($modeList -contains 'expedition') {
     if (Test-Path (Join-Path $runRootAbs 'expedition/Player-expedition-*.log')) {
         throw "Choose a new -OutDir to preserve the previous expedition run"
     }
+    $visibility = if ($Hidden) { 'hidden' } else { 'visible' }
+    Set-Content -LiteralPath (Join-Path $runRootAbs 'visibility.txt') -Value $visibility
     $assembly = Join-Path $game 'Mods/OpenWorld/Assemblies/OpenWorld.dll'
     (Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash | Set-Content (Join-Path $runRootAbs 'build.sha256')
 }
