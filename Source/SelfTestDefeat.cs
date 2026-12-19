@@ -43,12 +43,34 @@ namespace OpenWorld
             }
 
             foreach (var step in Go(chunk)) yield return step;
-            SelfTest.Check(town.TraderId >= 0 && Defenders().Count > 0, $"defeat: base built with {Defenders().Count} defenders");
-            yield return WindowTicks(300);
-            SelfTest.Check(!settlement.Destroyed, "defeat: base with living defenders not defeated");
+            if (!SelfTest.Check(town.TraderId >= 0 && Defenders().Count > 0, $"defeat: base built with {Defenders().Count} defenders")) yield break;
+            var defenders = Defenders();
+            var kind = defenders[0].kindDef;
+            var ids = defenders.Select(p => p.thingIDNumber).ToList();
+            var distant = w.SlotRect(chunk.x + 2, chunk.z).CenterCell;
+            foreach (var p in defenders)
+            {
+                p.jobs.StopAll();
+                p.Position = CellFinder.StandableCellNear(distant, w.map, 10);
+                p.Notify_Teleported();
+            }
+            int before = friend?.PlayerGoodwill ?? 0;
+            SelfTest.Check(w.map.mapPawns.FreeColonistsSpawned.Any(p => Windows.Distance(Windows.Chunk(w, p), chunk) <= 1) &&
+                Defenders().Count == 0 && defenders.Any(p => GenHostility.IsActiveThreatToPlayer(p, canBeFogged: true)),
+                "defeat: active defenders kited beyond one chunk");
+            Settlements.CheckDefeated(w);
+            if (!SelfTest.Check(!settlement.Destroyed && (friend?.PlayerGoodwill ?? 0) == before,
+                "defeat: kiting does not defeat the base or award goodwill")) yield break;
 
+            var original = Current.Game;
+            GameDataSaveLoader.SaveGame("OpenWorld_defeat_selftest");
+            GameDataSaveLoader.LoadGame("OpenWorld_defeat_selftest");
+            yield return () => Current.Game != original && Current.ProgramState == ProgramState.Playing && Find.CurrentMap?.GetComponent<Window>().Initialized == true;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-            foreach (var p in Defenders()) p.Kill(null);
+            Reacquire();
+            Settlements.CheckDefeated(w);
+            if (!SelfTest.Check(settlement is { Destroyed: false } && Defenders().Count == 0, "defeat: distant defenders still protect the base after save/load")) yield break;
+            foreach (var p in w.map.mapPawns.SpawnedPawnsInFaction(faction).Where(p => ids.Contains(p.thingIDNumber)).ToList()) p.Kill(null);
             foreach (var step in Go(home)) yield return step;
             yield return WindowTicks(300);
             SelfTest.Check(ChunkStore.Current.HasSnapshot(chunk.x, chunk.z) && !settlement.Destroyed,
@@ -65,6 +87,12 @@ namespace OpenWorld
             int letters = Find.LetterStack.LettersListForReading.Count;
 
             foreach (var step in Go(chunk)) yield return step;
+            var outsider = PawnGenerator.GeneratePawn(new PawnGenerationRequest(kind, faction));
+            GenSpawn.Spawn(outsider, CellFinder.StandableCellNear(w.SlotRect(chunk.x, chunk.z).CenterCell, w.map, 10), w.map);
+            SelfTest.Check(GenHostility.IsActiveThreatToPlayer(outsider, canBeFogged: true), "defeat: unrelated same-faction enemy present");
+            Settlements.CheckDefeated(w);
+            SelfTest.Check(settlement.Destroyed, "defeat: unrelated enemy does not protect the base");
+            outsider.Destroy();
             yield return WindowTicks(300);
             var label = "LetterLabelFactionBaseDefeated".Translate().ToString();
             int DefeatLetters() => Find.LetterStack.LettersListForReading.Skip(letters).Count(l => l.Label == label);

@@ -85,8 +85,9 @@ namespace OpenWorld
             settings.landingPadsGenerated = settings.basePart_landingPadsResolved; settings.Clear();
             map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); map.powerNetManager.UpdatePowerNetsAndConnections_First();
             Defend(map, new IntVec3(x, 0, z));
-            destination.TraderId = map.mapPawns.AllPawnsSpawned.FirstOrDefault(p => p.Faction == faction &&
-                p.RaceProps.Humanlike && !p.Downed && chunk.Contains(p.Position))?.thingIDNumber ?? -1;
+            var defenders = map.mapPawns.SpawnedPawnsInFaction(faction).Where(p => p.RaceProps.Humanlike && chunk.Contains(p.Position)).ToList();
+            destination.DefenderIds = defenders.Select(p => p.thingIDNumber).ToList();
+            destination.TraderId = defenders.FirstOrDefault(p => !p.Downed)?.thingIDNumber ?? -1;
             double finishMs = finish.Elapsed.TotalMilliseconds; total += finishMs; worst = Math.Max(worst, finishMs); count++;
             Log.Message($"[OWTEST] perf settlement ms={total:F1} chunk=({x},{z}) faction={faction.Name} steps={count} worstStepMs={worst:F1}");
             yield return true;
@@ -101,11 +102,26 @@ namespace OpenWorld
                 if (pawns.Count > 0) LordMaker.MakeNewLord(faction, new LordJob_DefendBase(faction, rect.CenterCell, 25000), map, pawns);
             }
         }
-        // Vanilla's SettlementDefeatUtility.CheckDefeated runs on the settlement's own map and re-parents that map to a
-        // DestroyedSettlement. Here the base is one chunk of a window map, so the same check and outcome run per chunk:
-        // a hostile base that was built (it got a trader) is defeated when free colonists are within a chunk of it and
-        // none of its faction's humanlikes there is a threat. Fogged ones count, as on vanilla's base map, and so do
-        // sleeping ones, because a chunk stays loaded while colonists merely pass by at night.
+        // A defender can chase colonists into another window or be stored when its chunk unloads.
+        // Lords are rebuilt on reload, so use the original pawns' persistent IDs.
+        static bool HasDefenders(Destination d, Window w)
+        {
+            var faction = d.Settlement.Faction;
+            // Pre-roster saves only recorded the trader. Recover the local garrison on first visit.
+            d.DefenderIds ??= w.map.mapPawns.SpawnedPawnsInFaction(faction)
+                .Where(p => p.RaceProps.Humanlike && Windows.Distance(Windows.Chunk(w, p), d.Chunk) <= 1)
+                .Select(p => p.thingIDNumber).Append(d.TraderId).Distinct().ToList();
+            foreach (var window in Windows.All)
+                foreach (var p in window.map.mapPawns.SpawnedPawnsInFaction(faction))
+                    if (d.DefenderIds.Contains(p.thingIDNumber) && (GenHostility.IsActiveThreatToPlayer(p, canBeFogged: true) ||
+                        (!p.Downed && !p.Awake() && !p.IsPrisoner && p.HostileTo(Faction.OfPlayer)))) return true;
+            // Vanilla's active threat check requires a spawned pawn. Stored pawns are frozen.
+            foreach (var snapshot in ChunkStore.Current.Snapshots)
+                foreach (var thing in snapshot.Things)
+                    if (thing is Pawn p && p.Faction == faction && d.DefenderIds.Contains(p.thingIDNumber) &&
+                        !p.Dead && !p.Downed && !p.IsPrisoner && p.MentalStateDef != MentalStateDefOf.PanicFlee) return true;
+            return false;
+        }
         public static void CheckDefeated(Window w)
         {
             if (w.Transferring || w.Pending.Count > 0) return;
@@ -119,9 +135,7 @@ namespace OpenWorld
                 var chunk = w.ResolveChunk(d.Chunk);
                 if (!w.Owns(chunk.x, chunk.z)) continue;
                 var near = colonists.Where(p => Windows.Distance(Windows.Chunk(w, p), d.Chunk) <= 1).ToList();
-                if (near.Count == 0 || w.map.mapPawns.SpawnedPawnsInFaction(settlement.Faction).Any(p => p.RaceProps.Humanlike &&
-                    Windows.Distance(Windows.Chunk(w, p), d.Chunk) <= 1 &&
-                    (GenHostility.IsActiveThreatToPlayer(p, canBeFogged: true) || (!p.Downed && !p.Awake() && !p.IsPrisoner && p.HostileTo(Faction.OfPlayer))))) continue;
+                if (near.Count == 0 || HasDefenders(d, w)) continue;
                 Defeat(settlement, near);
                 return; // the destination list changes
             }
