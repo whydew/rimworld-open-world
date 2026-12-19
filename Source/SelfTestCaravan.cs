@@ -239,6 +239,16 @@ namespace OpenWorld
                 scout != null && scout.Spawned && muffalo != null && muffalo.Spawned,
                 "caravan: order, player pause reason, colonist and pack animal survive save/load");
 
+            if (owc != null)
+            {
+                var order = owc.TargetCell;
+                var pause = owc.GetGizmos().OfType<Command_Toggle>().Single(c => c.defaultLabel == "CommandPauseCaravan".Translate());
+                pause.toggleAction();
+                SelfTest.Check(!owc.Paused && !owc.EventPaused && owc.TargetCell == order && owc.WaitReason != "Paused by player",
+                    "caravan: resume after reload clears the interruption and preserves the waypoint");
+                pause.toggleAction();
+            }
+
             // Test trading with a peaceful settlement via Settlement_TraderTracker & Dialog_Trade.
             var peaceful = Find.WorldObjects.Settlements.FirstOrDefault(s => s.Faction != null && s.Faction != Faction.OfPlayer && !s.Faction.HostileTo(Faction.OfPlayer) && s.CanTradeNow);
             if (peaceful != null && scout != null)

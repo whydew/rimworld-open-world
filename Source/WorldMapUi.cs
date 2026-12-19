@@ -197,7 +197,7 @@ namespace OpenWorld
             hovered = -1;
         }
 
-        void Click(Event e)
+        internal void Click(Event e, PlanetTile? tileOverride = null)
         {
             if (e.button == 1)
             {
@@ -209,8 +209,9 @@ namespace OpenWorld
                     d = FastTravel.AtTile(obj.Tile, obj);
                     if (d != null) break;
                 }
-                d ??= FastTravel.AtTile(GenWorld.MouseTile());
-                PlaceMenu(e, FastTravel.Enabled ? d : null); return;
+                var tile = tileOverride ?? GenWorld.MouseTile();
+                d ??= FastTravel.AtTile(tile);
+                PlaceMenu(e, FastTravel.Enabled ? d : null, tile); return;
             }
             if (e.button != 0) return;
             var home = Layout();

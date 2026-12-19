@@ -12,7 +12,7 @@ namespace OpenWorld
     {
         // One quadrum (15 days of 60,000 ticks) in six cycles. Each cycle walks the group, splits off a colonist and merges
         // it back, runs a raid, plays the rest of the cycle with the storyteller on, then saves, reloads and compares.
-        const int SoakCycles = 6, SoakCycleTicks = 150000, SoakSlice = 30000;
+        const int SoakCycleTicks = 150000, SoakSlice = 30000;
         const string SoakSave = "OpenWorld_soak_selftest";
 
         static List<Pawn> SoakColonists() => Windows.All.SelectMany(w => w.Group).Where(p => p.IsColonistPlayerControlled).ToList();
@@ -27,12 +27,12 @@ namespace OpenWorld
                 foreach (var dialog in Find.WindowStack.Windows.Where(d => d.forcePause).ToList()) dialog.Close(false);
                 if (done()) return true;
                 if (timer.Elapsed.TotalSeconds < seconds) return false;
-                SelfTest.Info($"soak: wait gave up after {seconds:F0} s at tick {Find.TickManager.TicksGame}");
+                SelfTest.Check(false, $"soak: wait gave up after {seconds:F0} s at tick {Find.TickManager.TicksGame}");
                 return true;
             });
         }
 
-        public static IEnumerable<Func<bool>> Soak()
+        public static IEnumerable<Func<bool>> Soak(int cycles = 6)
         {
             foreach (var wait in WaitForGame()) yield return wait;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
@@ -49,7 +49,7 @@ namespace OpenWorld
             Windows.AutoSplit = Windows.AutoMerge = true;
             int start = Find.TickManager.TicksGame;
             var wall = Stopwatch.StartNew();
-            for (int cycle = 1; cycle <= SoakCycles; cycle++)
+            for (int cycle = 1; cycle <= cycles; cycle++)
             {
                 string name = $"soak: cycle {cycle}";
                 // Colonists wander off into their own windows in normal play; walk them back to one group first.
@@ -112,6 +112,7 @@ namespace OpenWorld
                 {
                     int slice = Math.Min(target, Find.TickManager.TicksGame + SoakSlice);
                     yield return SoakUntil(() => Find.TickManager.TicksGame >= slice && !Loading.Busy, 1800);
+                    if (Find.TickManager.TicksGame < slice) yield break;
                 }
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 double tps = (Find.TickManager.TicksGame - ticks) / played.Elapsed.TotalSeconds;
@@ -155,7 +156,7 @@ namespace OpenWorld
                     cycle, tick, wall.Elapsed.TotalMinutes, tps, Windows.All.Count, Find.Maps.Count, SoakColonists().Count,
                     ChunkStore.Current.Snapshots.Count, ChunkStore.Current.FrozenTiles.Count, gcMB, privateMB, saveMB, saveS, loadS));
             }
-            SelfTest.Info($"soak: played {Find.TickManager.TicksGame - start} ticks (one quadrum) in {wall.Elapsed.TotalMinutes:F1} min");
+            SelfTest.Check(Find.TickManager.TicksGame - start >= cycles * SoakCycleTicks, $"soak: played {Find.TickManager.TicksGame - start} ticks over {cycles} cycles in {wall.Elapsed.TotalMinutes:F1} min");
         }
     }
 }

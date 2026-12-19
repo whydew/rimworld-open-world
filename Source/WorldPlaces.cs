@@ -92,9 +92,8 @@ namespace OpenWorld
             }
         }
 
-        void PlaceMenu(Event e, Destination fast)
+        void PlaceMenu(Event e, Destination fast, PlanetTile tile)
         {
-            var tile = GenWorld.MouseTile();
             if (!tile.Valid || tile.Layer != Find.WorldGrid.Surface) return;
             var mouse = e.mousePosition;
             Refresh(true);
@@ -159,7 +158,7 @@ namespace OpenWorld
             Find.WindowStack.Add(new FloatMenu(options));
         }
 
-        sealed class NamePlace : Verse.Window
+        internal sealed class NamePlace : Verse.Window
         {
             string name;
             readonly Action<string> save;
@@ -173,13 +172,14 @@ namespace OpenWorld
             {
                 Widgets.Label(new Rect(0, 0, 240, 28), "Place name");
                 name = Widgets.TextField(new Rect(0, 34, rect.width, 32), name, 24);
-                if (Widgets.ButtonText(new Rect(0, 82, rect.width, 36), "Save") && !string.IsNullOrWhiteSpace(name))
-                {
-                    var clean = name.Replace("<", "").Replace(">", "").Trim();
-                    if (clean.Length == 0) return;
-                    save(clean);
-                    Close();
-                }
+                if (Widgets.ButtonText(new Rect(0, 82, rect.width, 36), "Save")) Submit(name);
+            }
+            internal void Submit(string value)
+            {
+                var clean = value.Replace("<", "").Replace(">", "").Trim();
+                if (clean.Length == 0) return;
+                save(clean);
+                Close();
             }
         }
     }
