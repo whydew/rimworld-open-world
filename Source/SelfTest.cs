@@ -150,6 +150,7 @@ namespace OpenWorld
                     "caravan" => SelfTestScripts.Caravan(),
                     "expedition" => SelfTestScripts.Expedition(),
                     "autosave" => SelfTestScripts.Autosave(),
+                    "commitment" => SelfTestScripts.Commitment(),
                     "vehicles" => SelfTestScripts.Vehicles(),
                     "gravship" => SelfTestScripts.Gravship(),
                     _ => SelfTestScripts.Unknown(),
