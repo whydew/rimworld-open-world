@@ -93,10 +93,12 @@ namespace OpenWorld
                     yield return SoakUntil(() => !Loading.Busy && !w.Walking);
                     SelfTest.Check(b.Map == w.map && Windows.All.All(x => x == w || !x.Group.Contains(b)), $"{name} colonist walked back and merged into the home window");
                 }
-                foreach (var p in SoakColonists()) { w.CancelWalk(p); if (p.drafter != null) p.drafter.Drafted = false; }
-
+                // Hold the colonists drafted through the raid, as a player would, so their work doesn't walk the window away
+                // from the raiders while Raid() measures the approach.
+                foreach (var p in SoakColonists()) { w.CancelWalk(p); p.drafter.Drafted = true; p.pather.StopDead(); }
                 // Raid() waits on raw ticks; a storyteller threat letter auto-pauses (MajorThreat) and would stall it.
-                foreach (var wait in Raid()) yield return SoakUntil(wait);
+                foreach (var wait in Raid(anyTarget: true)) yield return SoakUntil(wait);
+                foreach (var p in SoakColonists()) p.drafter.Drafted = false;
 
                 // Play out the rest of the cycle; vanilla autosaves fire on their own here.
                 int target = start + cycle * SoakCycleTicks, ticks = Find.TickManager.TicksGame;

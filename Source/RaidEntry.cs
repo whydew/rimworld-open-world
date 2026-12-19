@@ -77,7 +77,10 @@ namespace OpenWorld
 
     public static partial class SelfTestScripts
     {
-        public static IEnumerable<Func<bool>> Raid()
+        // anyTarget: an approach to any player pawn or colonist building also counts. In the soak, pets roam and the base is
+        // left behind; AssaultColony raiders fight the nearest player target (a trial soak's raiders stopped 70 cells out,
+        // mauling a colony hare) or trash a random colonist building (JobGiver_AITrashBuildingsDistant).
+        public static IEnumerable<Func<bool>> Raid(bool anyTarget = false)
         {
             foreach (var wait in WaitForGame()) yield return wait;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
@@ -94,11 +97,16 @@ namespace OpenWorld
             var view = CylinderRender.GetGlobalViewRect(w);
             SelfTest.Check(enemies.Count > 0 && enemies.All(p => Distance(p) >= 111 && Distance(p) <= 149 &&
                 !view.Contains(w.GlobalCell(p.Position))), $"raid: {enemies.Count} offscreen raiders at distances {string.Join(",", enemies.Select(p => Distance(p).ToString("F1")))}");
+            float ToTarget(Pawn p) => map.mapPawns.SpawnedPawnsInFaction(Faction.OfPlayer).Cast<Thing>().Concat(map.listerBuildings.allBuildingsColonist)
+                .Select(t => w.GlobalCell(t.Position).DistanceTo(w.GlobalCell(p.Position))).DefaultIfEmpty(-1).Min();
+            bool Near(Pawn p) => p.Spawned && (Distance(p) < 65 || anyTarget && ToTarget(p) is >= 0 and < 65);
             int end = Find.TickManager.TicksGame + 3500;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Ultrafast;
-            yield return () => Find.TickManager.TicksGame >= end || enemies.Any(p => p.Spawned && Distance(p) < 65);
+            yield return () => Find.TickManager.TicksGame >= end || enemies.Any(Near);
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-            SelfTest.Check(enemies.Any(p => p.Spawned && Distance(p) < 65), "raid: raiders advanced within 65 cells of colony");
+            if (!SelfTest.Check(enemies.Any(Near), "raid: raiders advanced within 65 cells of colony" + (anyTarget ? " or a player pawn or building" : "")))
+                SelfTest.Info("raid: raiders (home/nearest player target distance, job, target): " + string.Join("; ", enemies.Select(p =>
+                    $"{p.LabelShort} {(p.Spawned ? $"{Distance(p):F0}/{ToTarget(p):F0} {p.CurJobDef?.defName} {p.CurJob?.targetA.Thing?.def.defName} {p.CurJob?.targetA.Thing?.Faction}" : "unspawned")}")));
         }
     }
 }
