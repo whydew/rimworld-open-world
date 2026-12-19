@@ -815,7 +815,7 @@ namespace OpenWorld
     {
         readonly OpenWorldSettings settings;
         Vector2 settingsScroll;
-        float settingsHeight;
+        internal float SettingsHeight { get; private set; }
         public OpenWorldMod(ModContentPack content) : base(content)
         {
             settings = GetSettings<OpenWorldSettings>();
@@ -839,9 +839,10 @@ namespace OpenWorld
         public override void WriteSettings() { if (!SelfTest.Enabled) base.WriteSettings(); }
         public override void DoSettingsWindowContents(UnityEngine.Rect inRect)
         {
-            var content = new Rect(0, 0, inRect.width - 16, settingsHeight);
+            var content = new Rect(0, 0, inRect.width - 16, Mathf.Max(inRect.height, SettingsHeight));
             Widgets.BeginScrollView(inRect, ref settingsScroll, content);
-            var listing = new Listing_Standard(); listing.Begin(content);
+            var listing = new Listing_Standard { maxOneColumn = true };
+            listing.Begin(content);
             int width = Window.SettingSlots * GlobalGrid.ChunkSize;
             listing.Label($"Render distance: {width} x {width} cells ({Window.SettingSlots} chunks across)");
             Window.SettingSlots = UnityEngine.Mathf.RoundToInt(listing.Slider(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots));
@@ -883,7 +884,7 @@ namespace OpenWorld
             AwayEvents.ItemStealChance = listing.Slider(AwayEvents.ItemStealChance, 0, 1);
             listing.Gap();
             if (listing.ButtonText("Minimap settings...")) Find.WindowStack.Add(new Dialog_MinimapSettings());
-            settingsHeight = listing.CurHeight + 8;
+            SettingsHeight = listing.CurHeight + 8;
             listing.End();
             Widgets.EndScrollView();
         }

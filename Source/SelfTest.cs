@@ -1175,7 +1175,7 @@ namespace OpenWorld
                     {
                         int bx = dx + i - 1;
                         Spawn("PowerConduit", bx, 20).SetFaction(Faction.OfPlayer);
-                        var storedPower = Spawn("Battery", bx, 22).TryGetComp<CompPowerBattery>();
+                        var storedPower = Spawn("Battery", bx, 21).TryGetComp<CompPowerBattery>();
                         storedPower.parent.SetFaction(Faction.OfPlayer);
                         storedPower.SetStoredEnergyPct(chargedBatteries > 0 ? 1 : 0);
                         bank.Add(storedPower);

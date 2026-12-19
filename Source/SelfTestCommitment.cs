@@ -21,12 +21,6 @@ namespace OpenWorld
             var home = Windows.Chunk(w, sleeper);
             var cell = w.SlotRect(home.x, home.z).CenterCell + new IntVec3(10, 0, 0);
             ClearFixture(w.map, CellRect.CenteredOn(cell, 6));
-            var pod = (Building_CryptosleepCasket)ThingMaker.MakeThing(DefDatabase<ThingDef>.GetNamed("CryptosleepCasket"));
-            pod.SetFaction(Faction.OfPlayer);
-            GenSpawn.Spawn(pod, cell, w.map);
-            sleeper.DeSpawn();
-            if (!SelfTest.Check(pod.TryAcceptThing(sleeper, false), "commitment: colonist entered casket")) yield break;
-            int podId = pod.thingIDNumber, sleeperId = sleeper.thingIDNumber;
             int shuttleId = -1;
             if (ModsConfig.RoyaltyActive)
             {
@@ -37,7 +31,25 @@ namespace OpenWorld
             Windows.Relocate(w, home + new IntVec3(20, 0, 0));
             yield return () => !Loading.Busy;
             IEnumerable<Thing> Stored() => ChunkStore.Current.Snapshots.SelectMany(s => s.Things);
-            if (!SelfTest.Check(Stored().Contains(pod), "commitment: occupied casket stored")) yield break;
+            if (!SelfTest.Check(Stored().Any(), "commitment: first window stored")) yield break;
+            w = sleeper.Map.GetComponent<Window>();
+            home = Windows.Chunk(w, sleeper);
+            cell = w.SlotRect(home.x, home.z).CenterCell + new IntVec3(10, 0, 0);
+            ClearFixture(w.map, CellRect.CenteredOn(cell, 6));
+            // Vanilla counts only player-ejectable caskets for game over. The
+            // ordinary cryptosleep casket requires a rescuer, the ship pod doesn't.
+            var pod = (Building_CryptosleepCasket)ThingMaker.MakeThing(ThingDefOf.Ship_CryptosleepCasket);
+            pod.SetFaction(Faction.OfPlayer);
+            GenSpawn.Spawn(pod, cell, w.map);
+            sleeper.DeSpawn();
+            if (!SelfTest.Check(pod.TryAcceptThing(sleeper, false), "commitment: colonist entered casket")) yield break;
+            SelfTest.Check(pod.def.building.isPlayerEjectable && w.map.mapPawns.FreeColonistsSpawnedOrInPlayerEjectablePodsCount
+                == w.map.mapPawns.FreeColonistsSpawned.Count + 1, "commitment: vanilla counts the sleeper before travel");
+            int podId = pod.thingIDNumber, sleeperId = sleeper.thingIDNumber;
+            Windows.Relocate(w, home + new IntVec3(20, 0, 0));
+            yield return () => !Loading.Busy;
+            if (!SelfTest.Check(pod.Spawned && Windows.Anchors(w).Contains(pod) && Windows.All.Count == 2,
+                "commitment: occupied casket keeps its window active")) yield break;
             for (int i = 0; i < 2; i++)
             {
                 Find.TickManager.DebugSetTicksGame(Find.TickManager.TicksGame + 400);
@@ -55,7 +67,7 @@ namespace OpenWorld
                     Find.TickManager.TicksGame == tick, $"commitment: slot restored at tick {tick}");
                 SelfTest.Check(hashes.SequenceEqual(StoreHashes()) && images.SequenceEqual(FrozenHashes()), "commitment: stored contents and images intact");
                 TravelInvariant("reloaded", "commitment");
-                pod = Stored().OfType<Building_CryptosleepCasket>().Single(p => p.thingIDNumber == podId);
+                pod = Find.Maps.SelectMany(m => m.listerThings.AllThings).OfType<Building_CryptosleepCasket>().Single(p => p.thingIDNumber == podId);
                 SelfTest.Check(pod.ContainedThing?.thingIDNumber == sleeperId, "commitment: sleeper restored");
                 if (shuttleId >= 0)
                 {
@@ -65,7 +77,7 @@ namespace OpenWorld
             }
             foreach (var pawn in Find.Maps.SelectMany(m => m.mapPawns.FreeColonistsSpawned).ToList()) pawn.DeSpawn();
             Find.GameEnder.CheckOrUpdateGameOver();
-            SelfTest.Check(!Find.GameEnder.gameEnding, "commitment: stored sleeper prevents defeat");
+            SelfTest.Check(!Find.GameEnder.gameEnding, "commitment: anchored sleeper prevents defeat");
             pod.GetDirectlyHeldThings().Clear();
             Find.GameEnder.CheckOrUpdateGameOver();
             SelfTest.Check(Find.GameEnder.gameEnding, "commitment: empty casket permits defeat");

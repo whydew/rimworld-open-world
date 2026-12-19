@@ -8,7 +8,7 @@
 # Modes: baseline (vanilla map with shared FPS, TPS, memory and save/load probe),
 #        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md),
 #        autosave (replay an Open World save with -FixtureSave <path.rws> in isolated data),
-#        commitment (two single-slot autosaves, stored casket and Royalty shuttle),
+#        commitment (two single-slot autosaves, anchored ship casket and stored Royalty shuttle),
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
 #        travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
