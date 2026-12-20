@@ -257,8 +257,10 @@ namespace OpenWorld
         static bool Owns(Window w, Thing t) { var c = Chunk(w, t); return w.Owns(c.x, c.z); }
         // Colonists still inside an incoming drop pod (non-quick starts) aren't spawned yet;
         // the pod holding them anchors the window so it isn't closed as empty.
+        // An entrance to an occupied pocket map holds the window too: the group below must have a surface to return to.
         public static List<Thing> Anchors(Window w) => w.Group.Cast<Thing>().Concat(Loaders(w))
-            .Concat(w.map.mapPawns.AllPawnsUnspawned.Where(Window.PlayerPawn).Select(p => p.SpawnedParentOrMe).Where(t => t != null).Distinct()).ToList();
+            .Concat(w.map.mapPawns.AllPawnsUnspawned.Where(Window.PlayerPawn).Select(p => p.SpawnedParentOrMe).Where(t => t != null))
+            .Concat(PocketMaps.Entrances(w)).Distinct().ToList();
         public static int Near(Window w, IntVec3 c) => Anchors(w).Select(p => Distance(c, Chunk(w, p))).DefaultIfEmpty(int.MaxValue / 2).Min();
         public override void GameComponentTick()
         {
