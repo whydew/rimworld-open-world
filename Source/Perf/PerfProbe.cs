@@ -55,7 +55,7 @@ namespace OpenWorld.Perf
                 if (hitchFrames.TryGetValue(pendingFrame, out var ops) && lastScriptFrame != pendingFrame - 1 && scriptFrameNow != pendingFrame)
                 {
                     foreach (string op in ops) { var stats = hitches[op]; stats.Frames++; stats.Worst = Math.Max(stats.Worst, pendingDelta); }
-                    if (pendingDelta > 300) Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf slowframe ms={0:F1} ops={1} gcPauseMs={2:F1} gen2={3}", pendingDelta, string.Join(",", ops), pendingGcMs, pendingGen2));
+                    if (pendingDelta > 300) TestLog.Trace(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf slowframe ms={0:F1} ops={1} gcPauseMs={2:F1} gen2={3}", pendingDelta, string.Join(",", ops), pendingGcMs, pendingGen2));
                 }
                 pendingFrame = -1;
             }
@@ -72,7 +72,7 @@ namespace OpenWorld.Perf
                 {
                     frames++;
                     worstFrameMs = Math.Max(worstFrameMs, delta);
-                    if (delta > 40) Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf probeframe ms={0:F1} gcPauseMs={1:F1} gen0={2} gen2={3} jobs={4}",
+                    if (delta > 40) TestLog.Trace(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf probeframe ms={0:F1} gcPauseMs={1:F1} gen0={2} gen2={3} jobs={4}",
                         delta, gcMs - lastGcMs, GC.CollectionCount(0) - lastGen0, gen2 - lastGen2, hitchFrames.ContainsKey(Time.frameCount) || hitchFrames.ContainsKey(Time.frameCount - 1)));
                 }
             }
@@ -137,7 +137,7 @@ namespace OpenWorld.Perf
             frames = 0;
             worstFrameMs = 0;
             sampleFrames = true;
-            Log.Message("[OWTEST] perf frames start"); // profiler hook for the 1x frame phase
+            TestLog.Trace("[OWTEST] perf frames start"); // profiler hook for the 1x frame phase
             var timer = Stopwatch.StartNew();
             yield return () => timer.Elapsed.TotalSeconds >= 10;
             sampleFrames = false;
@@ -145,7 +145,7 @@ namespace OpenWorld.Perf
             double worst = worstFrameMs;
 
             Find.TickManager.CurTimeSpeed = TimeSpeed.Ultrafast;
-            Log.Message("[OWTEST] perf ultrafast start"); // profiler hook: Tools/profile.ps1 attaches here
+            TestLog.Trace("[OWTEST] perf ultrafast start"); // profiler hook: Tools/profile.ps1 attaches here
             int ticks = Find.TickManager.TicksGame;
             timer.Restart();
             yield return () => timer.Elapsed.TotalSeconds >= 10;
@@ -161,8 +161,8 @@ namespace OpenWorld.Perf
             }
 
             var gcInfo = GC.GetGCMemoryInfo(GCKind.Any);
-            Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf nativeTracked MB={0:F1} frame={1} byFrame={2}", TrackedNativeBytes() / 1048576d, Time.frameCount, NativeByFrame()));
-            Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf memory gcMB={0:F1} privateMB={1:F1} gcCommittedMB={2:F1} gcFragmentedMB={3:F1} gcHeapMB={4:F1}",
+            TestLog.Trace(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf nativeTracked MB={0:F1} frame={1} byFrame={2}", TrackedNativeBytes() / 1048576d, Time.frameCount, NativeByFrame()));
+            TestLog.Trace(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf memory gcMB={0:F1} privateMB={1:F1} gcCommittedMB={2:F1} gcFragmentedMB={3:F1} gcHeapMB={4:F1}",
                 gcMB, privateMB, gcInfo.TotalCommittedBytes / 1048576d, gcInfo.FragmentedBytes / 1048576d, gcInfo.HeapSizeBytes / 1048576d));
             string save = "OpenWorld_perf_" + mode;
             timer.Restart();
@@ -177,9 +177,9 @@ namespace OpenWorld.Perf
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             var map = Find.CurrentMap;
             foreach (var pair in hitches.OrderBy(p => p.Key))
-                Log.Message(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf hitch op={0} frames={1} worstFrameMs={2:F2}", pair.Key, pair.Value.Frames, pair.Value.Worst));
+                TestLog.Trace(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf hitch op={0} frames={1} worstFrameMs={2:F2}", pair.Key, pair.Value.Frames, pair.Value.Worst));
             var hitch = hitches.OrderByDescending(p => p.Value.Worst).FirstOrDefault();
-            Log.Message(string.Format(CultureInfo.InvariantCulture,
+            TestLog.Trace(string.Format(CultureInfo.InvariantCulture,
                 "[OWTEST] perf summary mode={0} biome={1} seed={2} size={3} maps={4} things={5} fps={6:F1} worstFrameMs={7:F2} runWorstFrameMs={8:F2} tps={9:F1} msPerTick={10:F2} gcMB={11:F1} privateMB={12:F1} workingSetMB={13:F1} saveMB={14:F2} saveS={15:F2} loadS={16:F2} hitchWorstFrameMs={17:F2} hitchOp={18} ticks={19}",
                 mode, Find.WorldGrid[Find.GameInfo.startingTile].PrimaryBiome.defName, Find.World.info.seedString, map.Size.x, Find.Maps.Count,
                 Find.Maps.Sum(m => m.listerThings.AllThings.Count), fps, worst, RunWorstFrameMs,

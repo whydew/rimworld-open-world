@@ -81,7 +81,7 @@ namespace OpenWorld
                 try { Current.ProgramState = ProgramState.MapInitializing; MapGenerator.mapBeingGenerated = map; action(); }
                 finally { MapGenerator.mapBeingGenerated = generating; Current.ProgramState = state; Rand.PopState(); }
                 double ms = timer.Elapsed.TotalMilliseconds; total += ms; worst = Math.Max(worst, ms); count++;
-                Log.Message($"[OWTEST] perf windowInit phase={phase} ms={ms:F1}");
+                Perf.TestLog.Trace($"[OWTEST] perf windowInit phase={phase} ms={ms:F1}");
             }
             var frameTimer = Stopwatch.StartNew();
             // Keep the map outside Find.Maps until every grid and component exists.
@@ -154,7 +154,7 @@ namespace OpenWorld
             created(map.GetComponent<Window>());
             if (SelfTest.Enabled) SelfTest.Check(IntVec3.Zero.GetExpectedRegionType(map) == RegionType.None,
                 "loading: fresh void shell has no air-exchange regions");
-            Log.Message($"[OWTEST] perf windowCreate ms={total + Patch_LazyWindowMeshes.LastMilliseconds:F1} shell=0 steps={count + Patch_LazyWindowMeshes.LastSteps} worstStepMs={Math.Max(worst, Patch_LazyWindowMeshes.WorstMilliseconds):F1} id={map.uniqueID} nativeAddedMB={(Perf.PerfProbe.TrackedNativeBytes() - nativeBefore) / 1048576d:F1}");
+            Perf.TestLog.Trace($"[OWTEST] perf windowCreate ms={total + Patch_LazyWindowMeshes.LastMilliseconds:F1} shell=0 steps={count + Patch_LazyWindowMeshes.LastSteps} worstStepMs={Math.Max(worst, Patch_LazyWindowMeshes.WorstMilliseconds):F1} id={map.uniqueID} nativeAddedMB={(Perf.PerfProbe.TrackedNativeBytes() - nativeBefore) / 1048576d:F1}");
             yield return true;
         }
         public static void Forget(Map map) => constructing.Remove(map);

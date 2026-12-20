@@ -37,7 +37,7 @@ namespace OpenWorld.Perf
                     if (grid[i].PrimaryBiome?.defName == Biome && TileFinder.IsValidTileForNewSettlement(i))
                     {
                         Find.GameInitData.startingTile = i;
-                        Log.Message($"[OWTEST] INFO: start tile {i} forced to biome {Biome}");
+                        TestLog.Trace($"[OWTEST] INFO: start tile {i} forced to biome {Biome}");
                         found = true;
                         break;
                     }
@@ -46,10 +46,10 @@ namespace OpenWorld.Perf
                     if (grid[i].PrimaryBiome?.defName == Biome && !Find.WorldObjects.AnyWorldObjectAt(i))
                     {
                         Find.GameInitData.startingTile = i;
-                        Log.Message($"[OWTEST] INFO: start tile {i} forced to biome {Biome} (not settleable from code; hilliness {grid[i].hilliness})");
+                        TestLog.Trace($"[OWTEST] INFO: start tile {i} forced to biome {Biome} (not settleable from code; hilliness {grid[i].hilliness})");
                         found = true;
                     }
-                if (!found) Log.Message($"[OWTEST] INFO: no {Biome} tile; keeping the random start");
+                if (!found) TestLog.Trace($"[OWTEST] INFO: no {Biome} tile; keeping the random start");
             }
             // Start on a landmark of this def, so the start window builds it (repro for landmark-start bugs). Overrides -openWorldBiome.
             if (selectStart == null && GenCommandLine.TryGetCommandLineArg("openWorldStartLandmark", out var landmarkDef))
@@ -57,12 +57,12 @@ namespace OpenWorld.Perf
                 var tile = Find.World.landmarks?.landmarks.Where(p => p.Value.def.defName == landmarkDef && p.Key.Layer == Find.WorldGrid.Surface &&
                     TileFinder.IsValidTileForNewSettlement(p.Key)).Select(p => p.Key.tileId).OrderBy(t => t).DefaultIfEmpty(-1).First() ?? -1;
                 if (tile >= 0) Find.GameInitData.startingTile = tile;
-                Log.Message($"[OWTEST] INFO: start landmark {landmarkDef} tile={tile}");
+                TestLog.Trace($"[OWTEST] INFO: start landmark {landmarkDef} tile={tile}");
             }
             // A real (non-quick) start: colonists arrive in falling drop pods instead of instantly.
             Find.GameInitData.startedFromEntry = GenCommandLine.TryGetCommandLineArg("openWorldSelfTest", out var mode) && mode == "droppods";
             Find.Scenario.PostIdeoChosen();
-            Log.Message($"[OWTEST] INFO: quickstart seed={Seed} biome={Biome ?? "random"} tile={Find.GameInitData.startingTile} size={Size}");
+            TestLog.Trace($"[OWTEST] INFO: quickstart seed={Seed} biome={Biome ?? "random"} tile={Find.GameInitData.startingTile} size={Size}");
         }
     }
 }
