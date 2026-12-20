@@ -11,6 +11,8 @@
 #        autosave (replay an Open World save with -FixtureSave <path.rws> in isolated data),
 #        soak (hidden 1.0 gate: one quadrum with the storyteller on, in six cycles of walk, split/merge, raid, play and save/load;
 #              about 1 h, timeout 4 h),
+#        legacysave (generate and reload an Open World save without a format marker),
+#        vanillasave (load a colony saved without Open World, -FixtureSave <path.rws>: "needs a new game" message, file unchanged),
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
 #        handoverdefeat (split, merge and relocate the last colonist, then verify game over after death),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
@@ -132,9 +134,10 @@ if ($Modes.Count -gt 0) {
 }
 
 $useNoPerf = $NoPerf.IsPresent -or ($Modes.Count -gt 0 -and -not $Perf.IsPresent)
-if ($modeList -contains 'autosave') {
+$fixtureMode = @('autosave', 'vanillasave') | Where-Object { $modeList -contains $_ } | Select-Object -First 1
+if ($fixtureMode) {
     if ($modeList.Count -ne 1 -or !$FixtureSave -or !(Test-Path -LiteralPath $FixtureSave -PathType Leaf)) {
-        throw "Run autosave alone with -FixtureSave <path.rws>"
+        throw "Run $fixtureMode alone with -FixtureSave <path.rws>"
     }
     $useNoPerf = $true
     if (!$PSBoundParameters.ContainsKey('Size')) { $Size = 550 }
@@ -218,9 +221,9 @@ try {
             $dataDir = Join-Path $modeDir "data"
             $cfgDir = Join-Path $dataDir "Config"
             New-Item -ItemType Directory -Force $cfgDir | Out-Null
-            if ($nextMode -eq 'autosave') {
+            if ($nextMode -eq $fixtureMode) {
                 $saves = Join-Path $dataDir 'Saves'
-                if (Test-Path -LiteralPath $saves) { throw "Choose a fresh autosave -OutDir" }
+                if (Test-Path -LiteralPath $saves) { throw "Choose a fresh $fixtureMode -OutDir" }
                 New-Item -ItemType Directory -Path $saves | Out-Null
                 Copy-Item -LiteralPath $FixtureSave -Destination (Join-Path $saves 'OpenWorldFixture.rws')
                 (Get-FileHash -LiteralPath $FixtureSave).Hash | Set-Content (Join-Path $modeDir 'fixture.sha256')

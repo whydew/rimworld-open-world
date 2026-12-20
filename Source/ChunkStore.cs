@@ -37,7 +37,28 @@ namespace OpenWorld
         Dictionary<(int x, int z), int> frozenLookup;
         Dictionary<(int x, int z), int> snapshotLookup;
         public int SnapshotVersion { get; private set; }
+        // Open World save format. 0 means the format marker is absent.
+        // A future format change bumps this and branches on the loaded value.
+        public const int CurrentSaveVersion = 1;
+        public int SaveVersion;
+        // True when the save held this component, i.e. the game was started with Open World.
+        internal bool LoadedFromSave;
         public ChunkStore(Game game) { }
+        public override void StartedNewGame() => SaveVersion = CurrentSaveVersion;
+        public override void LoadedGame()
+        {
+            if (!LoadedFromSave)
+            {
+                // A colony started without the mod: its maps were never windows. Don't let it run or be saved.
+                Log.Warning("[OpenWorld] This save was not started with Open World; returning to the main menu without saving.");
+                LongEventHandler.ExecuteWhenFinished(() => Find.WindowStack.Add(new Dialog_MessageBox(
+                    "This colony wasn't started with Open World, and Open World can't be added to an existing save.\n\n" +
+                    "Your save file has not been changed. Start a new game to play Open World, or disable Open World to keep playing this colony.",
+                    "Main menu", GenScene.GoToMainMenu, title: "Open World needs a new game")));
+            }
+            else if (SaveVersion == 0)
+                Log.Warning("[OpenWorld] This Open World save has no format marker. Loading will continue, but this save is unsupported.");
+        }
         public static ChunkStore Current => CurrentGame.GetComponent<ChunkStore>();
         static Game CurrentGame => Verse.Current.Game;
         internal int? TestCircumference;
@@ -134,6 +155,8 @@ namespace OpenWorld
         public override void ExposeData()
         {
             if (Scribe.mode == LoadSaveMode.Saving) FrozenChunks.FlushPending();
+            if (Scribe.mode == LoadSaveMode.LoadingVars) LoadedFromSave = true;
+            Scribe_Values.Look(ref SaveVersion, "saveVersion", 0);
             Scribe_Collections.Look(ref Snapshots, "openWorldChunks", LookMode.Deep);
             Scribe_Collections.Look(ref Sites, "chunkSites", LookMode.Deep);
             Scribe_Collections.Look(ref BuiltLandmarks, "builtLandmarks", LookMode.Value);
