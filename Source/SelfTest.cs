@@ -261,6 +261,9 @@ namespace OpenWorld
             var grid = GlobalGrid.Current;
             var generator = window.Generator;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            var ore = StartingMineables.Census(map, StartingMineables.Area(window));
+            SelfTest.Check(ore.Count > 0 && ore.All(o => o.Value >= StartingMineables.Required(o.Key)),
+                "gen: start area has the minimum of every ore: " + string.Join(" ", ore.Select(o => $"{o.Key.defName}={o.Value}/{StartingMineables.Required(o.Key)}")));
             // Each cell's tile as the generator picks it (warped near tile borders). Settlement chunks get no wild plants in their base area.
             PlantCensus.Log(map, "openworld", Enumerable.Range(0, window.Slots * window.Slots)
                 .Select(i => (x: window.ChunkX[i], z: window.ChunkZ[i], rect: window.SlotRect(window.ChunkX[i], window.ChunkZ[i])))

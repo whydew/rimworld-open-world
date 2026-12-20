@@ -9,7 +9,7 @@ namespace OpenWorld
     public static class MinimapIcons
     {
         public static readonly Texture2D Power = Make(Power_), Anchor = Make(Anchor_), Search = Make(Search_), Gear = Make(Gear_),
-            Ping = Make(Ping_), Follow = Make(Follow_), Next = Make(Next_), Return = Make(Return_), Glow = MakeGlow();
+            Ping = Make(Ping_), Follow = Make(Follow_), Next = Make(Next_), Return = Make(Return_), Globe = Make(Globe_), Glow = MakeGlow();
 
         const int Size = 32;
 
@@ -103,6 +103,13 @@ namespace OpenWorld
             // A right-pointing triangle and a bar: skip to the next colonist.
             float tri = Mathf.Max(-(p.x + 8), Mathf.Abs(p.y) * 1.1f + p.x * .9f - 4);
             return Union(tri, Segment(p, new Vector2(8.5f, -9), new Vector2(8.5f, 9), 1.8f));
+        }
+
+        static float Globe_(Vector2 p)
+        {
+            // An outline, an equator and one meridian squashed into an ellipse.
+            float d = Union(Ring(p, Vector2.zero, 11, 1.5f), Segment(p, new Vector2(-11, 0), new Vector2(11, 0), 1.3f));
+            return Union(d, Ring(new Vector2(p.x * 2.2f, p.y), Vector2.zero, 11, 2.4f));
         }
 
         static float Return_(Vector2 p)
