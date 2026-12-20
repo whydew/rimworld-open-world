@@ -126,6 +126,11 @@ namespace OpenWorld
             var site = SiteOf(quest); var center = Destinations.Address(site.Tile);
             foreach (var step in Visit(site)) yield return step;
             var things = AreaThings(center).ToList();
+            var actions = things.OfType<SignalAction_DormancyWakeUp>().Where(a => a.lord?.ownedPawns.Count > 0).ToList();
+            SelfTest.Check(actions.All(a => a.Map.lordManager.lords.Contains(a.lord) &&
+                a.lord.ownedPawns.All(p => p.Map == a.Map && p.lord == a.lord)),
+                $"complex {label}: {actions.Count} live wake triggers retain their defender groups");
+            SelfTest.Check(Find.Maps.Any(m => m.IsPlayerHome), $"complex {label}: quest home after relocation");
             SelfTest.Check(ChunkStore.Current.Sites.Any(r => r.Id == site.ID) && things.Any(t => t.def.defName.StartsWith("Ancient") && t.def.building != null),
                 $"complex {label}: complex built in chunks ({things.Count(t => t.def.defName.StartsWith("Ancient"))} ancient things, " +
                 $"{things.OfType<Pawn>().Count(p => p.HostileTo(Faction.OfPlayer))} hostile pawns)");
@@ -154,6 +159,9 @@ namespace OpenWorld
             site = Find.WorldObjects.Sites.Single(s => s.ID == siteId);
             var pawn = GroupWindow().Group.First(p => p.IsColonist);
             var loaded = AreaThings(center).Where(t => terminals.Contains(t.thingIDNumber)).ToList();
+            SelfTest.Check(AreaThings(center).OfType<SignalAction_DormancyWakeUp>()
+                .All(a => a.lord == null || a.Map.lordManager.lords.Contains(a.lord)),
+                "complex hack: wake triggers reference local defenders after reload");
             SelfTest.Check(quest.State == QuestState.Ongoing && loaded.Count == terminals.Count && loaded.All(t => !t.questTags.NullOrEmpty()),
                 "complex hack: quest and tagged terminals survive save/load");
             foreach (var t in loaded) { var comp = t.TryGetComp<CompHackable>(); comp.Hack(comp.defence, pawn); }

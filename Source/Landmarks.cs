@@ -141,7 +141,15 @@ namespace OpenWorld
                 {
                     Run("terrain", () => generator.Generate(scratch.map, c.x, c.z, scratch.SlotRect(c.x, c.z), landmarkTerrain: true)); yield return "terrain";
                 }
-                foreach (var step in Hook("GeneratePostTerrain", (m, map) => m.GeneratePostTerrain(map))) yield return step;
+                foreach (var step in Hook("GeneratePostTerrain", (m, map) =>
+                {
+                    if (m is not TileMutatorWorker_HotSprings) { m.GeneratePostTerrain(map); return; }
+                    // The spring's rim uses vanilla RockDefAt. Scope the global
+                    // noise table to this scratch map, never across a yield.
+                    var previous = RockNoises.rockNoises;
+                    try { RockNoises.Init(map); m.GeneratePostTerrain(map); }
+                    finally { RockNoises.rockNoises = previous; }
+                })) yield return step;
                 foreach (var c in fresh)
                 {
                     Run("things", () => generator.Generate(scratch.map, c.x, c.z, scratch.SlotRect(c.x, c.z), landmarkThings: true)); yield return "things";

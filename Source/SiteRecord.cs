@@ -116,14 +116,22 @@ namespace OpenWorld
         static bool AnyThreat(IntVec3 center, bool canBeFogged)
         {
             foreach (var w in Windows.All)
+                {
+                // A sleeping lord can disable its pawns as attack targets. They
+                // still guard the objective until awakened and defeated.
+                foreach (var pawn in w.map.mapPawns.AllPawnsSpawned)
+                    if (!pawn.Downed && pawn.HostileTo(Faction.OfPlayer) && Windows.Distance(Windows.Chunk(w, pawn), center) <= 2 &&
+                        pawn.lord?.LordJob is LordJob_SleepThenAssaultColony or LordJob_SleepThenMechanoidsDefend)
+                        return true;
                 foreach (var target in w.map.attackTargetsCache.TargetsHostileToFaction(Faction.OfPlayer))
                 {
                     var thing = target.Thing;
                     if (!thing.Spawned || Windows.Distance(Windows.Chunk(w, thing), center) > 2) continue;
                     if (GenHostility.IsActiveThreatTo(target, Faction.OfPlayer, true, canBeFogged)) return true;
-                    if (thing is Pawn pawn && pawn.HostileTo(Faction.OfPlayer) && (canBeFogged || !pawn.Fogged()) && !target.ThreatDisabled(null) &&
+                    if (thing is Pawn pawn && pawn.HostileTo(Faction.OfPlayer) && !pawn.Dead && !pawn.Downed &&
                         pawn.GetComp<CompCanBeDormant>() is CompCanBeDormant dormant && !dormant.Awake) return true;
                 }
+            }
             return false;
         }
     }

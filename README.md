@@ -147,7 +147,7 @@ Other biomes and machines have not been measured.
 
 **Not done or approximate:**
 
-- **Vanilla map-edge events.** Hostile walk-in raids enter from loaded offscreen cells on torus windows, while visitors and non-hostile arrivals still use vanilla edge logic. Quest sites are placed only where their 5x5 area is still unexplored, so a site quest with no such tile in range is not offered. Ancient complexes and relic hunts work, but leaving a complex's 5x5 area counts as leaving the site, and its sleeping defenders wake one by one rather than as a group.
+- **Vanilla map-edge events.** Hostile walk-in raids enter from loaded offscreen cells on torus windows, while visitors and non-hostile arrivals still use vanilla edge logic. Quest sites are placed only where their 5x5 area is still unexplored, so a site quest with no such tile in range is not offered. Ancient complexes and relic hunts work, but leaving the 5x5 area of a complex counts as leaving the site.
 - **Catch-up is partial.** Weather while away is an average: no storms, fires or game conditions such as cold snaps. Only your animals get hungry; stored colonists and wild animals do not. Power grids that cross a chunk border only lose battery charge. Pregnancy does not progress.
 - **Raids while away are on paper.** There is no fight and there are no corpses. Pawns are never hurt.
 - **Plant density** is within 15% of vanilla's fertility-based target in the 11 biomes measured ([docs/plant-density.md](docs/plant-density.md)). Plants favour fertile ground more than vanilla's do, so sand and Scarlands megastructure are barer. Where our terrain is less fertile than vanilla's map (Desert, Scarlands, glacial plain), visible cover is 20–40% lower. Swamps, cold bog and extreme desert are unmeasured.
