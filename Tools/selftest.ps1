@@ -9,6 +9,8 @@
 #        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md;
 #                    -Hidden runs it without a window, for GC and memory checks only),
 #        autosave (replay an Open World save with -FixtureSave <path.rws> in isolated data),
+#        soak (hidden 1.0 gate: one quadrum with the storyteller on, in six cycles of walk, split/merge, raid, play and save/load;
+#              about 1 h, timeout 4 h),
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
 #        travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
@@ -133,6 +135,10 @@ if ($modeList -contains 'autosave') {
     }
     $useNoPerf = $true
     if (!$PSBoundParameters.ContainsKey('Size')) { $Size = 550 }
+}
+if ($modeList -contains 'soak') {
+    if (!$PSBoundParameters.ContainsKey('Size')) { $Size = 550 }
+    if (!$PSBoundParameters.ContainsKey('TimeoutSeconds')) { $TimeoutSeconds = 14400 }
 }
 if ($modeList -contains 'expedition') {
     if ($Hidden -and $CompareTo) { throw "Hidden expeditions cannot use -CompareTo" }
@@ -344,7 +350,7 @@ foreach ($m in $modeList) {
             if ($m -eq 'baseline') {
                 if ($clean) { Set-Content -Path $baselineFile -Value $summary.Line -Encoding UTF8 }
                 else { Write-Output "[OWTEST] baseline run not clean; $baselineFile left unchanged" }
-            } elseif ($m -ne "expedition" -and (Test-Path $baselineFile)) {
+            } elseif ($m -notin @('expedition', 'soak') -and (Test-Path $baselineFile)) {
                 $comparison = @(Compare-PerfSummary $summary.Line (Get-Content $baselineFile -Raw))
                 $comparison | Write-Output
                 $comparison | Set-Content (Join-Path $inst.ModeDir 'perf-vs-baseline.txt') -Encoding UTF8

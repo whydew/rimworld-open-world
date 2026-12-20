@@ -1451,8 +1451,11 @@ namespace OpenWorld
             for (int n = 0; n < CellCount; n++)
                 lines.Add($"cell {CellAt(n)} " + string.Join(",", Enumerable.Range(0, 8).Select(k => k < 6 && values[n * 8 + k] != 0 ? Palette[values[n * 8 + k] - 1] : values[n * 8 + k].ToString())));
             var thingLines = Things.OrderBy(t => t.thingIDNumber).Select(t =>
-                $"thing {(normalizeId?.Invoke(t) == true ? "compressed" : t.ThingID)}:{t.def.defName}:{t.Position}:{t.Rotation.AsInt}:{t.stackCount}:{t.HitPoints}:{(t is Plant plant ? plant.Growth : 0)}");
-            // Vanilla regenerates IDs of unreferenced compressible map things on load.
+                normalizeId?.Invoke(t) == true
+                    ? $"thing compressed:{t.def.defName}:{t.Position}:-:{t.stackCount}:{t.HitPoints}:{(t is Plant p ? p.Growth : 0)}"
+                    : $"thing {t.ThingID}:{t.def.defName}:{t.Position}:{(normalizeId != null && t is Pawn ? "-" : t.Rotation.AsInt.ToString())}:{t.stackCount}:{t.HitPoints}:{(t is Plant plant ? plant.Growth : 0)}");
+            // Vanilla regenerates IDs and rotations of unreferenced compressible map things on load
+            // (MapFileCompressor.ThingsToSpawnAfterLoad saves only def and cell), and pawns re-face on spawn (Pawn_RotationTracker.Notify_Spawned).
             // Sort their records independently of those IDs only for loaded-map comparisons.
             lines.AddRange(normalizeId == null ? thingLines : thingLines.OrderBy(line => line, StringComparer.Ordinal));
             if (PackedRocks != null && PackedRocks.Length > 0)
