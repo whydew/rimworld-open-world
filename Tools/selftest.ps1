@@ -12,6 +12,7 @@
 #        soak (hidden 1.0 gate: one quadrum with the storyteller on, in six cycles of walk, split/merge, raid, play and save/load;
 #              about 1 h, timeout 4 h),
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
+#        handoverdefeat (split, merge and relocate the last colonist, then verify game over after death),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
 #        travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
 #        ui (world fast travel, colonist and base markers, stored base and window minimap),

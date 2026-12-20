@@ -97,6 +97,8 @@ namespace OpenWorld
                 GCSettings.LatencyMode = GCLatencyMode.SustainedLowLatency;
             Instance.jobs.Enqueue(new Job { Op = op, Owner = owner, Steps = steps.GetEnumerator(), Finished = finished });
         }
+        // Self-test hook: runs after every job step, outside its timing.
+        internal static Action StepDone;
         bool Step()
         {
             var job = jobs.Peek();
@@ -105,6 +107,7 @@ namespace OpenWorld
             var sample = TimingSample.Start();
             bool more = job.Steps.MoveNext();
             sample.Stop(out double ms, out double netMs, out double gcMs, out double gen2Ms, out int g2);
+            StepDone?.Invoke();
             job.Worst = Math.Max(job.Worst, ms); job.WorstNet = Math.Max(job.WorstNet, netMs); job.Total += ms;
             job.GcPauseMs += gcMs;
             if (g2 > 0) { job.Gen2 += g2; job.Gen2PauseMs += gen2Ms; }
