@@ -168,7 +168,7 @@ namespace OpenWorld
             scout.drafter.Drafted = true;
             yield return WindowTicks(20); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             yield return WindowTicks(20); Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
-            SelfTest.Check(owc.Paused && owc.WaitReason == "Member drafted" && owc.GetInspectString().Contains("Travel after resuming"),
+            SelfTest.Check(owc.Paused && owc.WaitReason == "Member drafted" && owc.RecoveryHint().Contains("Undraft") && owc.GetInspectString().Contains("Travel after resuming"),
                 "caravan: drafting stops travel and the reason persists across ticks");
             scout.drafter.Drafted = false;
             owc.Paused = false;

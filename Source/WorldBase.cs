@@ -38,6 +38,7 @@ namespace OpenWorld
         }
 
         static readonly ConditionalWeakTable<ChunkSnapshot, StoredBuildings> stored = new();
+        public string Name = "Player base";
         public Vector2 Center;
         public IntVec3 Arrival, ViewCell;
         public Window Loaded;
@@ -63,7 +64,7 @@ namespace OpenWorld
 
         internal static int BuildingCount(ChunkSnapshot snapshot) => stored.GetValue(snapshot, static _ => new StoredBuildings()).Buildings(snapshot);
 
-        public static WorldBase FindBase(List<Window> windows, List<WorldMapUi.Colonist> colonists, HashSet<ChunkSnapshot> newlyStored = null)
+        public static WorldBase FindBase(List<Window> windows, List<WorldMapUi.Colonist> colonists, HashSet<ChunkSnapshot> newlyStored = null, List<IntVec3> catalog = null)
         {
             var grid = GlobalGrid.Current;
             int circumference = grid.CircumferenceChunks;
@@ -93,6 +94,8 @@ namespace OpenWorld
             var best = new List<IntVec3>();
             var cluster = new List<IntVec3>();
             int bestBuildings = 0;
+            bool selected = false;
+            var ui = WorldMapUi.Current;
             foreach (var start in sites.Keys.OrderBy(c => c.z).ThenBy(c => c.x))
             {
                 if (!visited.Add(start)) continue;
@@ -107,12 +110,18 @@ namespace OpenWorld
                         if (sites.ContainsKey(key) && visited.Add(key)) cluster.Add(next);
                     }
                 }
-                if (cluster.Count > best.Count || (cluster.Count == best.Count && buildings > bestBuildings))
+                var anchor = cluster.Select(Key).FirstOrDefault(ui.HasDesignation, start);
+                catalog?.Add(anchor);
+                if (ui.Abandoned(anchor) || selected) continue;
+                selected = ui.Primary == anchor;
+                if (selected || cluster.Count > best.Count || (cluster.Count == best.Count && buildings > bestBuildings))
                 { (best, cluster) = (cluster, best); bestBuildings = buildings; }
             }
+            if (best.Count == 0) return null;
             var center = new Vector2((float)best.Average(c => c.x * 50.0 + 25), (float)best.Average(c => c.z * 50.0 + 25));
             var result = new WorldBase { Center = center, Chunks = best.Count, Buildings = bestBuildings };
             var keys = best.Select(Key).ToHashSet();
+            result.Name = ui.BaseName(keys);
             var loaderChunks = windows.SelectMany(w => Windows.Loaders(w).Select(t => Windows.Chunk(w, t))).ToList();
             bool allLoaderCovered = true;
             float nearest = float.MaxValue, nearestLoaded = float.MaxValue;
@@ -159,6 +168,6 @@ namespace OpenWorld
         }
 
         static bool Item(Thing t) => t.def.category == ThingCategory.Item && t.def.EverHaulable && t is not Corpse;
-        public Destination Target() => new Destination { Name = "player base", Chunk = Arrival, Discovered = true };
+        public Destination Target() => new Destination { Name = this.Name, Chunk = Arrival, Discovered = true };
     }
 }

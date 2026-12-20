@@ -158,6 +158,22 @@ namespace OpenWorld
                 && ui.Base.Colonists > 0 && ui.Base.Wealth >= expectedWealth - .01f,
                 $"ui: loaded base has fixture buildings, colonists and plausible wealth ({ui.Base?.Wealth:F2} >= {expectedWealth:F2})")) yield break;
             float wealth = ui.Base.Wealth; var baseChunk = ui.Base.Arrival;
+            ui.Primary = baseChunk;
+            ui.places.Add(new WorldMapUi.Place { Name = "Greenfield", Site = true, Chunk = baseChunk });
+            ui.places.Add(new WorldMapUi.Place { Name = "Ore", Chunk = baseChunk + IntVec3.East });
+            ui.Refresh(true);
+            SelfTest.Check(ui.Base.Name == "Greenfield" && Departure.Risk(w, null) != null, "ui: named home has departure warning");
+            bool continued = false;
+            SelfTest.Check(!Departure.Confirm(w, null, () => continued = true), "ui: travel waits for a departure decision");
+            var warning = Find.WindowStack.WindowOfType<Dialog_MessageBox>();
+            if (SelfTest.Check(warning?.buttonBText == "Stay", "ui: can cancel a departure"))
+            {
+                warning.buttonBAction(); warning.Close();
+                SelfTest.Check(!continued && !Departure.Confirm(w, null, () => continued = true), "ui: Stay cancels without suppressing the next trip");
+                warning = Find.WindowStack.WindowOfType<Dialog_MessageBox>();
+                warning.buttonAAction(); warning.Close();
+                SelfTest.Check(continued, "ui: Continue resumes travel");
+            }
             SelfTest.Check(Diagnostics.Report().Contains("matt.openworld"), "ui: diagnostics include active mod list");
 
             Minimap.Enabled = true;
@@ -302,6 +318,17 @@ namespace OpenWorld
             group = w.map.mapPawns.FreeColonistsSpawned.ToList();
             snapshot = ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == baseChunk.x && s.Z == baseChunk.z);
             SelfTest.Check(snapshot?.ContentHash() == hash, "ui: base snapshot survives save/load");
+            ui = WorldMapUi.Current;
+            SelfTest.Check(ui.Primary == baseChunk && ui.places.Any(p => p.Name == "Ore") && Places.Options().Any(o => o.Label.StartsWith("Ore  (")) && w.map.IsPlayerHome,
+                $"ui: primary home, map marker and a live quest home survive travel and reload (home={ui.Primary}, expected={baseChunk}, markers={ui.places.Count}, questHome={w.map.IsPlayerHome})");
+            var designation = ui.places.Single(p => p.Site);
+            designation.Retired = true;
+            ui.Refresh(true);
+            SelfTest.Check(ui.Base?.Arrival != baseChunk && snapshot.ContentHash() == hash,
+                "ui: abandoning excludes the outpost without deleting its contents");
+            designation.Retired = false;
+            ui.Refresh(true);
+            SelfTest.Check(ui.Base?.Arrival == baseChunk, "ui: reclaim restores the named destination");
             home = Destinations.Current.Entries.Single(d => d.Landing);
             var landingEntry = Places.Options().Single(o => o.Label.StartsWith(home.Name + "  ("));
             SelfTest.Check(landingEntry.Label.EndsWith(" away)") && landingEntry.Label.Contains("(0 chunks") == false,

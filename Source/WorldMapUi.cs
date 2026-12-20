@@ -10,7 +10,7 @@ using Verse;
 
 namespace OpenWorld
 {
-    public sealed class WorldMapUi : GameComponent
+    public sealed partial class WorldMapUi : GameComponent
     {
         internal readonly record struct Colonist(Pawn Pawn, IntVec3 Cell, Vector3 Point, string Name);
         readonly List<Colonist> colonists = new();
@@ -37,6 +37,7 @@ namespace OpenWorld
 
         public override void GameComponentUpdate()
         {
+            if (Verse.Current.ProgramState == ProgramState.Playing && !LongEventHandler.AnyEventNowOrWaiting) UpdateQuestHome();
             if (newlyStored.Count > 0 && !Loading.Busy && Verse.Current.ProgramState == ProgramState.Playing && !LongEventHandler.AnyEventNowOrWaiting)
             {
                 var windows = Windows.All;
@@ -77,11 +78,13 @@ namespace OpenWorld
             if (force || now >= nextBase)
             {
                 nextBase = now + 2f;
-                Base = WorldBase.FindBase(windows, colonists);
+                outposts.Clear();
+                Base = WorldBase.FindBase(windows, colonists, catalog: outposts);
             }
         }
 
         static Vector3 Point(float x, float z) => GlobalGrid.Current.DirectionOfCell(x, z) * 100f;
+        static Rect Centered(Vector2 point, float width, float height) => new Rect(point.x - width / 2, point.y - height / 2, width, height);
         static Rect Centered(Vector2 point, float width) => new Rect(point.x - width / 2, point.y - width / 2, width, width);
         static bool Project(Vector3 point, Vector3 camera, out Vector2 screen)
         {
@@ -121,6 +124,7 @@ namespace OpenWorld
             if (Event.current.type != EventType.Repaint) return;
             active = true;
             var home = Layout();
+            DrawPlaces();
             var mouse = Event.current.mousePosition;
             bool hover = !Find.WorldTargeter.IsTargeting && !Mouse.IsInputBlockedNow;
             var color = GUI.color; var font = Text.Font; var anchor = Text.Anchor;
@@ -160,7 +164,7 @@ namespace OpenWorld
                         Mathf.Clamp(home.y, 8, UI.screenHeight - height - 8), width, height);
                     Widgets.DrawWindowBackground(panel);
                     Text.Font = GameFont.Small; Text.Anchor = TextAnchor.UpperLeft;
-                    Widgets.Label(new Rect(panel.x + 9, panel.y + 6, panel.width - 18, 26), $"Player base ({Base.StatusLabel})");
+                    Widgets.Label(new Rect(panel.x + 9, panel.y + 6, panel.width - 18, 26), $"{Base.Name} ({Base.StatusLabel})");
                     Widgets.Label(new Rect(panel.x + 9, panel.y + 31, panel.width - 18, 84), Base.Details);
                     Widgets.Label(new Rect(panel.x + 9, panel.y + 116, panel.width - 18, height - 120), Base.SimulationDetails);
                     Text.Font = font; Text.Anchor = anchor;
@@ -197,7 +201,7 @@ namespace OpenWorld
         {
             if (e.button == 1)
             {
-                if (!FastTravel.Enabled || Find.WorldSelector.SelectedObjects.Any(o => o is OpenWorldCaravan || o is Caravan)) return;
+                if (Find.WorldSelector.SelectedObjects.Any(o => o is OpenWorldCaravan || o is Caravan)) return;
                 Destination d = null;
                 foreach (var obj in GenWorldUI.WorldObjectsUnderMouse(UI.MousePositionOnUI))
                 {
@@ -206,8 +210,7 @@ namespace OpenWorld
                     if (d != null) break;
                 }
                 d ??= FastTravel.AtTile(GenWorld.MouseTile());
-                if (d == null) return;
-                FastTravel.GroupMenu(d); e.Use(); return;
+                PlaceMenu(e, FastTravel.Enabled ? d : null); return;
             }
             if (e.button != 0) return;
             var home = Layout();

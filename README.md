@@ -50,6 +50,16 @@ Select a walking caravan to see what is holding it up and compare the food carri
 
 Form a caravan from the world map or a colonist marker's **Form caravan...** menu. Pawns pack locally and stay spawned on the map as an `OpenWorldCaravan` that auto-walks to the target tile or settlement, pausing for meals, sleep, drafts, manual orders, threats and caravan events (ambush, demand, meeting) on the live window. The destination picker and the caravan's inspect pane show roughly how long the trip takes, based on the slowest walker and night rest at first, then on the caravan's measured pace. Walking colonists visiting a discovered settlement without a caravan can also right-click the marked defender (`?`) to trade or offer gifts.
 
+### Markers, home and outposts
+
+Right-click a surface tile without a caravan selected and choose **Add map marker**. Right-click the marker to rename or remove it, or send a walking caravan there. The **Discovered places** list includes your markers. With a caravan selected, right-click still gives the usual travel order.
+
+Right-click the globe and choose **Manage home and outposts**. Each connected group of chunks containing player buildings is one outpost. Name it, make it the primary destination for **Return home**, or abandon its designation. Abandoning leaves everything in the world. Reclaim it from the same menu. Without a primary designation, the largest remaining cluster is home. A travelling group can still receive quests when home is stored.
+
+Before a walking window recycles a strip with player buildings or a group fast-travels away, a warning explains storage and freezer risks. **Stay** stops the march or cancels fast travel. **Don't remind me** disables the prompt. Re-enable it under **Mod settings > Open World**. The warning estimates risk from buildings and nearby loaders. It cannot predict how long power will last.
+
+For a stopped caravan, read its inspection panel for the cause and recovery steps. Losing a member pauses travel so you can recover cargo before resuming. A blocked route can be replaced with a reachable waypoint.
+
 ### Reporting a problem
 
 Open **Mod settings > Open World > Compatibility and diagnostics**. Copy the report to include game and save versions, loaded and stored chunks, memory, simulation state, declared mod conflicts and the active mod list. Review it before sharing. The panel can only flag conflicts declared in mod metadata.
