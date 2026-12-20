@@ -143,6 +143,7 @@ namespace OpenWorld
                     "ui" => SelfTestScripts.Ui(),
                     "fidelity" => SelfTestScripts.Fidelity(),
                     "site" => SelfTestScripts.SiteQuest(),
+                    "complex" => SelfTestScripts.Complex(),
                     "loader" => SelfTestScripts.Loader(),
                     "chunks" => SelfTestScripts.Chunks(),
                     "stream" => SelfTestScripts.Stream(),

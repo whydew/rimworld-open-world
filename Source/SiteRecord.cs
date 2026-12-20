@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using HarmonyLib;
 using RimWorld;
 using RimWorld.Planet;
 using Verse;
@@ -37,6 +38,10 @@ namespace OpenWorld
                     step.def.genStep.Generate(map, step.parms);
             }
             finally { map.info.parent = parent; }
+            // Ideology's relic hunt ends when its altar's relic leaves the site; track it like a stash stack.
+            if (site is Site withParts)
+                foreach (var part in withParts.parts)
+                    if (part.relicWasSpawned && part.relicThing != null) record.Loot.Add(part.relicThing.thingIDNumber);
             Perf.TestLog.Trace($"[OWTEST] perf site id={site.ID} steps={string.Join(",", steps.Select(s => s.def.defName))} loot={record.Loot.Count}");
             return record;
         }
@@ -58,19 +63,68 @@ namespace OpenWorld
                     QuestUtility.SendQuestTargetSignals(site.questTags, "MapGenerated", site.Named("SUBJECT"));
                 }
                 if (!record.visited || !site.Spawned || site.HasMap) continue;
+                // Site.Tick fires this once the site map has no hostile threat; here the map is the 5x5 area,
+                // checked only while every chunk of it is loaded.
+                if (visitors.Count > 0 && site is Site open && !open.firedNoActiveThreatsSignal &&
+                    Landmarks.Area(site.Tile).All(Loaded) && !AnyThreat(center, !open.CanReformFoggedEnemies))
+                {
+                    QuestUtility.SendQuestTargetSignals(open.questTags, "NoActiveThreats");
+                    open.firedNoActiveThreatsSignal = true;
+                }
 
                 bool tookLoot = visitors.Any(p => p.inventory.innerContainer.Any(t => record.Loot.Contains(t.thingIDNumber)) ||
                     p.carryTracker.CarriedThing is Thing carried && record.Loot.Contains(carried.thingIDNumber));
                 // Leaving a temporary encounter corresponds to vanilla map departure. Keep persistent
                 // parents and objectives with their own removal rules under their original owner.
-                bool departed = visitors.Count == 0 && record.Loot.Count == 0 && site is Site &&
+                // Ancient complexes have no such rule: vanilla removes them with their map. A timed-out
+                // site (see Patch_TimeoutWithVisitors) is removed on departure like a vanilla map.
+                bool departed = !Present(center) && site is Site temporary && (temporary.forceRemoveWorldObjectWhenMapRemoved ||
+                    record.Loot.Count == 0 && (temporary.parts.Any(p => p.def.Worker is SitePartWorker_AncientComplex) ||
                     Find.QuestManager.QuestsListForReading.Any(q => q.State == QuestState.Ongoing &&
-                        q.PartsListForReading.OfType<QuestPart_NoWorldObject>().Any(p => p.worldObject == site && p.State == QuestPartState.Enabled));
+                        q.PartsListForReading.OfType<QuestPart_NoWorldObject>().Any(p => p.worldObject == site && p.State == QuestPartState.Enabled))));
                 if (!tookLoot && !departed) continue;
+                // SitePartWorker_AncientAltar sends this when the map goes without the relic on it.
+                if (site is Site altar)
+                    foreach (var part in altar.parts)
+                        if (part.def.Worker is SitePartWorker_AncientAltar && !part.parms.relicLostSignal.NullOrEmpty())
+                            Find.SignalManager.SendSignal(new Signal(part.parms.relicLostSignal));
                 QuestUtility.SendQuestTargetSignals(site.questTags, "MapRemoved", site.Named("SUBJECT"));
                 if (site.Spawned) site.Destroy();
                 records.Remove(record);
             }
+        }
+
+        static bool Loaded(IntVec3 c) => Windows.All.Any(w => !w.Building && Windows.Addresses(w).Any(a => w.Owns(a.x, a.z) && Windows.Distance(a, c) == 0));
+        // Colonists in the area, including those inside something there (a shuttle about to leave), like vanilla map removal.
+        static bool Present(IntVec3 center) => Windows.All.Any(w => w.map.mapPawns.FreeColonists.Any(p =>
+            p.SpawnedParentOrMe is Thing t && t.Spawned && t.Map == w.map && Windows.Distance(Windows.Chunk(w, t), center) <= 2));
+
+        // Vanilla only flags a site with a map for removal when its timer runs out; a site the player is in has no map here.
+        [HarmonyPatch(typeof(QuestPart_DestroyWorldObject), nameof(QuestPart_DestroyWorldObject.TryRemove))]
+        static class Patch_TimeoutWithVisitors
+        {
+            static bool Prefix(WorldObject worldObject)
+            {
+                if (!(worldObject is Site site) || !site.Spawned || site.HasMap || !ChunkStore.Current.Sites.Any(r => r.Id == site.ID && r.visited) ||
+                    !Present(Destinations.Address(site.Tile))) return true;
+                site.forceRemoveWorldObjectWhenMapRemoved = true;
+                return false;
+            }
+        }
+
+        // GenHostility.AnyHostileActiveThreatToPlayer(map, countDormantPawnsAsHostile: true, canBeFogged), limited to the area.
+        static bool AnyThreat(IntVec3 center, bool canBeFogged)
+        {
+            foreach (var w in Windows.All)
+                foreach (var target in w.map.attackTargetsCache.TargetsHostileToFaction(Faction.OfPlayer))
+                {
+                    var thing = target.Thing;
+                    if (!thing.Spawned || Windows.Distance(Windows.Chunk(w, thing), center) > 2) continue;
+                    if (GenHostility.IsActiveThreatTo(target, Faction.OfPlayer, true, canBeFogged)) return true;
+                    if (thing is Pawn pawn && pawn.HostileTo(Faction.OfPlayer) && (canBeFogged || !pawn.Fogged()) && !target.ThreatDisabled(null) &&
+                        pawn.GetComp<CompCanBeDormant>() is CompCanBeDormant dormant && !dormant.Awake) return true;
+                }
+            return false;
         }
     }
     public static partial class SelfTestScripts
