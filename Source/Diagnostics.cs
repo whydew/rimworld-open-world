@@ -18,10 +18,7 @@ namespace OpenWorld
             string game = "No active colony";
             if (Current.Game != null && Current.ProgramState == ProgramState.Playing)
             {
-                var windows = Windows.All;
-                int loaded = windows.Sum(w => Enumerable.Range(0, w.ChunkX.Count)
-                    .Count(i => (w.Owned.Count == 0 || w.Owned[i]) && !w.Pending.Contains(i)));
-                var counts = (Windows: windows.Count, Loaded: loaded, Stored: ChunkStore.Current.Snapshots.Count);
+                var counts = PerformanceUi.ReadCounts();
                 game = $"Save format {ChunkStore.Current.SaveVersion}   |   {counts.Windows} windows\n" +
                     $"{counts.Loaded} loaded chunks   |   {counts.Stored} stored chunks\n" +
                     $"Tick {Find.TickManager.TicksGame}   |   {Find.TickManager.CurTimeSpeed}   |   {(Loading.Busy ? "Streaming" : "Ready")}";

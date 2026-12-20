@@ -1440,7 +1440,7 @@ namespace OpenWorld
         {
             foreach (var thing in map.thingGrid.ThingsListAtFast(map.Center))
                 if (thing is Flood flood)
-                {
+                    {
                     foreach (var sources in floodSources(flood)) sources.RemoveWhere(cells.Contains);
                     if (flood is TorrentialRainFlood rain)
                         foreach (var cell in cells) rainCells(rain).Remove(cell);

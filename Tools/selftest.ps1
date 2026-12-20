@@ -8,6 +8,7 @@
 # Modes: baseline (vanilla map with shared FPS, TPS, memory and save/load probe),
 #        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md;
 #                    -Hidden runs it without a window, for GC and memory checks only),
+#        exitreplay (replay 30000 ticks of a save with a player alpaca, -FixtureSave <path.rws>),
 #        autosave (replay an Open World save with -FixtureSave <path.rws> in isolated data),
 #        commitment (two single-slot autosaves, anchored ship casket and stored Royalty shuttle),
 #        legacysave (generate and reload an Open World save without a format marker),
@@ -59,8 +60,10 @@ param(
     [switch]$Visible,
     [switch]$Hidden,
     [switch]$NormalProbe,
+    [switch]$FullWorld,
     [string]$FixtureSave,
     [switch]$CoreOnly,
+    [ValidateSet("royalty","ideology","biotech","anomaly","odyssey")][string]$DlcOnly,
     [string[]]$ExtraMods = @(),
     [string]$CompareTo = ""
 )
@@ -104,7 +107,10 @@ function Compare-PerfSummary([string]$Line, [string]$BaselineLine) {
 function Write-ModsConfig([string]$Path, [string]$ModeName, [string]$Version) {
     $dlc = @("ludeon.rimworld.royalty", "ludeon.rimworld.ideology", "ludeon.rimworld.biotech",
              "ludeon.rimworld.anomaly", "ludeon.rimworld.odyssey")
-    $wanted = @("ludeon.rimworld") + $(if ($CoreOnly) { @() } else { $dlc })
+    if ($CoreOnly -and $DlcOnly) { throw "Choose either CoreOnly or DlcOnly" }
+    $wanted = @("ludeon.rimworld")
+    if ($DlcOnly) { $wanted += "ludeon.rimworld.$DlcOnly" }
+    elseif (!$CoreOnly) { $wanted += $dlc }
     if ($ModeName -eq 'baseline') { $wanted += 'matt.openworld.baseline' }
     else { $wanted = @('brrainz.harmony') + $wanted + @($ExtraMods | ForEach-Object { $_ -split ',' } | Where-Object { $_ }) + @('matt.openworld') }
     $items = ($wanted | ForEach-Object { "    <li>$_</li>" }) -join "`n"
@@ -136,7 +142,7 @@ if ($Modes.Count -gt 0) {
 }
 
 $useNoPerf = $NoPerf.IsPresent -or ($Modes.Count -gt 0 -and -not $Perf.IsPresent)
-$fixtureMode = @('autosave', 'vanillasave') | Where-Object { $modeList -contains $_ } | Select-Object -First 1
+$fixtureMode = @('autosave', 'vanillasave', 'exitreplay') | Where-Object { $modeList -contains $_ } | Select-Object -First 1
 if ($fixtureMode) {
     if ($modeList.Count -ne 1 -or !$FixtureSave -or !(Test-Path -LiteralPath $FixtureSave -PathType Leaf)) {
         throw "Run $fixtureMode alone with -FixtureSave <path.rws>"
@@ -144,9 +150,9 @@ if ($fixtureMode) {
     $useNoPerf = $true
     if (!$PSBoundParameters.ContainsKey('Size')) { $Size = 550 }
 }
-if ($modeList -contains 'soak') {
+if ($modeList -contains 'soak' -or $modeList -contains 'year') {
     if (!$PSBoundParameters.ContainsKey('Size')) { $Size = 550 }
-    if (!$PSBoundParameters.ContainsKey('TimeoutSeconds')) { $TimeoutSeconds = 14400 }
+    if (!$PSBoundParameters.ContainsKey('TimeoutSeconds')) { $TimeoutSeconds = if ($modeList -contains "year") { 57600 } else { 14400 } }
 }
 if ($modeList -contains 'expedition') {
     if ($Hidden -and $CompareTo) { throw "Hidden expeditions cannot use -CompareTo" }
@@ -241,6 +247,7 @@ try {
             }
             Write-ModsConfig -Path (Join-Path $cfgDir "ModsConfig.xml") -ModeName $nextMode -Version $rimVersion
 
+            Copy-Item (Join-Path $cfgDir "ModsConfig.xml") (Join-Path $modeDir "requested.xml")
             $logPath = Join-Path $modeDir "Player-$nextMode-$Size.log"
             $gameArgs = @(
                 "-savedatafolder=$dataDir",
@@ -256,6 +263,7 @@ try {
                 $gameArgs += "-openWorldLog=$logPath"
                 if ($useNoPerf) { $gameArgs += '-openWorldNoPerf' }
             }
+            if ($FullWorld) { $gameArgs += "-openWorldCoverage=1" }
             if ($Biome) { $gameArgs += "-openWorldBiome=$Biome" }
             if ($env:OW_EXTRA_ARGS) { $gameArgs += $env:OW_EXTRA_ARGS -split ' ' }
 
@@ -358,7 +366,7 @@ foreach ($m in $modeList) {
             if ($m -eq 'baseline') {
                 if ($clean) { Set-Content -Path $baselineFile -Value $summary.Line -Encoding UTF8 }
                 else { Write-Output "[OWTEST] baseline run not clean; $baselineFile left unchanged" }
-            } elseif ($m -notin @('expedition', 'soak') -and (Test-Path $baselineFile)) {
+            } elseif ($m -notin @('expedition', 'soak', 'year') -and (Test-Path $baselineFile)) {
                 $comparison = @(Compare-PerfSummary $summary.Line (Get-Content $baselineFile -Raw))
                 $comparison | Write-Output
                 $comparison | Set-Content (Join-Path $inst.ModeDir 'perf-vs-baseline.txt') -Encoding UTF8

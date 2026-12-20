@@ -12,7 +12,7 @@ namespace OpenWorld
     {
         // One quadrum (15 days of 60,000 ticks) in six cycles. Each cycle walks the group, splits off a colonist and merges
         // it back, runs a raid, plays the rest of the cycle with the storyteller on, then saves, reloads and compares.
-        const int SoakCycles = 6, SoakCycleTicks = 150000, SoakSlice = 30000;
+        const int SoakCycleTicks = 150000, SoakSlice = 30000;
         const string SoakSave = "OpenWorld_soak_selftest";
 
         static List<Pawn> SoakColonists() => Windows.All.SelectMany(w => w.Group).Where(p => p.IsColonistPlayerControlled).ToList();
@@ -27,12 +27,35 @@ namespace OpenWorld
                 foreach (var dialog in Find.WindowStack.Windows.Where(d => d.forcePause).ToList()) dialog.Close(false);
                 if (done()) return true;
                 if (timer.Elapsed.TotalSeconds < seconds) return false;
-                SelfTest.Info($"soak: wait gave up after {seconds:F0} s at tick {Find.TickManager.TicksGame}");
+                SelfTest.Check(false, $"soak: wait gave up after {seconds:F0} s at tick {Find.TickManager.TicksGame}");
                 return true;
             });
         }
 
-        public static IEnumerable<Func<bool>> Soak()
+        // Reproduce a roaming tamed animal reaching the edge during the year run.
+        public static IEnumerable<Func<bool>> ExitReplay()
+        {
+            foreach (var wait in WaitForGame()) yield return wait;
+            var previous = Current.Game;
+            GameDataSaveLoader.LoadGame("OpenWorldFixture");
+            yield return () => Current.Game != previous && Perf.PerfProbe.Ready;
+            previous = null;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            var animals = Windows.All.SelectMany(Windows.Travellers).Where(p => p.def.defName == "Alpaca").ToList();
+            if (!SelfTest.Check(animals.Count > 0, "exit replay: player alpaca loaded")) yield break;
+            int target = Find.TickManager.TicksGame + 30000;
+            var exit = new Verse.AI.JobGiver_ExitMapBest();
+            foreach (var animal in animals)
+                SelfTest.Check(exit.TryIssueJobPackage(animal, default).Job == null,
+                    $"exit replay: {animal.ThingID} refuses the map exit job");
+            yield return SoakUntil(() => Find.TickManager.TicksGame >= target && !Loading.Busy);
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            SelfTest.Check(animals.All(p => p.Spawned && p.Faction == Faction.OfPlayer && p.CurJob?.exitMapOnArrival != true),
+                $"exit replay: player animals remain in their windows at tick {Find.TickManager.TicksGame}");
+            TravelInvariant("after exit replay", "exit replay");
+        }
+
+        public static IEnumerable<Func<bool>> Soak(int cycles = 6, bool splitOnly = false)
         {
             foreach (var wait in WaitForGame()) yield return wait;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
@@ -49,8 +72,11 @@ namespace OpenWorld
             Windows.AutoSplit = Windows.AutoMerge = true;
             int start = Find.TickManager.TicksGame;
             var wall = Stopwatch.StartNew();
-            for (int cycle = 1; cycle <= SoakCycles; cycle++)
+            for (int cycle = 1; cycle <= cycles; cycle++)
             {
+                // Verse stops forwarding messages at 10,000 per session. Keep
+                // each cycle below that cap without clearing the log or counters.
+                Log.ResetMessageCount();
                 string name = $"soak: cycle {cycle}";
                 // Colonists wander off into their own windows in normal play; walk them back to one group first.
                 var home = Windows.All.Where(x => x.Group.Any(p => p.IsColonistPlayerControlled)).OrderByDescending(x => x.Group.Count(p => p.IsColonistPlayerControlled)).First();
@@ -72,10 +98,11 @@ namespace OpenWorld
 
                 // One colonist walks past the link distance (split), then walks back (merge).
                 // The others stay drafted in place; at work they can follow the walker (a trial run never split).
-                // Aim from where the others stand, not from the walker: it can trail the group after the group walk.
+                // The group may finish several chunks apart. Measure east from the
+                // easternmost teammate so nobody can link the scout back to the group.
                 var b = group.Last(); int far = Windows.LinkDistance + 2;
                 foreach (var p in group.Where(p => p != b)) { p.drafter.Drafted = true; p.pather.StopDead(); }
-                var rally = w.GlobalCell(group.First(p => p != b).Position);
+                var rally = group.Where(p => p != b).Select(p => w.GlobalCell(p.Position)).OrderByDescending(c => c.x).First();
                 w.SetWalkOrder(b, rally + new IntVec3(far * GlobalGrid.ChunkSize, 0, 0), false);
                 // Recycles keep the manager busy while the window follows, so the split can land just after arrival:
                 // give it 120 settled ticks (the manager checks every 30).
@@ -98,6 +125,7 @@ namespace OpenWorld
                     yield return SoakUntil(() => !Loading.Busy && !w.Walking);
                     SelfTest.Check(b.Map == w.map && Windows.All.All(x => x == w || !x.Group.Contains(b)), $"{name} colonist walked back and merged into the home window");
                 }
+                if (splitOnly) yield break;
                 // Hold the colonists drafted through the raid, as a player would, so their work doesn't walk the window away
                 // from the raiders while Raid() measures the approach.
                 foreach (var p in SoakColonists()) { w.CancelWalk(p); p.drafter.Drafted = true; p.pather.StopDead(); }
@@ -112,6 +140,8 @@ namespace OpenWorld
                 {
                     int slice = Math.Min(target, Find.TickManager.TicksGame + SoakSlice);
                     yield return SoakUntil(() => Find.TickManager.TicksGame >= slice && !Loading.Busy, 1800);
+                    if (Find.TickManager.TicksGame < slice) yield break;
+                    Log.ResetMessageCount();
                 }
                 Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
                 double tps = (Find.TickManager.TicksGame - ticks) / played.Elapsed.TotalSeconds;
@@ -155,7 +185,7 @@ namespace OpenWorld
                     cycle, tick, wall.Elapsed.TotalMinutes, tps, Windows.All.Count, Find.Maps.Count, SoakColonists().Count,
                     ChunkStore.Current.Snapshots.Count, ChunkStore.Current.FrozenTiles.Count, gcMB, privateMB, saveMB, saveS, loadS));
             }
-            SelfTest.Info($"soak: played {Find.TickManager.TicksGame - start} ticks (one quadrum) in {wall.Elapsed.TotalMinutes:F1} min");
+            SelfTest.Check(Find.TickManager.TicksGame - start >= cycles * SoakCycleTicks, $"soak: played {Find.TickManager.TicksGame - start} ticks over {cycles} cycles in {wall.Elapsed.TotalMinutes:F1} min");
         }
     }
 }

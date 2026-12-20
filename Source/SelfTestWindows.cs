@@ -91,6 +91,59 @@ namespace OpenWorld
             }
             finally { Teleport(pawn, original); }
         }
+        // Accelerate the empty stretches of a circumnavigation with real window relocations.
+        public static IEnumerable<Func<bool>> Lap()
+        {
+            foreach (var step in WaitForGame()) yield return step;
+            CatchUp.Enabled = false;
+            Windows.AutoSplit = Windows.AutoMerge = true;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            var home = Find.CurrentMap.GetComponent<Window>();
+            var party = home.Group.Where(p => p.IsColonistPlayerControlled).ToList();
+            if (!SelfTest.Check(party.Count >= 2, "lap: two groups available")) yield break;
+            var anchor = Windows.Chunk(home, party[0]);
+            foreach (var p in party) WindowTeleport(p, anchor);
+            var marker = ThingMaker.MakeThing(ThingDefOf.Steel);
+            marker.stackCount = 37;
+            GenSpawn.Spawn(marker, party[0].Position + IntVec3.East, home.map);
+            int id = marker.thingIDNumber, width = GlobalGrid.Current.CircumferenceChunks;
+            int gap = Windows.LinkDistance + 1;
+            var scout = party.Last();
+            WindowTeleport(scout, anchor + new IntVec3(gap, 0, 0));
+            yield return WindowTicks(120);
+            var wait = Stopwatch.StartNew();
+            yield return Until(() => (Windows.All.Count == 2 && !Loading.Busy) || wait.Elapsed.TotalSeconds > 120);
+            if (!SelfTest.Check(scout.Map != home.map, "lap: eastbound split")) yield break;
+            Windows.AutoMerge = false;
+            foreach (int dx in new[] { width / 2, width - gap, width - 1 })
+            {
+                var target = anchor + new IntVec3(dx, 0, 0);
+                Windows.Relocate(scout.Map.GetComponent<Window>(), target);
+                yield return () => !Loading.Busy;
+                var actual = Windows.Chunk(scout.Map.GetComponent<Window>(), scout);
+                if (!SelfTest.Check(Windows.Distance(actual, target) <= 1, $"lap: reached {dx} of {width} chunks")) yield break;
+                WindowsInvariant($"lap at {dx}");
+            }
+            Windows.AutoMerge = true;
+            yield return WindowTicks(180);
+            SelfTest.Check(Windows.All.Count == 1 && party.All(p => p.Spawned && p.Map == scout.Map), "lap: reunited from the west");
+            int[] ids = party.Select(p => p.thingIDNumber).ToArray();
+            void Verify(string label)
+            {
+                WindowsInvariant(label);
+                var things = Windows.All.SelectMany(w => w.map.listerThings.AllThings).ToList();
+                SelfTest.Check(ids.All(n => things.Count(t => t.thingIDNumber == n) == 1) &&
+                    things.Count(t => t.thingIDNumber == id) == 1 && things.Single(t => t.thingIDNumber == id).stackCount == 37,
+                    "lap: unique group and intact home stack " + label);
+            }
+            Verify("before save");
+            var game = Current.Game;
+            GameDataSaveLoader.SaveGame("OpenWorld_lap_selftest");
+            GameDataSaveLoader.LoadGame("OpenWorld_lap_selftest");
+            yield return () => Current.Game != game && Current.ProgramState == ProgramState.Playing && Find.CurrentMap?.GetComponent<Window>().Initialized == true;
+            Verify("after reload");
+        }
+
         public static IEnumerable<Func<bool>> ManyWindows()
         {
             foreach (var wait in WaitForGame()) yield return wait;

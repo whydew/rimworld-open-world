@@ -158,18 +158,55 @@ namespace OpenWorld
                 && ui.Base.Colonists > 0 && ui.Base.Wealth >= expectedWealth - .01f,
                 $"ui: loaded base has fixture buildings, colonists and plausible wealth ({ui.Base?.Wealth:F2} >= {expectedWealth:F2})")) yield break;
             float wealth = ui.Base.Wealth; var baseChunk = ui.Base.Arrival;
-            ui.Primary = baseChunk;
-            ui.places.Add(new WorldMapUi.Place { Name = "Greenfield", Site = true, Chunk = baseChunk });
-            ui.places.Add(new WorldMapUi.Place { Name = "Ore", Chunk = baseChunk + IntVec3.East });
+            void RightClick()
+            {
+                Find.WorldSelector.ClearSelection();
+                var click = new UnityEngine.Event { type = UnityEngine.EventType.MouseDown, button = 1 };
+                ui.Click(click, home.Tile);
+                SelfTest.Check(click.type == UnityEngine.EventType.Used, "ui: right click consumed by places menu");
+            }
+            void Choose(string label)
+            {
+                var menu = Find.WindowStack.Windows.OfType<FloatMenu>().Last();
+                var options = Traverse.Create(menu).Field("options").GetValue<List<FloatMenuOption>>();
+                var option = options.SingleOrDefault(o => o.Label.StartsWith(label, StringComparison.Ordinal))
+                    ?? throw new InvalidOperationException($"Missing {label} among {string.Join(", ", options.Select(o => o.Label))}");
+                if (option.Disabled) throw new InvalidOperationException("Menu disabled: " + label);
+                option.Chosen(false, menu);
+                menu.Close(false);
+            }
+            void Manage(string action)
+            {
+                RightClick();
+                Choose("Manage home");
+                Choose((ui.places.SingleOrDefault(p => p.Site)?.Name ?? "Outpost") + " (");
+                Choose(action);
+            }
+            OpenWorld(home.Tile);
+            yield return Frames(20);
+            Manage("Make primary home");
+            var primary = ui.Primary;
+            Manage("Rename...");
+            Find.WindowStack.Windows.OfType<WorldMapUi.NamePlace>().Last().Submit("Greenfield");
+            RightClick();
+            Choose("Add map marker");
+            Find.WindowStack.Windows.OfType<WorldMapUi.NamePlace>().Last().Submit("Prospect");
+            RightClick();
+            Choose("Rename Prospect");
+            Find.WindowStack.Windows.OfType<WorldMapUi.NamePlace>().Last().Submit("Ore");
+            Find.World.renderer.wantedMode = WorldRenderMode.None;
+            yield return Frames(20);
             ui.Refresh(true);
             SelfTest.Check(ui.Base.Name == "Greenfield" && Departure.Risk(w, null) != null, "ui: named home has departure warning");
             bool continued = false;
-            SelfTest.Check(!Departure.Confirm(w, null, () => continued = true), "ui: travel waits for a departure decision");
+            var away = new Destination { Name = "Test outpost", Chunk = w.Center + new IntVec3(30, 0, 0), Discovered = true };
+            FastTravel.GroupOptions(away).Single(o => !o.Disabled).Chosen(false, null);
+            SelfTest.Check(!Loading.Busy, "ui: fast travel waits for a departure decision");
             var warning = Find.WindowStack.WindowOfType<Dialog_MessageBox>();
             if (SelfTest.Check(warning?.buttonBText == "Stay", "ui: can cancel a departure"))
             {
                 warning.buttonBAction(); warning.Close();
-                SelfTest.Check(!continued && !Departure.Confirm(w, null, () => continued = true), "ui: Stay cancels without suppressing the next trip");
+                SelfTest.Check(!Loading.Busy && !continued && !Departure.Confirm(w, null, () => continued = true), "ui: Stay cancels without suppressing the next trip");
                 warning = Find.WindowStack.WindowOfType<Dialog_MessageBox>();
                 warning.buttonAAction(); warning.Close();
                 SelfTest.Check(continued, "ui: Continue resumes travel");
@@ -319,14 +356,17 @@ namespace OpenWorld
             snapshot = ChunkStore.Current.Snapshots.FirstOrDefault(s => s.X == baseChunk.x && s.Z == baseChunk.z);
             SelfTest.Check(snapshot?.ContentHash() == hash, "ui: base snapshot survives save/load");
             ui = WorldMapUi.Current;
-            SelfTest.Check(ui.Primary == baseChunk && ui.places.Any(p => p.Name == "Ore") && Places.Options().Any(o => o.Label.StartsWith("Ore  (")) && w.map.IsPlayerHome,
-                $"ui: primary home, map marker and a live quest home survive travel and reload (home={ui.Primary}, expected={baseChunk}, markers={ui.places.Count}, questHome={w.map.IsPlayerHome})");
-            var designation = ui.places.Single(p => p.Site);
-            designation.Retired = true;
+            SelfTest.Check(ui.Primary == primary && primary.IsValid && ui.places.Any(p => p.Name == "Ore") && Places.Options().Any(o => o.Label.StartsWith("Ore  (")) && w.map.IsPlayerHome,
+                $"ui: primary home, map marker and a live quest home survive travel and reload (home={ui.Primary}, expected={primary}, markers={ui.places.Count}, questHome={w.map.IsPlayerHome})");
+            OpenWorld(home.Tile);
+            yield return Frames(20);
+            Manage("Abandon designation");
             ui.Refresh(true);
             SelfTest.Check(ui.Base?.Arrival != baseChunk && snapshot.ContentHash() == hash,
                 "ui: abandoning excludes the outpost without deleting its contents");
-            designation.Retired = false;
+            Manage("Reclaim outpost");
+            Find.World.renderer.wantedMode = WorldRenderMode.None;
+            yield return Frames(20);
             ui.Refresh(true);
             SelfTest.Check(ui.Base?.Arrival == baseChunk, "ui: reclaim restores the named destination");
             home = Destinations.Current.Entries.Single(d => d.Landing);

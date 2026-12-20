@@ -72,7 +72,7 @@ namespace OpenWorld
         /// hidden soak (shares the CPU with whatever else runs) is only reported.</summary>
         public static bool CheckTiming(bool ok, string what)
         {
-            if (ok || !(NoPerf || Mode == "soak")) return Check(ok, what);
+            if (ok || !(NoPerf || Mode is "soak" or "year")) return Check(ok, what);
             Info("timing over budget (not failed under -NoPerf or soak): " + what); return true;
         }
     }
@@ -93,7 +93,7 @@ namespace OpenWorld
     [HarmonyPatch(typeof(Storyteller), nameof(Storyteller.StorytellerTick))]
     public static class Patch_NoIncidentsInSelfTest
     {
-        public static bool Prefix() => !SelfTest.Enabled || SelfTest.Mode == "soak";
+        public static bool Prefix() => !SelfTest.Enabled || SelfTest.Mode is "soak" or "year" or "exitreplay";
     }
 
     [HarmonyPatch(typeof(MapGenerator), nameof(MapGenerator.GenerateMap))]
@@ -128,6 +128,7 @@ namespace OpenWorld
             {
                 SelfTest.Info($"starting mode '{SelfTest.Mode}' size={SelfTest.Size}");
                 PatchBindings.Check(GenCommandLine.TryGetCommandLineArg("openWorldLog", out _));
+                SelfTest.Info("packages=" + string.Join(",", LoadedModManager.RunningModsListForReading.Select(m => m.PackageIdPlayerFacing)));
                 script = (SelfTest.Mode switch
                 {
                     "seam" => SelfTestScripts.Seam(),
@@ -154,6 +155,7 @@ namespace OpenWorld
                     "droppods" => SelfTestScripts.DropPods(),
                     "caravan" => SelfTestScripts.Caravan(),
                     "expedition" => SelfTestScripts.Expedition(),
+                    "exitreplay" => SelfTestScripts.ExitReplay(),
                     "autosave" => SelfTestScripts.Autosave(),
                     "commitment" => SelfTestScripts.Commitment(),
                     "legacysave" => SelfTestScripts.LegacySave(),
@@ -163,6 +165,9 @@ namespace OpenWorld
                     "endgame" => SelfTestScripts.Endgame(),
                     "flood" => SelfTestScripts.Flood(),
                     "soak" => SelfTestScripts.Soak(),
+                    "year" => SelfTestScripts.Soak(24),
+                    "splitcheck" => SelfTestScripts.Soak(1, splitOnly: true),
+                    "lap" => SelfTestScripts.Lap(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
@@ -581,12 +586,16 @@ namespace OpenWorld
             int Glow(Map m, int x, int z) => m.glowGrid.VisualGlowAt(Cylinder.Wrap(new IntVec3(x, 0, z))).r;
             void Light(Map m, int x, int z)
             {
-                foreach (var c in CellRect.CenteredOn(new IntVec3(x, 0, z), 5))
+                // Isolate the probes from surrounding Glowforest light sources on both sides.
+                foreach (var c in CellRect.CenteredOn(new IntVec3(x, 0, z), 18))
                 {
                     var cell = Cylinder.Wrap(c);
                     foreach (var t in cell.GetThingList(m).ToList()) if (!(t is Pawn)) t.Destroy(DestroyMode.Vanish);
                     m.terrainGrid.SetTerrain(cell, TerrainDefOf.Soil); m.roofGrid.SetRoof(cell, RoofDefOf.RoofRockThick);
                 }
+                m.glowGrid.GlowGridUpdate_First();
+                SelfTest.Check(Enumerable.Range(-2, 5).All(dx => Glow(m, x + dx, z) == 0),
+                    "gen: lava fixture starts dark on both sides");
                 m.terrainGrid.SetTerrain(new IntVec3(x, 0, z), lava);
                 m.glowGrid.GlowGridUpdate_First();
             }
@@ -1554,7 +1563,9 @@ namespace OpenWorld
         static void ClearFixture(Map map, CellRect rect)
         {
             var things = new HashSet<Thing>();
-            foreach (var c in rect) foreach (var t in c.GetThingList(map)) if (!Window.PlayerPawn(t)) things.Add(t);
+            // Keep bonded pets too. Despawning one here leaves its owner's saved relation dangling.
+            foreach (var c in rect) foreach (var t in c.GetThingList(map))
+                if (!Window.PlayerPawn(t) && !(t is Pawn p && p.Faction == Faction.OfPlayer)) things.Add(t);
             using (new SnapshotScope())
                 BatchRemoval.Run(map, things, () => { foreach (var t in things) if (t.Spawned) t.DeSpawn(); });
             foreach (var c in rect) ChunkSnapshot.ClearCell(map, c);
