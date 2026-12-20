@@ -103,6 +103,33 @@ namespace OpenWorld
             fixtures.Clear();
             MinimapSettings.Style(MarkerKind.Wildlife).Show = false;
 
+            // World view: the planet around the camera, one pixel per chunk; clicks inside this window move the camera.
+            MinimapSettings.WorldView = true;
+            MinimapWorld.ZoomIndex = 2;
+            MinimapWorld.Invalidate();
+            var world = MinimapWorld.Build(w);
+            var worldView = MinimapWorld.View(w);
+            var colonistGlobal = w.GlobalCell(group[0].Position);
+            var (ox, oz) = MinimapWorld.Origin;
+            var worldPoint = Minimap.PointAt(worldView, image, new Vector2((colonistGlobal.x + .5f) / GlobalGrid.ChunkSize - ox, (colonistGlobal.z + .5f) / GlobalGrid.ChunkSize - oz));
+            var worldCell = MinimapWorld.CellAt(worldView, image, worldPoint);
+            bool jumps = MinimapWorld.LocalOf(w, worldCell, out var worldLocal);
+            int far = MinimapWorld.Chunks / 2 + w.Slots;
+            bool outside = !MinimapWorld.LocalOf(w, new IntVec3((w.OriginX - far) * GlobalGrid.ChunkSize, 0, w.OriginZ * GlobalGrid.ChunkSize), out _);
+            var pixels = world.GetPixels32();
+            int distinct = pixels.Distinct().Count();
+            SelfTest.Check(world.width == MinimapWorld.Chunks * 2 && distinct > 1 && image.Contains(worldPoint) && jumps
+                && worldLocal.DistanceTo(group[0].Position) <= worldView.Span * GlobalGrid.ChunkSize / image.width * 1.5f + 2 && outside,
+                $"ui: world view paints {MinimapWorld.Chunks}x{MinimapWorld.Chunks} chunks ({distinct} colours, {MinimapWorld.RiverSegments} river and {MinimapWorld.RoadSegments} road links, {MinimapWorld.BuildMilliseconds:F1} ms), " +
+                $"a click on the colonist lands near it ({worldLocal} vs {group[0].Position}), and a click outside the window does nothing");
+            SelfTest.Info($"ui: world view {MinimapWorld.Describe(colonistGlobal)}");
+            MinimapSettings.Size = 420;
+            foreach (var wait in Screenshot("ui_minimap_world", group[0].Position, 30)) yield return wait;
+            MinimapSettings.Size = MinimapSettings.DefaultSize;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            MinimapSettings.WorldView = false;
+            MinimapWorld.ZoomIndex = 1;
+
             // Anchor freezes the view; Return brings the camera back.
             Minimap.ToggleAnchor(w);
             CylinderRender.GetGlobalViewCenter(w, out float ax, out float az);

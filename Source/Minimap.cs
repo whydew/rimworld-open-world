@@ -29,7 +29,8 @@ namespace OpenWorld
         static readonly Color Background = new(.07f, .075f, .08f, .86f), Border = new(1, 1, 1, .14f), HeaderBar = new(0, 0, 0, .45f);
         static readonly Color MarkerOutline = new(.05f, .05f, .05f, .7f), CameraOutline = new(1, 1, 1, .55f), IconOn = new(1f, .84f, .4f);
         static readonly Color PingPlayer = new(1f, .84f, .3f), PingAttack = new(1f, .25f, .2f);
-        static readonly TipSignal Tooltip = new("Click or drag to move the camera. Scroll to zoom. Right-click to ping or copy a location.");
+        static readonly TipSignal Tooltip = new("Click or drag to move the camera. Scroll to zoom. Right-click to ping or copy a location."),
+            WorldTooltip = new("The planet around the camera. Click inside this window's box to move the camera. Scroll to zoom.");
         internal static bool Enabled = true, PingArmed, SettingsOpen;
         static readonly System.WeakReference<Map> markerMap = new(null);
         static float nextMarkers, nextSignal, dragStartSize;
@@ -43,7 +44,7 @@ namespace OpenWorld
         /// <summary>The anchored view and camera, in global cells, or null when the minimap follows the camera.</summary>
         internal static (float CenterX, float CenterZ, int ZoomIndex, float CameraX, float CameraZ, float RootSize)? Anchor;
 
-        internal static void Invalidate() { MinimapImage.Invalidate(); nextMarkers = 0; }
+        internal static void Invalidate() { MinimapImage.Invalidate(); MinimapWorld.Invalidate(); nextMarkers = 0; }
 
         internal static MinimapView ComputeView(float gx, float gz, int originX, int originZ, int winSize, int zoomIndex, float[] zooms)
         {
@@ -151,6 +152,7 @@ namespace OpenWorld
             GUI.color = Border; Widgets.DrawBox(panel); GUI.color = color;
             Widgets.DrawBoxSolid(layout.Header, HeaderBar);
             if (!HasSignal(w.map)) { DrawNoSignal(image); return; }
+            if (MinimapSettings.WorldView) { MinimapWorld.Draw(w, image); return; }
             var view = View(w);
             DrawImage(w, image, view, MinimapImage.Texture(w));
 
@@ -368,6 +370,8 @@ namespace OpenWorld
                 return clicked;
             }
             if (Next(MinimapIcons.Power, $"Hide the minimap ({OpenWorldKeys.OpenWorld_ToggleMinimap.MainKeyLabel} shows it again).")) Enabled = false;
+            if (Next(MinimapIcons.Globe, MinimapSettings.WorldView ? "Back to this window's map." : "World view: show the planet around the camera.",
+                MinimapSettings.WorldView)) MinimapSettings.WorldView = !MinimapSettings.WorldView;
             if (Next(MinimapIcons.Anchor, Anchor == null
                 ? "Anchor: lock the minimap at its zoom and position, and remember the camera."
                 : "Release the anchor.", Anchor != null)) ToggleAnchor(w);
@@ -411,6 +415,8 @@ namespace OpenWorld
         {
             var mouse = Event.current.mousePosition;
             IntVec3 global;
+            if (layout.Image.Contains(mouse) && MinimapSettings.WorldView)
+                return MinimapWorld.Describe(MinimapWorld.CellAt(MinimapWorld.View(w), layout.Image, mouse));
             if (layout.Image.Contains(mouse))
             {
                 var c = CellAt(w, View(w), layout.Image, mouse);
@@ -431,7 +437,7 @@ namespace OpenWorld
             var mouse = Event.current.mousePosition;
             if (Enabled && layout.Image.Contains(mouse))
             {
-                if (!HasSignal(w.map)) return null;
+                if (!HasSignal(w.map) || MinimapSettings.WorldView) return null;
                 var c = CellAt(w, View(w), layout.Image, mouse);
                 return Local(w, c.x, c.z);
             }
@@ -545,7 +551,7 @@ namespace OpenWorld
             if (e.type == EventType.Repaint)
             {
                 Draw(w, layout);
-                TooltipHandler.TipRegion(image, Tooltip);
+                TooltipHandler.TipRegion(image, MinimapSettings.WorldView ? WorldTooltip : Tooltip);
                 if (MinimapSettings.Coordinates)
                 {
                     var anchor = Text.Anchor; Text.Font = GameFont.Tiny; Text.Anchor = TextAnchor.MiddleCenter;
@@ -562,12 +568,13 @@ namespace OpenWorld
             bool free = !Mouse.IsInputBlockedNow;
             if (e.type == EventType.ScrollWheel && image.Contains(e.mousePosition) && signalOk)
             {
-                Zoom(e.delta.y < 0 ? 1 : -1);
+                if (MinimapSettings.WorldView) MinimapWorld.Zoom(e.delta.y < 0 ? 1 : -1);
+                else Zoom(e.delta.y < 0 ? 1 : -1);
                 e.Use();
             }
             if (e.type == EventType.MouseDown && e.button == 1 && free)
             {
-                if (image.Contains(e.mousePosition) && signalOk)
+                if (image.Contains(e.mousePosition) && signalOk && !MinimapSettings.WorldView)
                 {
                     var c = CellAt(w, View(w), image, e.mousePosition);
                     var local = Local(w, c.x, c.z);
@@ -589,7 +596,11 @@ namespace OpenWorld
             if (e.type == EventType.MouseDown && e.button == 0 && free)
             {
                 if (layout.Grip.Contains(e.mousePosition)) { GUIUtility.hotControl = gripId; dragStart = e.mousePosition; dragStartSize = MinimapSettings.Size; e.Use(); }
-                else if (image.Contains(e.mousePosition) && signalOk) { pinned = View(w); GUIUtility.hotControl = id; }
+                else if (image.Contains(e.mousePosition) && signalOk)
+                {
+                    if (MinimapSettings.WorldView) MinimapWorld.Pinned = MinimapWorld.View(w); else pinned = View(w);
+                    GUIUtility.hotControl = id;
+                }
                 else if (handle.Contains(e.mousePosition)) { GUIUtility.hotControl = dragId; dragStart = e.mousePosition - panel.position; e.Use(); }
             }
             if (GUIUtility.hotControl == dragId && e.type == EventType.MouseDrag)
@@ -608,15 +619,16 @@ namespace OpenWorld
             }
             if (GUIUtility.hotControl == id && ((e.type == EventType.MouseDown && e.button == 0) || e.type == EventType.MouseDrag))
             {
-                var c = CellAt(w, View(w), image, e.mousePosition);
-                FollowCam.Enabled = false;
-                Find.CameraDriver.JumpToCurrentMapLoc(Local(w, c.x, c.z));
+                IntVec3 target;
+                if (!MinimapSettings.WorldView) { var c = CellAt(w, View(w), image, e.mousePosition); target = Local(w, c.x, c.z); }
+                else if (!MinimapWorld.LocalOf(w, MinimapWorld.CellAt(MinimapWorld.View(w), image, e.mousePosition), out target)) target = IntVec3.Invalid;
+                if (target.IsValid) { FollowCam.Enabled = false; Find.CameraDriver.JumpToCurrentMapLoc(target); }
                 e.Use();
             }
             if (e.type == EventType.MouseUp && e.button == 0 && (GUIUtility.hotControl == id || GUIUtility.hotControl == dragId || GUIUtility.hotControl == gripId))
             {
                 bool moved = GUIUtility.hotControl != id;
-                GUIUtility.hotControl = 0; pinned = null; e.Use();
+                GUIUtility.hotControl = 0; pinned = null; MinimapWorld.Pinned = null; e.Use();
                 if (moved) LoadedModManager.GetMod<OpenWorldMod>().WriteSettings();
             }
             // Clicks on the panel's chrome never fall through to the map below.

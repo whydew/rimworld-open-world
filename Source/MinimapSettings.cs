@@ -53,7 +53,7 @@ namespace OpenWorld
 
         public static MinimapMode Mode;
         public static bool Docked = true, ShowButton = true, Coordinates = true, DrawPlants = true, FactionColours, AttackAlerts = true, Glow = true;
-        public static bool RealTerrain = true, RealBuildings;
+        public static bool RealTerrain = true, RealBuildings, WorldView;
         public static float Size = DefaultSize, FloatX = -1, FloatY = -1, IconScale = 1, ColonistScale = 1;
         public static int ZoomIndex, PingButton;
         public static MarkerStyle[] Styles = DefaultStyles();
@@ -70,7 +70,7 @@ namespace OpenWorld
         public static void Reset()
         {
             Mode = MinimapMode.Free; Docked = ShowButton = Coordinates = DrawPlants = AttackAlerts = RealTerrain = Glow = true;
-            FactionColours = RealBuildings = false;
+            FactionColours = RealBuildings = WorldView = false;
             Size = DefaultSize; FloatX = FloatY = -1; IconScale = ColonistScale = 1; ZoomIndex = PingButton = 0;
             Styles = DefaultStyles(); Palette = (Color[])PaletteDefaults.Clone();
             Minimap.Invalidate();
@@ -88,6 +88,7 @@ namespace OpenWorld
             Scribe_Values.Look(ref AttackAlerts, "minimapAttackAlerts", true);
             Scribe_Values.Look(ref RealTerrain, "minimapRealTerrain", true);
             Scribe_Values.Look(ref RealBuildings, "minimapRealBuildings");
+            Scribe_Values.Look(ref WorldView, "minimapWorldView");
             Scribe_Values.Look(ref Size, "minimapSize", DefaultSize);
             Scribe_Values.Look(ref FloatX, "minimapX", -1);
             Scribe_Values.Look(ref FloatY, "minimapY", -1);
@@ -196,6 +197,7 @@ namespace OpenWorld
                 MinimapSettings.Mode = MinimapMode.CommsConsole;
 
             Header(list, "Map");
+            Check(list, "World view", ref MinimapSettings.WorldView, "Show the planet around the camera, one pixel per chunk, instead of this window.");
             Check(list, "Attack alerts", ref MinimapSettings.AttackAlerts, "Ping the minimap where an enemy damages your pawns or buildings, and pulse active threats.");
             Check(list, "Faction colours", ref MinimapSettings.FactionColours, "Colour hostile and friendly pawns by their faction.");
             Check(list, "Glowing markers", ref MinimapSettings.Glow, "Draw a soft glow under every marker.");
