@@ -23,7 +23,10 @@ namespace OpenWorld
             ClearFixture(w.map, CellRect.CenteredOn(cell, 6));
             var shelf = (Building_Bookcase)ThingMaker.MakeThing(ThingDef.Named("BookcaseSmall"), ThingDefOf.WoodLog);
             GenSpawn.Spawn(shelf, cell + IntVec3.East * 4, w.map);
+            int authors = BookAuthor.VerifiedAuthors;
             var novel = ThingMaker.MakeThing(ThingDef.Named("Novel"));
+            ((Book)novel).GenerateBook();
+            SelfTest.Check(BookAuthor.VerifiedAuthors > authors, "commitment: temporary book author has no pawn relations");
             int novelId = novel.thingIDNumber;
             SelfTest.Check(shelf.GetDirectlyHeldThings().TryAdd(novel), "commitment: book filed");
             int packId = -1;

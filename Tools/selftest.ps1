@@ -8,6 +8,7 @@
 # Modes: baseline (vanilla map with shared FPS, TPS, memory and save/load probe),
 #        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md;
 #                    -Hidden runs it without a window, for GC and memory checks only),
+#        exitreplay (replay 30000 ticks of a save with a player alpaca, -FixtureSave <path.rws>),
 #        autosave (replay an Open World save with -FixtureSave <path.rws> in isolated data),
 #        commitment (two single-slot autosaves, anchored ship casket and stored Royalty shuttle),
 #        legacysave (generate and reload an Open World save without a format marker),
@@ -141,7 +142,7 @@ if ($Modes.Count -gt 0) {
 }
 
 $useNoPerf = $NoPerf.IsPresent -or ($Modes.Count -gt 0 -and -not $Perf.IsPresent)
-$fixtureMode = @('autosave', 'vanillasave') | Where-Object { $modeList -contains $_ } | Select-Object -First 1
+$fixtureMode = @('autosave', 'vanillasave', 'exitreplay') | Where-Object { $modeList -contains $_ } | Select-Object -First 1
 if ($fixtureMode) {
     if ($modeList.Count -ne 1 -or !$FixtureSave -or !(Test-Path -LiteralPath $FixtureSave -PathType Leaf)) {
         throw "Run $fixtureMode alone with -FixtureSave <path.rws>"

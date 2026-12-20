@@ -93,7 +93,7 @@ namespace OpenWorld
     [HarmonyPatch(typeof(Storyteller), nameof(Storyteller.StorytellerTick))]
     public static class Patch_NoIncidentsInSelfTest
     {
-        public static bool Prefix() => !SelfTest.Enabled || SelfTest.Mode is "soak" or "year";
+        public static bool Prefix() => !SelfTest.Enabled || SelfTest.Mode is "soak" or "year" or "exitreplay";
     }
 
     [HarmonyPatch(typeof(MapGenerator), nameof(MapGenerator.GenerateMap))]
@@ -155,6 +155,7 @@ namespace OpenWorld
                     "droppods" => SelfTestScripts.DropPods(),
                     "caravan" => SelfTestScripts.Caravan(),
                     "expedition" => SelfTestScripts.Expedition(),
+                    "exitreplay" => SelfTestScripts.ExitReplay(),
                     "autosave" => SelfTestScripts.Autosave(),
                     "commitment" => SelfTestScripts.Commitment(),
                     "legacysave" => SelfTestScripts.LegacySave(),
@@ -165,6 +166,7 @@ namespace OpenWorld
                     "flood" => SelfTestScripts.Flood(),
                     "soak" => SelfTestScripts.Soak(),
                     "year" => SelfTestScripts.Soak(24),
+                    "splitcheck" => SelfTestScripts.Soak(1, splitOnly: true),
                     "lap" => SelfTestScripts.Lap(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();

@@ -245,6 +245,19 @@ namespace OpenWorld
             }
         }
 
+        // A roaming player animal reaching its exit cell would immediately
+        // request the same job again after ExitPawn blocked the departure.
+        [HarmonyPatch(typeof(JobGiver_ExitMap), "TryGiveJob")]
+        static class PlayerAnimalExit
+        {
+            static bool Prefix(Pawn pawn, ref Job __result)
+            {
+                if (pawn.Faction != Faction.OfPlayer || !pawn.RaceProps.Animal || !Windows.IsWindow(pawn.MapHeld)) return true;
+                __result = null;
+                return false;
+            }
+        }
+
         // Player pawns stay on the window. Other pawns leave as in vanilla (to the world), or an exit job
         // that reaches the wrap edge restarts every tick ("started 10 jobs in one tick").
         [HarmonyPatch(typeof(Pawn), nameof(Pawn.ExitMap))]

@@ -16,6 +16,7 @@ Use `-Phase build`, `regression`, `dlc`, `mods`, `migration`, `expedition` or `y
 - The evidence checker verifies the loaded package order, rejects incomplete runs, errors, exceptions and unexpected warnings, and decodes screenshots to catch missing, blank or undersized frames. It does not evaluate visual layout. Known warnings remain in the logs, including multi-cell ownership, weather fallback, scatterers, funeral precepts and engine shutdown allocations.
 - Expedition uses the existing loading limit and requires clean machine memory for comparisons. Review the generated CSV for throughput and latency changes. Results apply to the tested hardware. AMD graphics coverage remains separate.
 
-## Workshop follow-up
+## After the current PRs merge and before the 1.0 Steam upload
 
-- [ ] Aubergine Vicieuse requested an option to remove the no-build border. Distinguish the physical map edge from the moving wrap edge. Check construction, persistence through recycling and reload, raid and event arrivals, and interaction with existing border-removal mods before deciding the default.
+- [ ] Add the optional no-build border removal requested by Aubergine Vicieuse. Distinguish the physical map edge from the moving wrap edge.
+- [ ] Automate checks with the option on and off for construction, persistence through recycling and reload, raid and event arrivals, and compatibility with existing border-removal mods.

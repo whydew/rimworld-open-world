@@ -43,7 +43,7 @@ try {
     powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/test-expedition-report.ps1" *> "$root/report-test.log"
     Record-Result report ($LASTEXITCODE -eq 0)
     if ($Phase -in 'all','regression') {
-        foreach ($mode in 'ui,lap,caravan,commitment,legacysave,defeat,windows,catchup,complex,travel,site,flood,handoverdefeat,away,loader,fidelity,stream,gravship,endgame,raid,seam,chunks,gen,features,player,trade,droppods,recycle'.Split(',')) {
+        foreach ($mode in 'ui,lap,splitcheck,caravan,commitment,legacysave,defeat,windows,catchup,complex,travel,site,flood,handoverdefeat,away,loader,fidelity,stream,gravship,endgame,raid,seam,chunks,gen,features,player,trade,droppods,recycle'.Split(',')) {
             Invoke-Scenario $mode $mode
         }
         Invoke-Scenario glowforest gen @('-FullWorld','-Biome','Glowforest')

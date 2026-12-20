@@ -186,6 +186,17 @@ namespace OpenWorld
                     c.Standable(map) && c.GetFirstPawn(map) == null;
             }).FirstOrFallback(IntVec3.Invalid);
             if (!SelfTest.Check(faction != null && edge.IsValid, "player: neutral faction and live wrap-edge cell for the exit check")) yield break;
+            // A self-tamed roaming alpaca used to choose its current edge cell
+            // repeatedly because ExitPawn prevents player animals leaving the map.
+            var alpaca = PawnGenerator.GeneratePawn(DefDatabase<PawnKindDef>.GetNamed("Alpaca"));
+            GenSpawn.Spawn(alpaca, edge, map);
+            var exit = new JobGiver_ExitMapBest();
+            SelfTest.Check(exit.TryIssueJobPackage(alpaca, default).Job?.exitMapOnArrival == true,
+                "player: a wild alpaca can take an exit job");
+            alpaca.SetFaction(Faction.OfPlayer);
+            SelfTest.Check(exit.TryIssueJobPackage(alpaca, default).Job == null && alpaca.Spawned,
+                "player: a tamed alpaca cannot start an impossible exit job");
+            alpaca.Destroy();
             var visitor = PawnGenerator.GeneratePawn(PawnKindDefOf.Villager, faction);
             GenSpawn.Spawn(visitor, edge, map);
             var speed = Find.TickManager.CurTimeSpeed;
