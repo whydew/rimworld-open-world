@@ -3,13 +3,13 @@
   <name>Open World</name>
   <author>Matt</author>
   <packageId>matt.openworld</packageId>
-  <modVersion>0.2.4</modVersion>
+  <modVersion>1.0.0</modVersion>
   <supportedVersions>
     <li>1.7</li>
   </supportedVersions>
-  <description>The whole planet becomes one continuous world you can walk across. It is split into 50x50 chunks that load around your pawns and are saved as you left them when you walk away. Caravans walk the open world and encounter events on the live map; optional fast travel can be enabled in mod settings.
+  <description>Walk across a continuous RimWorld planet. Lead a caravan along a river, trade at a settlement, or send scouts ahead while the rest of your colony stays home. Each group has its own live map until the groups meet again.
 
-Early prototype: expect rough edges, and save compatibility between versions is not guaranteed. Requires Harmony.</description>
+Open World 1.0 requires Harmony and a new colony. No DLC is required. Back up prototype saves before loading them. Removing the mod from a colony in progress is unsupported.</description>
   <modDependencies>
     <li>
       <packageId>brrainz.harmony</packageId>

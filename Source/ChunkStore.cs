@@ -817,7 +817,8 @@ namespace OpenWorld
             var set = new HashSet<Thing>(ReferenceEqualityComparer.Instance);
             foreach (var s in snapshots) foreach (var t in s.Things) set.Add(t);
             // Stop active jobs before releasing reservations; no pawn may keep a job on frozen things/cells.
-            var cells = new HashSet<IntVec3>();
+            // Size the temporary sets once for the strip, including packed things still on the map.
+            var cells = new HashSet<IntVec3>(snapshots.Sum(s => s.CellCount));
             foreach (var s in snapshots) foreach (var c in s.Cells) cells.Add(c);
             var pawns = map.mapPawns.AllPawnsSpawned;
             for (int i = pawns.Count - 1; i >= 0; i--)
@@ -845,7 +846,9 @@ namespace OpenWorld
                 map.roofCollapseBuffer.CellsMarkedToCollapse.RemoveAll(cells.Contains);
             }
             UnloadPhaseMs[1] += phase.Elapsed.TotalMilliseconds; phase.Restart();
-            var all = new HashSet<Thing>(set, ReferenceEqualityComparer.Instance);
+            var all = new HashSet<Thing>(set.Count + snapshots.Sum(s => (s.PackedPlants?.Length ?? 0)
+                + (s.PackedRocks?.Length ?? 0)), ReferenceEqualityComparer.Instance);
+            all.UnionWith(set);
             var tg = map.thingGrid;
             foreach (var c in cells) foreach (var t in tg.ThingsListAtFast(c))
                 if (cells.Contains(t.Position) && !Window.PlayerPawn(t) && !MapScoped(t)) all.Add(t);

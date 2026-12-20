@@ -660,6 +660,7 @@ namespace OpenWorld
             int distance = Math.Abs(at.x - target.x) + Math.Abs(at.z - target.z);
             if (distance <= 3) return false;
             if (!immediate && pawn.pather.Moving) return true;
+            if (!immediate && (Transferring || Loading.ForWindow(this))) return true;
 
             // The target can sit inside rock or water; stop once several orders in a row bring no progress.
             if (!walkProgress.TryGetValue(pawn, out var progress) || distance < progress.best) progress = (distance, 0);
@@ -682,7 +683,18 @@ namespace OpenWorld
                         Mathf.RoundToInt(ux * clampedStep + px * side), 0,
                         Mathf.RoundToInt(uz * clampedStep + pz * side));
                     int gcx = GlobalGrid.FloorDiv(g.x, 50), gcz = GlobalGrid.FloorDiv(g.z, 50);
-                    if (!Owns(gcx, gcz) || Pending.Contains(SlotIndex(gcx, gcz))) continue;
+                    if (!Owns(gcx, gcz))
+                    {
+                        // A neighbouring window can shift away and store a slot still inside
+                        // our range. Restore it before trying to step across the resulting gap.
+                        if (side != 0 || !InRange(gcx, gcz) || !ChunkStore.Current.HasSnapshot(gcx, gcz)) continue;
+                        if (!Loading.Busy)
+                            Loading.Enqueue("restore", this, Windows.FillSlot(this, new IntVec3(gcx, 0, gcz)));
+                        walkProgress.Remove(pawn);
+                        issued = true;
+                        return true;
+                    }
+                    if (Pending.Contains(SlotIndex(gcx, gcz))) continue;
                     var c = LocalCell(g);
                     if (c.Standable(map) && pawn.CanReach(c, PathEndMode.OnCell, Danger.Deadly) &&
                         (!ModsConfig.BiotechActive || !pawn.IsColonyMech || MechanitorUtility.InMechanitorCommandRange(pawn, c)))

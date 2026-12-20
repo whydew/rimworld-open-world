@@ -16,6 +16,23 @@ namespace OpenWorld.Tests
     public class InvariantPropertyTests
     {
         [Fact]
+        public void FrozenLookupsAgreeAcrossWrapAndReplacement()
+        {
+            Gen.Int[1, 500].Select(Gen.Int[-5000, 5000], Gen.Int[0, 500]).Sample((width, x, z) =>
+            {
+                var store = new ChunkStore(null) { TestCircumference = width };
+                store.PutFrozen(x, z, new byte[] { 1 });
+                var bytes = new byte[] { 2 };
+                store.PutFrozen(x - width, z, bytes, 1);
+                store.PutFrozen(x, z, Array.Empty<byte>());
+                return store.FrozenTiles.Count == 1 && store.TryGetFrozenTile(x, z, out var tile)
+                    && tile.FormatVersion == 1 && tile.Jpg == bytes
+                    && store.TryGetFrozen(x + width, z, out var jpg) && jpg == bytes
+                    && !store.TryGetFrozen(x, z + 1, out var missing) && missing == null;
+            });
+        }
+
+        [Fact]
         public void GlobalGrid_Mod_And_FloorDiv_EuclideanIdentity()
         {
             Gen.Int[-100000, 100000].Select(Gen.Int[1, 1000]).Sample((n, size) =>

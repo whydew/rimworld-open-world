@@ -157,6 +157,7 @@ namespace OpenWorld
                     "expedition" => SelfTestScripts.Expedition(),
                     "exitreplay" => SelfTestScripts.ExitReplay(),
                     "autosave" => SelfTestScripts.Autosave(),
+                    "walkreplay" => SelfTestScripts.WalkReplay(),
                     "commitment" => SelfTestScripts.Commitment(),
                     "legacysave" => SelfTestScripts.LegacySave(),
                     "vanillasave" => SelfTestScripts.VanillaSave(),
