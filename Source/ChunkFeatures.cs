@@ -104,6 +104,27 @@ namespace OpenWorld
             finally { workingData.SetValue(null, outer); foreach (int i in fogged) fog.Set(i, true); }
         }
 
+        // A shrine can clear hundreds of rocks just appended by this chunk. Search the tail
+        // by identity, preserving vanilla's swap removal and all enclosing lister callbacks.
+        [HarmonyPatch(typeof(ListerThings), "RemoveSwap")]
+        static class Patch_RecentRock
+        {
+            static bool Prefix(List<Thing> list, Thing t)
+            {
+                if (scope == null || t is not Mineable) return true;
+                int last = list.Count - 1;
+                int first = Math.Max(0, list.Count - GlobalGrid.ChunkSize * GlobalGrid.ChunkSize);
+                for (int i = last; i >= first; i--)
+                {
+                    if (!ReferenceEquals(list[i], t)) continue;
+                    list[i] = list[last];
+                    list.RemoveAt(last);
+                    return false;
+                }
+                return true;
+            }
+        }
+
         // Geysers clear rock around themselves, so count what the step makes, not every thing.
         static int Output(GenStep_Scatterer step, Map map) => step is GenStep_ScatterThings things ? map.listerThings.ThingsOfDef(things.thingDef).Count
             : map.listerThings.ThingsInGroup(ThingRequestGroup.BuildingArtificial).Count;

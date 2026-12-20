@@ -6,7 +6,7 @@ Open World is a RimWorld 1.7 mod that turns the whole planet into one continuous
 
 Subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3855041091).
 
-**Status:** this is an early prototype. It was built and tested largely unattended, by automated agents, against scripted in-game tests. Expect rough edges. Save compatibility between versions is not guaranteed.
+**Open World 1.0** requires Harmony and a new colony. No DLC is required. Back up prototype saves before loading them. See [Starting a game](#starting-a-game) for save compatibility.
 
 ## What it does
 
@@ -41,7 +41,7 @@ Open World needs a new game. It can't be added to a colony started without it: l
 
 ### Walking
 
-Order colonists to move as usual. The map keeps loading around them in the direction they walk. Drafted colonists can also be ordered into greyed-out areas you have seen before. Loading work is spread over many frames, so there should be no long pauses.
+Order colonists to move as usual. The map keeps loading around them in the direction they walk. Drafted colonists can also be ordered into greyed-out areas you have seen before. Loading work is spread over multiple frames. Large windows and several simultaneous expeditions can still cause pauses.
 
 Keep a group together. A window can only stretch so far. If one colonist walks too far from the others, you see the message "Too far apart: the window can't stretch further". A colonist far enough from the rest (4 or more chunks with the default window size) splits off into a new window after a few seconds.
 

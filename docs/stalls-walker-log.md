@@ -1,0 +1,10 @@
+# 1.0 generation and walking
+
+- Baseline F52F067A, visible expedition under maintenance/2026-12-20/stalls/before. Replay from maintenance/2026-12-19/loaded/base4/expedition/data/Saves/Autosave-2.rws at tick 120000. Earlier c2 generation at (6159,1356) took 524 ms.
+- walkreplay on the saved two-window fixture failed both walk checks and both shrine timings (400.6 and 462 ms). Profile attributed 840 of 1026 ms in ScatterShrines to ListerThings.Remove. Inspected Verse.ListerThings.RemoveSwap and Thing.Equals via ilspycmd.
+- Trial restored stored chunk (6147,1349) through FillSlot in three frames and reunited the group on one order. Tail search for just-appended rocks cut generation steps to 76.8 and 57.9 ms. Added shrine and travel invariants for final replay.
+- Final Release DA8B26CE: green replay 43/43 including shrine caskets, ownership, fog, rooms and job targets. Generation 400.6 ? 75.2 ms and 462.0 ? 73.7 ms. Tests 45/45, features 39/39, player 89/89.
+- After run excluded: all travel completed but aggregate stored contents differed after the perf probe. Comparison spans simulation ticks plus reload, so this does not establish save corruption. Stream 37/38: crossed six strips, strip 3 never sampled clean, no pending slots or fog frontier.
+- Reproduce from this worktree with Tools/selftest.ps1 -Mode walkreplay -NoPerf -FixtureSave maintenance/2026-12-19/loaded/base4/expedition/data/Saves/Autosave-2.rws and a fresh -OutDir. Uses the local isolated save, not bundled in the repository.
+- Visible Release before/expedition.csv (32cbdbb plus capacity change, F52F067A) vs repeat/expedition.csv (same plus fixes, DA8B26CE). Repeat 489/489. 172.276 to 148.678 s, TPS 323.70 to 375.88, FPS 16.94 to 17.72, p99 126.08 to 106.29 ms, worst 413.09 to 259.04 ms, over 300 ms 1 to 0, reload 10.84 to 10.41 s. Peak private +16.4 MB. Ticks +0.21%, recycles 79 to 75, mined 527 to 503. Single comparison with external memory warnings, not a sustained throughput estimate.
+- Unchanged stream-repeat passed 35/35. Both intermittent checks remain worth monitoring. Retained trace, logs, isolated saves and screenshots under maintenance/2026-12-20/stalls. No publish.

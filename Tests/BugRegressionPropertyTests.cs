@@ -20,6 +20,18 @@ namespace OpenWorld.Tests
     {
         static readonly RiverDef DummyRiver = (RiverDef)RuntimeHelpers.GetUninitializedObject(typeof(RiverDef));
 
+        [Fact]
+        public void Bug_f8994c9_RainControllerStaysWithMapRegardlessOfSlot()
+        {
+            var rain = new TorrentialRainFlood();
+            var plant = new Plant();
+            Gen.Int[0, 749].Select(Gen.Int[0, 749]).Sample((x, z) =>
+            {
+                rain.Position = plant.Position = new IntVec3(x, 0, z);
+                return ChunkSnapshot.MapScoped(rain) && !ChunkSnapshot.MapScoped(plant);
+            });
+        }
+
         // cde1a54: Catch-up multi-year gap must clamp sample span to 1 year (3,600,000 ticks)
         // so samples spread across all seasons instead of wrapping onto one season.
         [Fact]
