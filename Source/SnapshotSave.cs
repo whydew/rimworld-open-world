@@ -101,7 +101,9 @@ namespace OpenWorld
             try
             {
                 xml.WriteStartElement(label);
-                xml.WriteBase64(data, 0, count);
+                // Multiplayer's in-memory writer (game snapshots for joins and desync reports) has no WriteBase64.
+                if (Mp.Active) xml.WriteString(Convert.ToBase64String(data, 0, count));
+                else xml.WriteBase64(data, 0, count);
                 xml.WriteEndElement();
             }
             catch

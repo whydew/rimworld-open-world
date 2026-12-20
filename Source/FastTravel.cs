@@ -37,8 +37,7 @@ namespace OpenWorld
             string refusal = Refusal(w, d);
             if (refusal != null) { Messages.Message(refusal, MessageTypeDefOf.RejectInput, false); return false; }
             if ((!SelfTest.Enabled || SelfTest.Mode == "ui") && !Departure.Confirm(w, null, () => Go(w, d))) return true;
-            Messages.Message("Preparing fast travel...", MessageTypeDefOf.TaskCompletion, false);
-            Windows.Relocate(w, d.Arrival, d); return true;
+            MpSync.FastTravel(w.map, Destinations.Current.Entries.IndexOf(d)); return true;
         }
         public static Destination AtTile(PlanetTile tile, WorldObject preferred = null)
         {

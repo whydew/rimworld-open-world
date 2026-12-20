@@ -262,7 +262,9 @@ try {
                 $gameArgs += '-openWorldBaseline'
             } else {
                 if ($NormalProbe -and $nextMode -eq 'expedition') { $gameArgs += '-openWorldNormalProbe' }
-                $gameArgs += '-quicktest'
+                # Multiplayer joiners start at the main menu; the host learns how many players to wait for.
+                if ($nextMode -notin @('mpclient', 'mplate', 'mfclient')) { $gameArgs += '-quicktest' }
+                if ($nextMode -match '^m[pf]') { $gameArgs += "-openWorldMpPlayers=$(@($modeList | Where-Object { $_ -match '^m[pf]' }).Count)" }
                 $gameArgs += "-openWorldLog=$logPath"
                 if ($useNoPerf) { $gameArgs += '-openWorldNoPerf' }
             }

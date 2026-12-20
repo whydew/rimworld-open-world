@@ -36,6 +36,7 @@ namespace OpenWorld
             if (Mode == "ui") harmony.Patch(AccessTools.Method(typeof(UI), nameof(UI.MouseMapPosition)),
                 postfix: new HarmonyMethod(typeof(SelfTestScripts), nameof(SelfTestScripts.AreaMousePostfix)));
             if (Mode == "player") SelfTestPlayer.Install(harmony);
+            if (Mode is "mphost" or "mpclient" or "mplate" or "mfhost" or "mfclient") MpTrace.Install(harmony);
             if (!GenCommandLine.TryGetCommandLineArg("openWorldLog", out string path) || string.IsNullOrWhiteSpace(path)) return;
             try
             {
@@ -170,6 +171,11 @@ namespace OpenWorld
                     "splitcheck" => SelfTestScripts.Soak(1, splitOnly: true),
                     "lap" => SelfTestScripts.Lap(),
                     "edgebuild" => SelfTestScripts.EdgeBuild(),
+                    "mphost" => SelfTestScripts.MpHost(),
+                    "mpclient" => SelfTestScripts.MpClient(),
+                    "mplate" => SelfTestScripts.MpLate(),
+                    "mfhost" => SelfTestScripts.MfHost(),
+                    "mfclient" => SelfTestScripts.MfClient(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }

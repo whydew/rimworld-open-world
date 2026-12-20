@@ -165,7 +165,8 @@ namespace OpenWorld
                     if (state.HomeMask[i]) MarkRadius(active, stride, i % stride, i / stride);
             }
 
-            if (map == Find.CurrentMap && Find.CameraDriver != null)
+            // In multiplayer each player's camera differs, so only pawns and home areas wake animals.
+            if (!Mp.Active && map == Find.CurrentMap && Find.CameraDriver != null)
             {
                 var view = Find.CameraDriver.CurrentViewRect.ExpandedBy(10);
                 int minSX = Math.Clamp(view.minX / SubChunkSize, 0, stride - 1);

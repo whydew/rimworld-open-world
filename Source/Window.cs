@@ -66,7 +66,11 @@ namespace OpenWorld
             public List<CellRect> Slots = new List<CellRect>();
             public List<Thing> Unloaded = new List<Thing>();
         }
-        public static bool PlayerPawn(Thing thing) => thing is Pawn p && ((p.RaceProps.Humanlike && p.Faction == Faction.OfPlayer) || p.IsPrisonerOfColony);
+        public static bool PlayerPawn(Thing thing) => PlayerPawn(thing, Faction.OfPlayer);
+        static bool PlayerPawn(Thing thing, Faction faction) =>
+            thing is Pawn p && ((p.RaceProps.Humanlike && p.Faction == faction) || p.IsPrisoner && p.HostFaction == faction);
+        /// <summary>The player faction this window belongs to. Only Multiplayer's multifaction mode has more than one.</summary>
+        public Faction Faction => map.ParentFaction is { IsPlayer: true } f ? f : Faction.OfPlayer;
         List<Pawn> cachedGroup;
         int cachedGroupTick = -1, cachedGroupFrame = -1, cachedGroupSpawned = -1;
         public List<Pawn> Group
@@ -80,10 +84,11 @@ namespace OpenWorld
                 if (cachedGroup != null && cachedGroupTick == tick && cachedGroupFrame == frame && cachedGroupSpawned == count)
                     return cachedGroup;
                 var list = new List<Pawn>(cachedGroup?.Count ?? 4);
+                var faction = Faction;
                 for (int i = 0; i < count; i++)
                 {
                     var p = spawned[i];
-                    if (PlayerPawn(p)) list.Add(p);
+                    if (PlayerPawn(p, faction)) list.Add(p);
                 }
                 cachedGroup = list;
                 cachedGroupTick = tick;
@@ -857,6 +862,16 @@ namespace OpenWorld
             Widgets.BeginScrollView(inRect, ref settingsScroll, content);
             var listing = new Listing_Standard { maxOneColumn = true };
             listing.Begin(content);
+            if (Mp.Active)
+            {
+                // Every peer must simulate with the host's settings, which Multiplayer copies to joiners.
+                listing.Label("Shared settings are locked during a multiplayer session. Everyone uses the host's settings.");
+                listing.CheckboxLabeled("Show live chunk diagnostics", ref PerformanceUi.ShowDiagnostics);
+                LocalButtons(listing);
+                listing.End();
+                Widgets.EndScrollView();
+                return;
+            }
             int width = Window.SettingSlots * GlobalGrid.ChunkSize;
             listing.Label($"Render distance: {width} x {width} cells ({Window.SettingSlots} chunks across)");
             Window.SettingSlots = UnityEngine.Mathf.RoundToInt(listing.Slider(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots));
@@ -900,11 +915,15 @@ namespace OpenWorld
             AwayEvents.ItemStealChance = listing.Slider(AwayEvents.ItemStealChance, 0, 1);
             listing.Gap();
             listing.CheckboxLabeled("Warn before leaving a settlement", ref Departure.Warn);
-            if (listing.ButtonText("Compatibility and diagnostics...")) Find.WindowStack.Add(new Diagnostics.Panel());
-            if (listing.ButtonText("Minimap settings...")) Find.WindowStack.Add(new Dialog_MinimapSettings());
+            LocalButtons(listing);
             SettingsHeight = listing.CurHeight + 8;
             listing.End();
             Widgets.EndScrollView();
+        }
+        static void LocalButtons(Listing_Standard listing)
+        {
+            if (listing.ButtonText("Compatibility and diagnostics...")) Find.WindowStack.Add(new Diagnostics.Panel());
+            if (listing.ButtonText("Minimap settings...")) Find.WindowStack.Add(new Dialog_MinimapSettings());
         }
     }
     public sealed class OpenWorldSettings : ModSettings

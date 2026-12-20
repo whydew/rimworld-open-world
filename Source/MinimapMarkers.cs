@@ -181,7 +181,9 @@ namespace OpenWorld
         public static void PingLocal(Window w, IntVec3 local, PingKind kind)
         {
             var global = w.GlobalCell(local);
-            Add(w.map.uniqueID, global.x, global.z, kind, kind == PingKind.Player ? Faction.OfPlayer.Name : null);
+            // A player's ping goes to every player in multiplayer; an attack alert is already raised on each peer.
+            if (kind == PingKind.Player) MpSync.Ping(w.map.uniqueID, global.x, global.z, Mp.Active ? Multiplayer.API.MP.PlayerName : Faction.OfPlayer.Name);
+            else Add(w.map.uniqueID, global.x, global.z, kind, null);
         }
 
         internal static void Expire()

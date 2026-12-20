@@ -93,7 +93,7 @@ namespace OpenWorld
                 {
                     var snap = ChunkSnapshot.Capture(from.map, from.SlotRect(fc.x, fc.z));
                     handoverSnapshots.Add((fc, tc, snap)); allSnapshots.Add(snap);
-                    if (batchTimer.Elapsed.TotalMilliseconds >= 6) { RecordStep(ref capMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart(); }
+                    if (LoadBudget.Over(batchTimer, 6)) { RecordStep(ref capMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart(); }
                 }
                 foreach (var c in storeChunks)
                 {
@@ -101,7 +101,7 @@ namespace OpenWorld
                     if (ChunkSnapshot.HasUnfoggedCell(from.map, rect)) FrozenChunks.Capture(from, c.x, c.z, rect);
                     var snap = ChunkSnapshot.Capture(from.map, rect);
                     storeSnapshots.Add((c, snap)); allSnapshots.Add(snap);
-                    if (batchTimer.Elapsed.TotalMilliseconds >= 6) { RecordStep(ref capMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart(); }
+                    if (LoadBudget.Over(batchTimer, 6)) { RecordStep(ref capMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart(); }
                 }
                 RecordStep(ref capMs); batchTimer.Restart();
 
@@ -139,12 +139,12 @@ namespace OpenWorld
                         {
                             using (var restore = snap.RestoreSteps(to.map).GetEnumerator())
                                 while (restore.MoveNext())
-                                    if (batchTimer.Elapsed.TotalMilliseconds >= 6) { RecordStep(ref restoreMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart(); }
+                                    if (LoadBudget.Over(batchTimer, 6)) { RecordStep(ref restoreMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart(); }
                             Settlements.Defend(to.map, tc);
                             to.SetOwned(tc.x, tc.z, true);
                             to.SetSlotRestoredClean(tc.x, tc.z, true);
                             to.Pending.Remove(to.SlotIndex(tc.x, tc.z));
-                            if (batchTimer.Elapsed.TotalMilliseconds >= 6) { RecordStep(ref restoreMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart(); }
+                            if (LoadBudget.Over(batchTimer, 6)) { RecordStep(ref restoreMs); yield return true; Perf.PerfProbe.Hitch("handover"); batchTimer.Restart(); }
                         }
                         RecordStep(ref restoreMs); batchTimer.Restart();
                     }
@@ -253,14 +253,16 @@ namespace OpenWorld
             return Math.Max(Math.Min(dx, circumference - dx), Math.Abs(a.z - b.z));
         }
         public static List<Thing> Loaders(Window w) => w.map.listerThings.ThingsOfDef(DefDatabase<ThingDef>.GetNamed("OpenWorld_ChunkLoader"))
-            .Where(t => t.Spawned && t.Faction == Faction.OfPlayer && Owns(w, t)).ToList();
+            .Where(t => t.Spawned && t.Faction == w.Faction && Owns(w, t)).ToList();
         static bool Owns(Window w, Thing t) { var c = Chunk(w, t); return w.Owns(c.x, c.z); }
         // Colonists still inside an incoming drop pod (non-quick starts) aren't spawned yet;
         // the pod holding them anchors the window so it isn't closed as empty.
         public static List<Thing> Anchors(Window w) => w.Group.Cast<Thing>().Concat(Loaders(w))
             .Concat(w.map.mapPawns.AllPawnsUnspawned.Where(Window.PlayerPawn).Select(p => p.SpawnedParentOrMe).Where(t => t != null).Distinct()).ToList();
         public static int Near(Window w, IntVec3 c) => Anchors(w).Select(p => Distance(c, Chunk(w, p))).DefaultIfEmpty(int.MaxValue / 2).Min();
-        public override void GameComponentTick()
+        public override void GameComponentTick() { if (!Mp.Active) ManagerTick(); }
+        /// <summary>Splits, merges, recycles and closes windows. Alone it runs on the game tick; in multiplayer on <see cref="Mp.MapsTicked"/>.</summary>
+        internal static void ManagerTick()
         {
             if (Find.TickManager.TicksGame % 30 != 0) return;
             Destinations.Current.DiscoverNearby(); WorldOverlay.Refresh();
@@ -473,6 +475,8 @@ namespace OpenWorld
         static bool CanMerge(Window from, Window to)
         {
             if (to.Fixed || from.Building || to.Building) return false;
+            // Rival colonies (Multiplayer's multifaction) keep separate windows.
+            if (from.Faction != to.Faction) return false;
             var af = Anchors(from); var at = Anchors(to);
             if (af.Count == 0 || at.Count == 0) return false;
             int range = MergeRange(from, to);
@@ -484,7 +488,11 @@ namespace OpenWorld
             // The surviving window decides whether the merged group stays linked.
             return Math.Max(from.Fixed ? 2 : 1, LinkRange(to.LiveSlots));
         }
-        public static List<Pawn> Travellers(Window w) => w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony).ToList();
+        public static List<Pawn> Travellers(Window w)
+        {
+            var faction = w.Faction;
+            return w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == faction || p.IsPrisoner && p.HostFaction == faction).ToList();
+        }
         public static string CheckOwnership()
         {
             var errors = new List<string>(); var windows = All;

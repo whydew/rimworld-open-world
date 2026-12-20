@@ -19,6 +19,7 @@ namespace OpenWorld
             => Loading.Enqueue(op, owner, steps);
         static IEnumerable<bool> Create(IntVec3 center, Action<Window> created, int slots = 0, bool fixedWindow = false)
         {
+            // A job runs as its window's faction, so a split or relocation's new window joins that colony.
             if (slots == 0) slots = Window.RingSlots;
             var parent = (MapParent)WorldObjectMaker.MakeWorldObject(DefDatabase<WorldObjectDef>.GetNamed("OpenWorld_Window"));
             parent.Tile = FreeTile(GlobalGrid.Current.TileAtChunk(center.x, center.z)); parent.SetFaction(Faction.OfPlayer); Find.WorldObjects.Add(parent);
@@ -177,7 +178,7 @@ namespace OpenWorld
                     if (All.Any(other => other != w && other.Owns(other.ResolveChunk(c).x, c.z))) { w.Pending.Remove(slot); continue; }
                     var rect = w.SlotRect(c.x, c.z);
                     foreach (var _ in Landmarks.EnsureSteps(c))
-                        if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                        if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                     var snapshot = ChunkStore.Current.Take(c.x, c.z);
                     bool settlement = snapshot == null && !GlobalGrid.Current.IsPolar(c.z) && Settlements.Clearing(c.x, c.z, rect).HasValue;
                     w.Pending.Add(slot);
@@ -186,7 +187,7 @@ namespace OpenWorld
                         snapshot.Rebase(rect);
                         using (var restore = snapshot.RestoreSteps(w.map).GetEnumerator())
                             while (restore.MoveNext())
-                                if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                                if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                         Settlements.Defend(w.map, c);
                         CatchUp.Apply(w.map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick);
                         Restored?.Invoke(w, c);
@@ -195,14 +196,14 @@ namespace OpenWorld
                     {
                         w.map.fogGrid.Refog(rect);
                         foreach (int _ in w.Generator.GenerateSteps(w.map, c.x, c.z, rect))
-                            if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                            if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                     }
                     w.SetOwned(c.x, c.z, true);
                     if (snapshot != null) w.SetSlotRestoredClean(c.x, c.z, !CatchUp.LastChangedVisuals);
                     else w.SetSlotVersionDirty(c.x, c.z);
                     if (settlement) settlements.Add((c, slot, rect));
                     else { w.Pending.Remove(slot); revealed.Add(c); }
-                    if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                    if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                 }
                 if (!Live(w)) yield break;
                 w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
@@ -212,7 +213,7 @@ namespace OpenWorld
                 {
                     using (var gen = Settlements.Steps(w.map, c.x, c.z, rect).GetEnumerator())
                         while (Live(w) && gen.MoveNext())
-                            if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                            if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                     if (!Live(w)) yield break;
                     w.Pending.Remove(slot);
                     revealed.Add(c);
@@ -418,7 +419,7 @@ namespace OpenWorld
                     var rect = w.SlotRect(c.x, c.z);
                     if (ChunkSnapshot.HasUnfoggedCell(w.map, rect)) FrozenChunks.Capture(w, c.x, c.z, rect);
                     leavingOwned.Add((c, ChunkSnapshot.Capture(w.map, rect)));
-                    if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                    if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                 }
                 if (leavingOwned.Count > 0)
                 {
@@ -449,6 +450,13 @@ namespace OpenWorld
             finally { w.Transferring = oldTransfer; }
         }
         public static void Merge(Window from, Window to) => Merge(from, to, false);
+        /// <summary>In multiplayer, the players with a group in one window see the other group arrive, so a merge reads as a meeting.</summary>
+        static void ArrivalNotice(Window from, Window to)
+        {
+            if (!Mp.Active || from.Group.Count == 0 || to.Group.Count == 0) return;
+            string Names(Window w) => string.Join(", ", w.Group.Where(p => p.RaceProps.Humanlike).Take(3).Select(p => p.LabelShortCap));
+            Messages.Message($"{Names(from)} meet up with {Names(to)}.", new LookTargets(to.Group.First()), MessageTypeDefOf.PositiveEvent, false);
+        }
         static void Merge(Window from, Window to, bool automatic)
         {
             if (Loading.Busy || !Live(from) || !Live(to) || from == to || to.Fixed || from.Building || to.Building) return;
@@ -458,6 +466,7 @@ namespace OpenWorld
         {
             if (!Live(from) || !Live(to)) yield break;
             if ((automatic && !CanMerge(from, to)) || from.Group.Concat(to.Group).Any(p => p.carryTracker?.CarriedThing is Pawn)) yield break;
+            ArrivalNotice(from, to);
             double shiftMs = 0, handoverMs = 0, pendingMs = 0, disposeMs = 0;
             var sw = Stopwatch.StartNew();
             if (Anchors(from).Any(a => !Interior(to, Chunk(from, a))))
@@ -555,7 +564,7 @@ namespace OpenWorld
                     var rect = w.SlotRect(c.x, c.z);
                     if (ChunkSnapshot.HasUnfoggedCell(w.map, rect)) FrozenChunks.Capture(w, c.x, c.z, rect);
                     snaps.Add((c, ChunkSnapshot.Capture(w.map, rect)));
-                    if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                    if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                 }
                 foreach (var _ in ChunkSnapshot.UnloadManySteps(w.map, snaps.Select(p => p.snap).ToList(), metadata: false, clearToVoid: false, closingMap: true))
                     yield return true;

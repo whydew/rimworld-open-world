@@ -153,6 +153,9 @@ namespace OpenWorld
         }
         public static IEnumerable<bool> Warm(Map map, IntVec3 center)
         {
+            // How much is left to draw depends on this peer's camera and frames, so in multiplayer a loading job doesn't wait for
+            // it; the per-frame background pass draws the arrival instead.
+            if (Mp.Active) yield break;
             var view = Find.CameraDriver.CurrentViewRect;
             int halfWidth = Math.Max(6 * Section.Size, view.Width / 2 + 2 * Section.Size);
             int halfHeight = Math.Max(5 * Section.Size, view.Height / 2 + 2 * Section.Size);

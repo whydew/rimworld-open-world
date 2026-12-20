@@ -34,7 +34,8 @@ namespace OpenWorld
 
         internal static bool Confirm(Window w, List<IntVec3> leaving, Action resume = null)
         {
-            if (!Warn) return true;
+            // In multiplayer, a recycle can't wait on one player's dialog.
+            if (!Warn || Mp.Active && resume == null) return true;
             var state = decisions.GetOrCreateValue(w);
             if (state.Pending) return false;
             if (Find.TickManager.TicksGame < state.Until) return true;
@@ -55,7 +56,7 @@ namespace OpenWorld
                 state.Pending = false;
                 if (resume != null) return;
                 foreach (var caravan in OpenWorldCaravan.All.Where(c => c.LiveWindow == w && c.HasOrder))
-                    caravan.PauseMarch("Stopped before leaving base");
+                    MpSync.Caravan(caravan, MpSync.CaravanOp.Pause);
                 foreach (var pawn in w.Group)
                 {
                     w.CancelWalk(pawn);

@@ -540,7 +540,7 @@ namespace OpenWorld
                     var (cell, plant) = plants[pi];
                     if (cell.GetFirstBuilding(map) == null && cell.GetTerrain(map).fertility > 0f)
                         GenSpawn.Spawn(plant, cell, map, Rot4.North, WipeMode.Vanish, respawningAfterLoad: true);
-                    if (pi % 150 == 149 && plantStep.ElapsedMilliseconds >= 6)
+                    if (pi % 150 == 149 && LoadBudget.Over(plantStep, 6))
                     {
                         PhaseMs[3] += Lap();
                         timer.Stop();
@@ -555,7 +555,7 @@ namespace OpenWorld
                 PhaseMs[3] += Lap();
                 if (!landmarkTerrain && !grid.IsPolar(cz))
                 {
-                    if (plantStep.ElapsedMilliseconds >= 4)
+                    if (LoadBudget.Over(plantStep, 4))
                     {
                         timer.Stop();
                         ulong aState = ReadRandom();

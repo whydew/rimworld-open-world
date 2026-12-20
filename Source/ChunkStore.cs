@@ -597,7 +597,8 @@ namespace OpenWorld
                     for (int k = 0; k < left[j].things.Count; k++)
                         refs.Add(left[j].things[k]);
             }
-            var selected = Find.Selector.SelectedObjects;
+            // Each player's selection is local, so in multiplayer it can't decide how a chunk is stored.
+            var selected = Mp.Active ? new List<object>() : Find.Selector.SelectedObjects;
             for (int i = 0; i < selected.Count; i++)
                 if (selected[i] is Thing st) refs.Add(st);
             return refs;
@@ -877,6 +878,7 @@ namespace OpenWorld
                 if (Find.Selector.SelectedObjects.Count > 0)
                     foreach (var p in purePlants) if (Find.Selector.IsSelected(p)) Find.Selector.Deselect(p);
                 Find.TickManager.RemoveAllFromMap(map);
+                if (Mp.Active) foreach (var type in new[] { TickerType.Normal, TickerType.Rare, TickerType.Long }) Mp.MapTickList(map, type, null)?.RemoveWhere(_ => true);
                 map.spawnedThings.Clear();
                 map.listerThings.Clear();
                 int ticks = Find.TickManager.TicksGame;
@@ -888,7 +890,7 @@ namespace OpenWorld
                     p.holdingOwner = null;
                     p.spawnedTick = -1;
                     p.despawnedTick = ticks;
-                    if (plantTimer.Elapsed.TotalMilliseconds >= 6 && i + 1 < purePlants.Count) { yield return true; plantTimer.Restart(); }
+                    if (LoadBudget.Over(plantTimer, 6) && i + 1 < purePlants.Count) { yield return true; plantTimer.Restart(); }
                 }
                 UnloadPhaseMs[2] += phase.Elapsed.TotalMilliseconds;
                 yield break;
@@ -915,9 +917,9 @@ namespace OpenWorld
                     var pureSet = new HashSet<Thing>(purePlants, ReferenceEqualityComparer.Instance);
                     bool hasRare = false;
                     foreach (var p in purePlants) if (p.def.tickerType == TickerType.Rare) { hasRare = true; break; }
-                    tickListLong(Find.TickManager).RemoveWhere(pureSet.Contains);
-                    if (hasRare) tickListRare(Find.TickManager).RemoveWhere(pureSet.Contains);
-                    if (plantTimer.Elapsed.TotalMilliseconds >= 6) { BatchRemoval.AddDespawnMs(plantTimer.Elapsed.TotalMilliseconds); yield return true; plantTimer.Restart(); }
+                    Mp.MapTickList(map, TickerType.Long, tickListLong(Find.TickManager)).RemoveWhere(pureSet.Contains);
+                    if (hasRare) Mp.MapTickList(map, TickerType.Rare, tickListRare(Find.TickManager)).RemoveWhere(pureSet.Contains);
+                    if (LoadBudget.Over(plantTimer, 6)) { BatchRemoval.AddDespawnMs(plantTimer.Elapsed.TotalMilliseconds); yield return true; plantTimer.Restart(); }
                     int ticks = Find.TickManager.TicksGame;
                     for (int i = 0; i < purePlants.Count; i++)
                     {
@@ -931,7 +933,7 @@ namespace OpenWorld
                         p.holdingOwner = null;
                         p.spawnedTick = -1;
                         p.despawnedTick = ticks;
-                        if (plantTimer.Elapsed.TotalMilliseconds >= 6 && i + 1 < purePlants.Count) { BatchRemoval.AddDespawnMs(plantTimer.Elapsed.TotalMilliseconds); yield return true; plantTimer.Restart(); }
+                        if (LoadBudget.Over(plantTimer, 6) && i + 1 < purePlants.Count) { BatchRemoval.AddDespawnMs(plantTimer.Elapsed.TotalMilliseconds); yield return true; plantTimer.Restart(); }
                     }
                     BatchRemoval.AddDespawnMs(plantTimer.Elapsed.TotalMilliseconds);
                 }
@@ -961,7 +963,7 @@ namespace OpenWorld
             try
             {
                 BatchRemoval.Begin(map, batchTargets);
-                if (timer.Elapsed.TotalMilliseconds >= 6)
+                if (LoadBudget.Over(timer, 6))
                 {
                     BatchRemoval.AddDespawnMs(timer.Elapsed.TotalMilliseconds);
                     SnapshotScope.Exit(); yield return true; SnapshotScope.Enter();
@@ -977,7 +979,7 @@ namespace OpenWorld
                         if (t is IAttackTarget attack) map.attackTargetReservationManager.ReleaseAllForTarget(attack);
                         if (t is Pawn p && Find.WorldPawns.Contains(p)) throw new InvalidOperationException("Snapshot pawn is also a world pawn: " + p);
                         SnapshotTransfer.Remove(t);
-                        if (timer.Elapsed.TotalMilliseconds >= 6)
+                        if (LoadBudget.Over(timer, 6))
                         {
                             BatchRemoval.AddDespawnMs(timer.Elapsed.TotalMilliseconds);
                             SnapshotScope.Exit(); yield return true; SnapshotScope.Enter();
@@ -1038,7 +1040,7 @@ namespace OpenWorld
                     var rect = s.BoundsRect();
                     md.Notify_CellDelta(rect);
                     DirtyVoidSections(map, rect);
-                    if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                    if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                 }
             }
             if (rects != null)
@@ -1050,7 +1052,7 @@ namespace OpenWorld
                             ClearCellToVoidFast(map, new IntVec3(x, 0, z), ci.CellToIndex(x, z), voidDef, tg, tgUnder, tgTemp, tgWater, fg, rg, sg, gg, gasArr, pGrids, flyGrids);
                     md.Notify_CellDelta(rect);
                     DirtyVoidSections(map, rect);
-                    if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                    if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                 }
             }
             tg.Drawer.SetDirty(); map.fertilityGrid.Drawer.SetDirty(); rg.Drawer.SetDirty(); map.mapTemperature.Drawer.SetDirty();
@@ -1245,7 +1247,7 @@ namespace OpenWorld
                         }
                         finally { Rand.PopState(); }
                     }
-                    while (plantNext < PackedPlants.Length && timer.Elapsed.TotalMilliseconds < 6);
+                    while (plantNext < PackedPlants.Length && !LoadBudget.Over(timer, 6));
                     yield return "things";
                 }
             }
@@ -1301,7 +1303,7 @@ namespace OpenWorld
                     }
                     finally { t.def.randomizeRotationOnSpawn = randomRotation; }
                 }
-                while (next < things.Count && timer.Elapsed.TotalMilliseconds < 6);
+                while (next < things.Count && !LoadBudget.Over(timer, 6));
                 yield return "things";
             }
         }
@@ -1474,7 +1476,7 @@ namespace OpenWorld
             for (int start = 0; start < CellCount; start += Loading.CellsPerStep)
             {
                 using (new SnapshotScope()) RestoreRange(map, values, terrains, colors, roofs, start, Math.Min(start + Loading.CellsPerStep, CellCount));
-                if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
             }
             if (CellCount > 0)
             {
