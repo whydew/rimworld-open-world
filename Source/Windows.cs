@@ -505,8 +505,8 @@ namespace OpenWorld
                     // Staged fills own nothing yet, but may contain restored grids/things while
                     // the entire map is suspended. Ordinary pending foreign slots must stay void.
                     if (w.Transferring && w.Pending.Contains(w.SlotIndex(c.x, c.z))) continue;
-                    var bad = w.SlotRect(c.x, c.z).Cells.Where(cell => cell.Walkable(w.map) || cell.GetThingList(w.map).Any(t =>
-                        !t.Position.InBounds(w.map) || !w.Owns(w.ChunkX[t.Position.z / 50 * w.Slots + t.Position.x / 50], w.ChunkZ[t.Position.z / 50 * w.Slots + t.Position.x / 50]))).DefaultIfEmpty(IntVec3.Invalid).First();
+                    var bad = w.SlotRect(c.x, c.z).Cells.Where(cell => cell.Walkable(w.map) || cell.GetThingList(w.map).Any(t => !ChunkSnapshot.MapScoped(t) &&
+                        (!t.Position.InBounds(w.map) || !w.Owns(w.ChunkX[t.Position.z / 50 * w.Slots + t.Position.x / 50], w.ChunkZ[t.Position.z / 50 * w.Slots + t.Position.x / 50])))).DefaultIfEmpty(IntVec3.Invalid).First();
                     if (bad.IsValid)
                         errors.Add($"map {w.map.uniqueID} foreign {c}: cell {bad} {bad.GetTerrain(w.map).defName} holds [{string.Join(",", bad.GetThingList(w.map).Select(t => $"{t.ThingID}@{t.Position}"))}]");
                 }

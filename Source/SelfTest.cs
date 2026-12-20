@@ -157,6 +157,7 @@ namespace OpenWorld
                     "vehicles" => SelfTestScripts.Vehicles(),
                     "gravship" => SelfTestScripts.Gravship(),
                     "soak" => SelfTestScripts.Soak(),
+                    "flood" => SelfTestScripts.Flood(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }

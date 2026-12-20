@@ -531,7 +531,7 @@ namespace OpenWorld
                     for (int k = 0; k < list.Count; k++)
                     {
                         var t = list[k];
-                        if (!rect.Contains(t.Position)) continue;
+                        if (!rect.Contains(t.Position) || ChunkSnapshot.MapScoped(t)) continue;
                         if (t.def.size == IntVec2.One) count++;
                         else if ((seen ??= new HashSet<Thing>(ReferenceEqualityComparer.Instance)).Add(t)) count++;
                     }

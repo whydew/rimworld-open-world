@@ -111,6 +111,16 @@ namespace OpenWorld
             !VoidEnvironment.IsVoid(___map, c);
     }
 
+    // Floodwater on a void cell would make the void walkable.
+    [HarmonyPatch(typeof(Flood), "CanFloodPotentiallySpreadInto")]
+    static class Patch_VoidFloodSpread
+    {
+        static void Postfix(IntVec3 cell, Thing __instance, ref bool __result)
+        {
+            if (__result && VoidEnvironment.IsVoid(__instance.Map, cell)) __result = false;
+        }
+    }
+
     [HarmonyPatch(typeof(WildPlantSpawner), nameof(WildPlantSpawner.GetDesiredPlantsCountAt))]
     static class Patch_VoidWildPlantDesired
     {
