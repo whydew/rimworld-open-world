@@ -202,7 +202,7 @@ namespace OpenWorld
         public override void MapComponentTick()
         {
             if (!Initialized || Idle || Building) return;
-            if (Find.TickManager.TicksGame % 250 == 0) PathPoolTrim.Trim(map);
+            if (Find.TickManager.TicksGame % 250 == 0) { PathPoolTrim.Trim(map); Settlements.CheckDefeated(this); }
             DriveWalk();
         }
         public override void MapComponentOnGUI() => Minimap.OnGUI(this);

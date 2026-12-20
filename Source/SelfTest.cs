@@ -139,6 +139,7 @@ namespace OpenWorld
                     "windows" => SelfTestScripts.ManyWindows(),
                     "travel" => SelfTestScripts.Travel(),
                     "trade" => SelfTestScripts.Trade(),
+                    "defeat" => SelfTestScripts.Defeat(),
                     "ui" => SelfTestScripts.Ui(),
                     "fidelity" => SelfTestScripts.Fidelity(),
                     "site" => SelfTestScripts.SiteQuest(),
