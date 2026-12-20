@@ -973,9 +973,7 @@ namespace OpenWorld
                         map.reservationManager.ReleaseAllForTarget(t);
                         if (t is IAttackTarget attack) map.attackTargetReservationManager.ReleaseAllForTarget(attack);
                         if (t is Pawn p && Find.WorldPawns.Contains(p)) throw new InvalidOperationException("Snapshot pawn is also a world pawn: " + p);
-                        // A lord is map state; a pawn leaving the window (to the store or another map) leaves it.
-                        if (t is Pawn lordPawn) lordPawn.GetLord()?.Notify_PawnLost(lordPawn, PawnLostCondition.ExitedMap);
-                        t.DeSpawn(DestroyMode.Vanish);
+                        SnapshotTransfer.Remove(t);
                         if (timer.Elapsed.TotalMilliseconds >= 6)
                         {
                             BatchRemoval.AddDespawnMs(timer.Elapsed.TotalMilliseconds);
@@ -988,6 +986,9 @@ namespace OpenWorld
                 finally { BatchRemoval.End(); }
             }
             finally { SnapshotScope.Exit(); }
+            // Process delayed deregistration before the same comps can join a different map.
+            if (things.Any(t => t is Building b && b.GetComp<CompPower>() != null))
+                map.powerNetManager.UpdatePowerNetsAndConnections_First();
         }
 
         static void DespawnDroppedInCells(Map map, ThingGrid tg, HashSet<IntVec3> cells, HashSet<Thing> seen, Dictionary<IntVec3, ChunkSnapshot> owner)
@@ -1214,6 +1215,7 @@ namespace OpenWorld
             }
             nonItems.Sort((a, b) => (a is Building ? 0 : 1).CompareTo(b is Building ? 0 : 1));
             foreach (var step in SpawnThingsSliced(map, nonItems)) yield return step;
+            SnapshotTransfer.Current.Restore(map);
             if (PackedPlants != null && PackedPlants.Length > 0)
             {
                 int plantNext = 0;
@@ -1287,6 +1289,8 @@ namespace OpenWorld
                     try
                     {
                         t.def.randomizeRotationOnSpawn = false;
+                        if (t is SignalAction_Incident incident && incident.incidentParms != null && incident.incidentParms.target == null)
+                            incident.incidentParms.target = map;
                         GenSpawn.Spawn(t, position, map, rotation, WipeMode.Vanish, respawningAfterLoad: true);
                         // DeSpawn discards the pather; load-style SpawnSetup deliberately does not reset it.
                         // This is a live transfer, so there is no saved path state for PostMapInit to resume.

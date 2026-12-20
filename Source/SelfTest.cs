@@ -1333,6 +1333,10 @@ namespace OpenWorld
                 for (int n = 0; n < snowCells.Length; n++)
                     SelfTest.Check(Math.Abs(map.snowGrid.GetDepth(snowCells[n]) - snowExpected[n]) < .01f,
                         $"catchup: snow cell={n} depth={map.snowGrid.GetDepth(snowCells[n]):F4} expected={snowExpected[n]:F4} roofed={n == 2}");
+                map.powerNetManager.UpdatePowerNetsAndConnections_First();
+                SelfTest.Check(lamp.PowerNet != null && lamp.PowerNet == solar.PowerNet &&
+                    lamp.PowerNet.connectors.Count(c => c == lamp) == 1 && lamp.connectParent.connectChildren.Count(c => c == lamp) == 1,
+                    "catchup: restored lamp belongs to exactly one transmitter and net");
                 float netWatts = -solar.Props.PowerConsumption * meanSun - lamp.Props.PowerConsumption;
                 float expectedEnergy = Mathf.Clamp(netWatts * 10 * netBattery.Props.efficiency - 50, 0, netBattery.Props.storedEnergyMax);
                 SelfTest.Check(Math.Abs(netBattery.StoredEnergy - expectedEnergy) < 1,
