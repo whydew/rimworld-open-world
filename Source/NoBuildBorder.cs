@@ -4,7 +4,7 @@ using Verse;
 namespace OpenWorld
 {
     /// <summary>
-    /// Optional (off by default): lifts vanilla's 10-cell no-build and 5-cell no-zone borders inside Open World windows.
+    /// Optional (on by default): lifts vanilla's 10-cell no-build and 5-cell no-zone borders inside Open World windows.
     /// Vanilla measures them from the physical map edge, which in a moving window is a seam inside the world, not its end.
     /// With the setting on, a cell in a live slot is never in the border, except the columns and rows on either side of
     /// the moving wrap edge, so no footprint can join chunks from opposite sides of the window. Pending and unowned
@@ -12,7 +12,7 @@ namespace OpenWorld
     /// </summary>
     public static class NoBuildBorder
     {
-        public static bool Enabled;
+        public static bool Enabled = true;
 
         /// <summary>The border answer for one window cell, or null to keep vanilla's. <paramref name="eastEdge"/> and
         /// <paramref name="northEdge"/> are the last local column and row before the wrap edge, or -1 without one.</summary>

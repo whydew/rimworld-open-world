@@ -22,7 +22,8 @@ namespace OpenWorld
             yield return () => !Loading.Busy;
             int size = map.Size.x;
             if (!SelfTest.Check(Cylinder.On(map) && !window.Fixed && map.Size.z == size, "edgebuild: the start window is a moving torus window")) yield break;
-            SelfTest.Check(!NoBuildBorder.Enabled, "edgebuild: the setting is off in a fresh profile");
+            SelfTest.Check(NoBuildBorder.Enabled, "edgebuild: the setting is on in a fresh profile");
+            NoBuildBorder.Enabled = false;
 
             // Keep each wrap edge inside the map, so a footprint could straddle it.
             if (window.EastEdge == size - 1) { window.Recycle(1, 0); yield return () => !Loading.Busy; }
@@ -149,7 +150,7 @@ namespace OpenWorld
             map = Find.CurrentMap; window = map.GetComponent<Window>(); window.AutoMove = false; Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             RoomIntact("after relocating away and back");
 
-            // The setting is a mod setting: it round-trips through the settings file, and an older file without it reads as off.
+            // The setting is a mod setting: it round-trips through the settings file, and an older file without it reads as on.
             string settingsPath = Path.Combine(GenFilePaths.SaveDataFolderPath, "OpenWorld_edgebuild_settings.xml");
             bool ReadSetting(string xml, bool before)
             {
@@ -160,14 +161,15 @@ namespace OpenWorld
                 try { Scribe_Deep.Look(ref read, "ModSettings"); } finally { Scribe.loader.FinalizeLoading(); }
                 return NoBuildBorder.Enabled;
             }
+            NoBuildBorder.Enabled = false;
             Scribe.saver.InitSaving(settingsPath, "SettingsBlock");
             try { ModSettings written = new OpenWorldSettings(); Scribe_Deep.Look(ref written, "ModSettings"); } finally { Scribe.saver.FinalizeSaving(); }
-            string onXml = File.ReadAllText(settingsPath);
-            bool roundTrip = ReadSetting(onXml, false);
-            bool legacy = ReadSetting(System.Text.RegularExpressions.Regex.Replace(onXml, @"\s*<removeNoBuildBorder>[^<]*</removeNoBuildBorder>", ""), true);
+            string offXml = File.ReadAllText(settingsPath);
+            bool roundTrip = ReadSetting(offXml, true);
+            bool legacy = ReadSetting(System.Text.RegularExpressions.Regex.Replace(offXml, @"\s*<removeNoBuildBorder>[^<]*</removeNoBuildBorder>", ""), false);
             File.Delete(settingsPath);
-            SelfTest.Check(onXml.Contains("<removeNoBuildBorder>True</removeNoBuildBorder>") && roundTrip && !legacy,
-                $"edgebuild: the setting saves and loads (on={roundTrip}) and a settings file without it reads as off (legacy={legacy})");
+            SelfTest.Check(offXml.Contains("<removeNoBuildBorder>False</removeNoBuildBorder>") && !roundTrip && legacy,
+                $"edgebuild: a saved opt-out survives reload (enabled={roundTrip}) and a settings file without it reads as on (legacy={legacy})");
             NoBuildBorder.Enabled = true;
 
             // Save/load.
