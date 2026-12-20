@@ -24,15 +24,24 @@ namespace OpenWorld
             List<Thing> result = null;
             foreach (var parent in pockets)
             {
-                var pocket = parent.Map;
-                if (pocket == null || !Occupied(pocket)) continue;
-                var entrance = Entrance(pocket);
-                if (entrance != null ? entrance.Map != w.map : parent.sourceMap != w.map) continue;
-                // No surface entrance (a modded dimension): hold the window by one of its buildings so it cannot close.
-                var anchor = entrance ?? Fallback(w);
-                if (anchor != null) (result ??= new List<Thing>()).Add(anchor);
+                if (parent.Map == null || !Occupied(parent.Map)) continue;
+                var entrance = Entrance(parent.Map);
+                if (entrance != null && entrance.Map == w.map) (result ??= new List<Thing>()).Add(entrance);
             }
             return result ?? none;
+        }
+
+        /// <summary>
+        /// An occupied pocket map with no spawned surface entrance (a modded dimension, or an entrance in a stored chunk)
+        /// keeps its source window open where it is: its pawns return to that map.
+        /// </summary>
+        public static bool Holds(Window w)
+        {
+            var pockets = Find.World?.pocketMaps;
+            if (pockets == null || pockets.Count == 0) return false;
+            foreach (var parent in pockets)
+                if (parent.sourceMap == w.map && parent.Map != null && Occupied(parent.Map) && Entrance(parent.Map) == null) return true;
+            return false;
         }
 
         static bool Occupied(Map pocket) => pocket.mapPawns.AnyPawnBlockingMapRemoval;
@@ -50,9 +59,6 @@ namespace OpenWorld
             return obelisk is { Spawned: true } && !obelisk.Map.IsPocketMap ? obelisk : null;
         }
 
-        static Thing Fallback(Window w) => w.map.listerBuildings.allBuildingsColonist.FirstOrDefault(b => b.Spawned)
-            ?? (Thing)w.map.listerThings.AllThings.FirstOrDefault(t => t.Spawned && t.def.category == ThingCategory.Building);
-
         /// <summary>Point a pocket map at the window holding its entrance, so the right map counts as its parent.</summary>
         static void Reparent(Map pocket, Map to)
         {
@@ -63,6 +69,29 @@ namespace OpenWorld
             }
             var labyrinth = pocket.GetComponent<LabyrinthMapComponent>();
             if (labyrinth != null && labyrinth.sourceMap != null && labyrinth.sourceMap != to) labyrinth.sourceMap = to;
+        }
+
+        // A modded dimension has no portal to follow. Its pawns go back to the window they last entered from.
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Pawn, Map> leftMap = new();
+        [HarmonyPatch(typeof(Pawn), nameof(Pawn.DeSpawn))]
+        static class Patch_RememberLeftMap
+        {
+            static void Prefix(Pawn __instance)
+            {
+                var map = __instance.MapHeld;
+                if (map == null || map.IsPocketMap || __instance.Faction != Faction.OfPlayer) return;
+                leftMap.Remove(__instance); leftMap.Add(__instance, map);
+            }
+        }
+        [HarmonyPatch(typeof(Pawn), nameof(Pawn.SpawnSetup))]
+        static class Patch_EnteredPocket
+        {
+            static void Postfix(Pawn __instance, Map map, bool respawningAfterLoad)
+            {
+                if (respawningAfterLoad || !map.IsPocketMap || __instance.Faction != Faction.OfPlayer) return;
+                if (!leftMap.TryGetValue(__instance, out var from) || !Windows.IsWindow(from) || !Find.Maps.Contains(from)) return;
+                if (Entrance(map) == null) Reparent(map, from);
+            }
         }
 
         // Chunk handovers respawn the same portal on another window map.

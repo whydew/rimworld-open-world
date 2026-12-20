@@ -523,7 +523,7 @@ namespace OpenWorld
         static IEnumerable<bool> CloseSteps(Window w)
         {
             if (!Live(w)) yield break;
-            if (Anchors(w).Count > 0)
+            if (!Empty(w))
             {
                 foreach (var step in FillSlotsBatchSteps(w, Addresses(w).Where(c => w.Pending.Contains(w.SlotIndex(c.x, c.z))).ToList())) yield return step;
                 w.Building = false; yield break;
@@ -660,7 +660,7 @@ namespace OpenWorld
             if (viewed) { Current.Game.CurrentMap = to.map; if (pawns.Count > 0) CameraJumper.TryJump(pawns[0].pawn, CameraJumper.MovementMode.Cut); }
             FollowInto(to, followed);
             yield return true;
-            if (Anchors(from).Count == 0) foreach (var step in CloseSteps(from)) yield return step;
+            if (Empty(from)) foreach (var step in CloseSteps(from)) yield return step;
             else PerformanceUi.ExtraWindow();
         }
         static IEnumerable<bool> ArrivalSteps(Window w, IntVec3 arrivalChunk, int count, Action<List<IntVec3>> found)

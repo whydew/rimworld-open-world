@@ -34,7 +34,9 @@ namespace OpenWorld
                 foreach (var p in pawns.ToList())
                 {
                     p.jobs.StopAll(); p.DeSpawn();
-                    GenSpawn.Spawn(p, CellFinder.StandableCellNear(near, to, 6), to);
+                    var cell = CellFinder.StandableCellNear(near, to, 6);
+                    if (!cell.IsValid) cell = to.AllCells.First(c => c.Standable(to));
+                    GenSpawn.Spawn(p, cell, to);
                 }
             }
             Move(colonists, pocket, exit.Position);
@@ -77,6 +79,35 @@ namespace OpenWorld
             yield return WindowTicks(300);
             SelfTest.Check(portal.Spawned && pocket.PocketMapParent.sourceMap == portal.Map && exit.GetOtherMap() == portal.Map,
                 $"pocket: entrance reloaded on map {portal.MapHeld?.uniqueID}; pocket source follows it");
+
+            // A dimension with no surface entrance (vanilla metal hell stands in for modded ones; the labyrinth deep-saves
+            // its rooms twice and logs duplicate-ID errors on load in vanilla too).
+            // It was made elsewhere; entering from a window makes that window its source, and that window stays open.
+            w = portal.Map.GetComponent<Window>();
+            colonists = w.map.mapPawns.FreeColonistsSpawned.ToList();
+            var dimension = PocketMapUtility.GeneratePocketMap(new IntVec3(50, 1, 50), MapGeneratorDefOf.MetalHell, null, pocket);
+            int owned = Windows.Addresses(w).Count(c => w.Owns(c.x, c.z));
+            Move(colonists, dimension, dimension.Center);
+            SelfTest.Check(dimension.PocketMapParent.sourceMap == w.map, "pocket: entering a dimension from a window makes it the source");
+            yield return WindowTicks(600);
+            SelfTest.Check(Windows.All.Contains(w) && Windows.Addresses(w).Count(c => w.Owns(c.x, c.z)) == owned && colonists.All(p => !p.Dead && p.Map == dimension),
+                $"pocket: window held by the dimension keeps its {owned} chunks; colonists alive below");
+
+            game = Current.Game;
+            GameDataSaveLoader.SaveGame("OpenWorld_pocket_selftest");
+            GameDataSaveLoader.LoadGame("OpenWorld_pocket_selftest");
+            yield return () => Current.Game != game && Current.ProgramState == ProgramState.Playing && Find.CurrentMap != null;
+            yield return Frames(30);
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            dimension = Find.World.pocketMaps.Select(p => p.Map).First(m => m.mapPawns.FreeColonistsSpawnedCount > 0);
+            colonists = dimension.mapPawns.FreeColonistsSpawned.ToList();
+            w = dimension.PocketMapParent.sourceMap?.GetComponent<Window>();
+            yield return WindowTicks(600);
+            if (!SelfTest.Check(w != null && Windows.All.Contains(w) && Windows.Addresses(w).Count(c => w.Owns(c.x, c.z)) == owned,
+                "pocket: after save/load the held window is still open with its chunks")) yield break;
+            Move(colonists, w.map, w.SlotRect(w.Center.x, w.Center.z).CenterCell);
+            yield return WindowTicks(300);
+            SelfTest.Check(colonists.All(p => p.Map == w.map) && Windows.All.Contains(w), "pocket: group back from the dimension at its window");
         }
     }
 }
