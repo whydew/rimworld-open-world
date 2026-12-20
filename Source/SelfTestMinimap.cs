@@ -178,6 +178,8 @@ namespace OpenWorld
             MinimapSettings.Style(MarkerKind.Prisoner).Color = new UnityEngine.Color(.1f, .2f, .9f);
             MinimapSettings.Palette[(int)PaletteSlot.Water] = new UnityEngine.Color(.9f, .1f, .1f);
             SaveMinimapSettings(file);
+            // Settings files from 0.2.x still carry the removed "Real plant colour" option; they must load cleanly.
+            File.WriteAllText(file, File.ReadAllText(file).Replace("</MinimapSelfTest>", "  <minimapRealPlants>True</minimapRealPlants>\n</MinimapSelfTest>"));
             MinimapSettings.Reset();
             LoadMinimapSettings(file);
             var prisonerStyle = MinimapSettings.Style(MarkerKind.Prisoner);
@@ -195,16 +197,6 @@ namespace OpenWorld
             foreach (var wait in Screenshot("ui_minimap_settings_dialog", center, 40)) yield return wait;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
             dialog.Close(false);
-
-            // Real colours: terrain and plant textures are averaged on the GPU a few at a time.
-            MinimapSettings.RealPlants = true;
-            MinimapImage.Build(w);
-            yield return Frames(30);
-            var someTerrain = group[0].Position.GetTerrain(w.map);
-            var somePlant = w.map.listerThings.ThingsInGroup(ThingRequestGroup.Plant).First(p => !p.Position.Fogged(w.map)).def;
-            SelfTest.Check(MinimapImage.HasRealColour(someTerrain) && MinimapImage.HasRealColour(somePlant),
-                $"ui: real colours averaged for {someTerrain.defName} and {somePlant.defName}");
-            MinimapSettings.RealPlants = false;
 
             foreach (var t in fixtures) if (!t.Destroyed) t.Destroy();
             LoadMinimapSettings(saved);

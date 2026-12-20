@@ -206,7 +206,6 @@ namespace OpenWorld
             DriveWalk();
         }
         public override void MapComponentOnGUI() => Minimap.OnGUI(this);
-        public override void MapComponentUpdate() => MinimapImage.Update();
         public int ClimateWanted = -1;
         internal static (int dx, int dz, int width, bool wide, bool tall, int offX, int offZ) ComputeRecenter(
             IReadOnlyList<IntVec3> cells, IntVec3 center, int liveSlots, int circumference)
