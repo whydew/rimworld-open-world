@@ -110,29 +110,29 @@ namespace OpenWorld
                         timer.Restart();
                     }
                 }
-                w.SetOwned(c.x, c.z, true); w.Pending.Remove(slot);
+                w.SetOwned(c.x, c.z, true);
                 if (snapshot != null) w.SetSlotRestoredClean(c.x, c.z, !CatchUp.LastChangedVisuals);
                 else w.SetSlotVersionDirty(c.x, c.z);
-                if (settlement) w.Pending.Add(slot);
+                if (!settlement) w.Pending.Remove(slot);
                 timer.Restart(); w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                 if (info != null) info.RegionsMs += timer.Elapsed.TotalMilliseconds;
                 yield return "regions";
+                // BaseGen spawns defenders before its last symbol. Don't let them
+                // request paths while Cylinder still blocks this pending slot.
+                if (settlement)
+                {
+                    using var generation = Settlements.Steps(w.map, c.x, c.z, rect).GetEnumerator();
+                    while (Live(w))
+                    {
+                        timer.Restart(); if (!generation.MoveNext()) break;
+                        if (info != null) info.GenerateMs += timer.Elapsed.TotalMilliseconds;
+                        yield return "settlement";
+                    }
+                    if (!Live(w)) yield break;
+                    w.Pending.Remove(slot);
+                }
             }
             finally { w.Transferring = transferring; }
-            if (!settlement)
-            {
-                foreach (var step in RevealSlot(w, c, info)) yield return "fog";
-                yield break;
-            }
-            using (var generation = Settlements.Steps(w.map, c.x, c.z, rect).GetEnumerator())
-                while (Live(w))
-                {
-                    timer.Restart(); if (!generation.MoveNext()) break;
-                    if (info != null) info.GenerateMs += timer.Elapsed.TotalMilliseconds;
-                    yield return "settlement";
-                }
-            if (!Live(w)) yield break;
-            w.Pending.Remove(slot);
             foreach (var step in RevealSlot(w, c, info)) yield return "fog";
         }
         static IEnumerable<bool> RevealSlot(Window w, IntVec3 c, Window.RecycleInfo info)
@@ -198,12 +198,24 @@ namespace OpenWorld
                             if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
                     }
                     w.SetOwned(c.x, c.z, true);
-                    w.Pending.Remove(slot);
                     if (snapshot != null) w.SetSlotRestoredClean(c.x, c.z, !CatchUp.LastChangedVisuals);
                     else w.SetSlotVersionDirty(c.x, c.z);
-                    if (settlement) { w.Pending.Add(slot); settlements.Add((c, slot, rect)); }
-                    else revealed.Add(c);
+                    if (settlement) settlements.Add((c, slot, rect));
+                    else { w.Pending.Remove(slot); revealed.Add(c); }
                     if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                }
+                if (!Live(w)) yield break;
+                w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+                yield return true;
+
+                foreach (var (c, slot, rect) in settlements)
+                {
+                    using (var gen = Settlements.Steps(w.map, c.x, c.z, rect).GetEnumerator())
+                        while (Live(w) && gen.MoveNext())
+                            if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                    if (!Live(w)) yield break;
+                    w.Pending.Remove(slot);
+                    revealed.Add(c);
                 }
             }
             finally
@@ -211,18 +223,6 @@ namespace OpenWorld
                 w.Transferring = oldTransfer;
             }
             if (!Live(w)) yield break;
-            w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
-            yield return true;
-
-            foreach (var (c, slot, rect) in settlements)
-            {
-                using (var gen = Settlements.Steps(w.map, c.x, c.z, rect).GetEnumerator())
-                    while (Live(w) && gen.MoveNext())
-                        if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
-                if (!Live(w)) yield break;
-                w.Pending.Remove(slot);
-                revealed.Add(c);
-            }
             if (revealed.Count > 0)
                 foreach (var step in Handover.RevealSteps(w, revealed)) yield return step;
         }

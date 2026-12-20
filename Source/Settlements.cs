@@ -86,6 +86,9 @@ namespace OpenWorld
             map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); map.powerNetManager.UpdatePowerNetsAndConnections_First();
             Defend(map, new IntVec3(x, 0, z));
             var defenders = map.mapPawns.SpawnedPawnsInFaction(faction).Where(p => p.RaceProps.Humanlike && chunk.Contains(p.Position)).ToList();
+            if (SelfTest.Enabled && map.GetComponent<Window>() is Window w && w.Pending.Contains(w.SlotIndex(x, z)))
+                SelfTest.Check(WindowCreation.Suspended(map),
+                    $"settlement: {defenders.Count} defenders cannot tick while chunk ({x},{z}) is pending");
             destination.DefenderIds = defenders.Select(p => p.thingIDNumber).ToList();
             destination.TraderId = defenders.FirstOrDefault(p => !p.Downed)?.thingIDNumber ?? -1;
             double finishMs = finish.Elapsed.TotalMilliseconds; total += finishMs; worst = Math.Max(worst, finishMs); count++;
