@@ -734,6 +734,20 @@ namespace OpenWorld
                     int index = s.IndexOfCell(entry.cell);
                     if (index >= 0) s.TerrainTimers.Add(new CellMembership { Id = Math.Max(0, entry.tick - s.UnloadTick), Cells = new List<int> { index } });
                 }
+            if (ModsConfig.OdysseyActive)
+                foreach (var thing in map.thingGrid.ThingsListAtFast(map.Center))
+                    if (thing is TorrentialRainFlood rain && rainCells(rain).Count > 0)
+                    {
+                        var wet = rainCells(rain);
+                        int first = wet.Values.Min();
+                        foreach (var pair in wet)
+                        {
+                            int index = s.IndexOfCell(pair.Key);
+                            if (index >= 0 && map.terrainGrid.TempTerrainAt(pair.Key) != null &&
+                                !s.TerrainTimers.Any(timer => timer.Cells[0] == index))
+                                s.TerrainTimers.Add(new CellMembership { Id = 2000 + pair.Value - first, Cells = new List<int> { index } });
+                        }
+                    }
             sample?.End("snapshotCapture");
             return s;
         }
@@ -1374,11 +1388,18 @@ namespace OpenWorld
         static readonly AccessTools.FieldRef<Flood, HashSet<IntVec3>[]> floodSources =
             AccessTools.FieldRefAccess<Flood, HashSet<IntVec3>[]>("openCellWeights");
 
+        static readonly AccessTools.FieldRef<TorrentialRainFlood, Dictionary<IntVec3, int>> rainCells =
+            AccessTools.FieldRefAccess<TorrentialRainFlood, Dictionary<IntVec3, int>>("floodedCells");
+
         static void RemoveFloodSources(Map map, HashSet<IntVec3> cells)
         {
             foreach (var thing in map.thingGrid.ThingsListAtFast(map.Center))
                 if (thing is Flood flood)
+                {
                     foreach (var sources in floodSources(flood)) sources.RemoveWhere(cells.Contains);
+                    if (flood is TorrentialRainFlood rain)
+                        foreach (var cell in cells) rainCells(rain).Remove(cell);
+                }
         }
 
         static void RemovePendingTerrain(Map map, HashSet<IntVec3> cells)
