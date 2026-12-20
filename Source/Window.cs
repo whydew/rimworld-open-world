@@ -872,6 +872,8 @@ namespace OpenWorld
                 "New small groups that split off simulate only the central 5 or 6 chunks across. Existing windows keep their loaded area.");
             listing.CheckboxLabeled("Show live chunk diagnostics", ref PerformanceUi.ShowDiagnostics,
                 "Show active windows, loaded chunks and stored chunk snapshots while viewing an Open World map.");
+            listing.CheckboxLabeled("Build up to map borders", ref NoBuildBorder.Enabled,
+                "Remove vanilla's no-build and no-zone strips along the map edge, which lie inside the walkable world. Buildings still can't span the far edge of the loaded area.");
             listing.Gap();
             listing.CheckboxLabeled("Enable fast travel", ref FastTravel.Enabled, "Opt-in: allow instant fast travel between discovered destinations on the world map.");
             listing.Gap();
@@ -903,6 +905,7 @@ namespace OpenWorld
             Scribe_Values.Look(ref PerformanceUi.ShowDiagnostics, "showChunkDiagnostics", false);
             Window.SettingSlots = Math.Clamp(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots);
             Scribe_Values.Look(ref FastTravel.Enabled, "fastTravel", false);
+            Scribe_Values.Look(ref NoBuildBorder.Enabled, "removeNoBuildBorder", true);
             Scribe_Values.Look(ref AwayEvents.Enabled, "awayRaids", true);
             Scribe_Values.Look(ref AwayEvents.ChancePerDay, "raidChancePerDay", .04f);
             Scribe_Values.Look(ref AwayEvents.BuildingHitChance, "buildingHitChance", .5f);

@@ -168,6 +168,7 @@ namespace OpenWorld
                     "year" => SelfTestScripts.Soak(24),
                     "splitcheck" => SelfTestScripts.Soak(1, splitOnly: true),
                     "lap" => SelfTestScripts.Lap(),
+                    "edgebuild" => SelfTestScripts.EdgeBuild(),
                     _ => SelfTestScripts.Unknown(),
                 }).GetEnumerator();
             }
