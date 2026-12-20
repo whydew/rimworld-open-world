@@ -24,6 +24,7 @@ namespace OpenWorld
         readonly List<int> membership = new();
         readonly List<string> counts = new() { "", "" };
         readonly StringBuilder names = new();
+        readonly HashSet<ChunkSnapshot> newlyStored = new();
         float nextColonists, nextBase;
         int hovered = -1;
         string hoveredNames;
@@ -31,14 +32,31 @@ namespace OpenWorld
         internal bool ShowBaseForTest;
         internal WorldBase Base { get; private set; }
         internal IReadOnlyList<Colonist> Colonists => colonists;
-        internal static WorldMapUi Current => Verse.Current.Game.GetComponent<WorldMapUi>();
+        internal static WorldMapUi Current => Verse.Current.Game?.GetComponent<WorldMapUi>();
         public WorldMapUi(Game game) { }
 
         public override void GameComponentUpdate()
         {
+            if (newlyStored.Count > 0 && !Loading.Busy && Verse.Current.ProgramState == ProgramState.Playing && !LongEventHandler.AnyEventNowOrWaiting)
+            {
+                var windows = Windows.All;
+                if (!windows.Any(w => w.Transferring || w.Building))
+                {
+                    var home = WorldBase.FindBase(windows, new List<Colonist>(), newlyStored);
+                    newlyStored.Clear();
+                    nextBase = nextColonists = 0;
+                    if (home?.State == WorldBase.SimulationState.Stored && home.NewlyStored)
+                        Messages.Message(WorldBase.StoredWarning, MessageTypeDefOf.CautionInput);
+                }
+            }
             if (!active || WorldRendererUtility.WorldSelected) return;
             active = false;
             colonists.Clear(); Base = null; nextColonists = nextBase = 0;
+        }
+
+        internal void RecordStored(ChunkSnapshot snapshot)
+        {
+            if (WorldBase.BuildingCount(snapshot) > 0) newlyStored.Add(snapshot);
         }
 
         internal void Refresh(bool force = false)
@@ -46,8 +64,7 @@ namespace OpenWorld
             float now = Time.realtimeSinceStartup;
             if (!force && now < nextColonists) return;
             nextColonists = now + .5f;
-            var windows = Windows.All;
-            windows.RemoveAll(w => w.Building || w.Transferring);
+            var windows = Windows.All.Where(w => !w.Building && !w.Transferring).ToList();
             colonists.Clear(); hovered = -1;
             foreach (var w in windows)
                 foreach (var p in w.map.mapPawns.SpawnedPawnsInFaction(Faction.OfPlayer))
@@ -126,16 +143,26 @@ namespace OpenWorld
             if (home.width > 0)
             {
                 Widgets.DrawWindowBackground(home);
+                GUI.color = Base.State switch
+                {
+                    WorldBase.SimulationState.Stored => new Color(.95f, .70f, .39f),
+                    WorldBase.SimulationState.Loader => new Color(.47f, .83f, 1f),
+                    _ => new Color(.71f, .92f, .52f)
+                };
                 GUI.DrawTexture(home.ContractedBy(3), TexButton.AutoHomeArea);
+                GUI.color = color;
                 if (ShowBaseForTest || (hover && home.Contains(mouse)))
                 {
-                    const int width = 262, height = 118;
+                    const int width = 284;
+                    Text.Font = GameFont.Small;
+                    float height = 124 + Text.CalcHeight(Base.SimulationDetails, width - 18);
                     var panel = new Rect(Mathf.Clamp(home.xMax + 8, 8, UI.screenWidth - width - 8),
                         Mathf.Clamp(home.y, 8, UI.screenHeight - height - 8), width, height);
                     Widgets.DrawWindowBackground(panel);
                     Text.Font = GameFont.Small; Text.Anchor = TextAnchor.UpperLeft;
-                    Widgets.Label(new Rect(panel.x + 9, panel.y + 6, panel.width - 18, 26), "Player base");
-                    Widgets.Label(new Rect(panel.x + 9, panel.y + 31, panel.width - 18, 82), Base.Details);
+                    Widgets.Label(new Rect(panel.x + 9, panel.y + 6, panel.width - 18, 26), $"Player base ({Base.StatusLabel})");
+                    Widgets.Label(new Rect(panel.x + 9, panel.y + 31, panel.width - 18, 84), Base.Details);
+                    Widgets.Label(new Rect(panel.x + 9, panel.y + 116, panel.width - 18, height - 120), Base.SimulationDetails);
                     Text.Font = font; Text.Anchor = anchor;
                     return;
                 }

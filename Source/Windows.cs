@@ -19,9 +19,7 @@ namespace OpenWorld
             foreach (var step in RevealSteps(w, chunks)) { }
         }
         public static IEnumerable<bool> RevealSteps(Window w, IEnumerable<IntVec3> chunks)
-            => FogReveal.Steps(w.map, chunks.SelectMany(a => w.SlotRect(a.x, a.z).EdgeCells)
-                .Where(c => c.Walkable(w.map) && c.GetEdifice(w.map) == null &&
-                    GenAdj.CardinalDirections.Select(d => Cylinder.On(w.map) ? Cylinder.Wrap(c + d) : c + d).Any(n => n.InBounds(w.map) && !w.map.fogGrid.IsFogged(n) && n.Walkable(w.map))));
+            => FogReveal.Steps(w.map, FogReveal.BoundaryRoots(w.map, chunks.SelectMany(a => w.SlotRect(a.x, a.z).EdgeCells)));
         public static void Enqueue(Window from, Window to, List<IntVec3> chunks)
             => Loading.Enqueue("handover", from, Steps(from, to, chunks));
         static IEnumerable<bool> Steps(Window from, Window to, List<IntVec3> chunks)

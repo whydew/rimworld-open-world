@@ -49,7 +49,7 @@ namespace OpenWorld
             string State(List<Thing> things) => string.Join(";", things.Select(t => $"{t.Destroyed}:{t.HitPoints}:{t.stackCount}"));
             string controlBefore = State(control);
             int steelBefore = outpost.Where(t => t.def == ThingDefOf.Steel).Sum(t => t.stackCount);
-            int LetterCount() => Find.LetterStack.LettersListForReading.Count(l => l.Label.ToString() == "Raided while away");
+            int LetterCount() => Find.LetterStack.LettersListForReading.Count(l => l.Label.ToString() == "Return report");
             AwayEvents.Pending.Clear(); AwayEvents.Last = null;
             int lettersBefore = LetterCount();
             var timer = Stopwatch.StartNew();
@@ -78,10 +78,9 @@ namespace OpenWorld
                     if (!SelfTest.Check(window.Recycle(-1, 0) != null, "away: forced west recycle")) yield break;
                     yield return () => !Loading.Busy;
                 }
-                SelfTest.Check(AwayEvents.Pending.Count == 1 && AwayEvents.Pending[0].X == canonicalX && AwayEvents.Pending[0].Z == z,
-                    "away: exactly one report for the outpost, none for the control");
                 var report = AwayEvents.Last;
-                if (!SelfTest.Check(report != null, "away: raid report available")) yield break;
+                if (!SelfTest.Check(report != null && report.X == canonicalX && report.Z == z,
+                    "away: raid report for the outpost, none for the control")) yield break;
                 SelfTest.Check(report.Days == 30 && outpost.OfType<Building>().Count(t => t.Destroyed) == report.BuildingsDestroyed
                     && outpost.OfType<Building>().Count(t => !t.Destroyed && t.HitPoints < t.MaxHitPoints) == report.BuildingsDamaged
                     && report.BuildingsDamaged + report.BuildingsDestroyed > 0, "away: building damage matches report");
@@ -92,8 +91,16 @@ namespace OpenWorld
                 map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                 SelfTest.Check(rect.Cells.Where(c => c.Walkable(map)).All(c => map.regionGrid.GetValidRegionAt(c) != null), "away: restored walkable cells have valid regions");
                 SelfTest.Check(Reach(map, rect.CenterCell, rect.CenterCell + new IntVec3(6, 0, 0)) && !map.fogGrid.IsFogged(rect.CenterCell), "away: restored path and fog consistent");
+                yield return Frames(2);
+                SelfTest.Check(LetterCount() == lettersBefore + 1 && AwayEvents.Pending.Count == 0, "away: return letter arrives while paused");
+                AwayEvents.Pending.Add(report);
+                AwayEvents.Resolve(map, controlSnapshot, elapsed, 2, 3, 4);
                 AwayEvents.Flush(); AwayEvents.Flush();
-                SelfTest.Check(LetterCount() == lettersBefore + 1 && AwayEvents.Pending.Count == 0, "away: flush sends exactly one letter");
+                SelfTest.Check(LetterCount() == lettersBefore + 2 && AwayEvents.Pending.Count == 0
+                    && Find.LetterStack.LettersListForReading.OfType<ChoiceLetter>().Any(l => l.Label.ToString() == "Return report"
+                        && l.Text.ToString().Contains("Raids: 1") && l.Text.ToString().Contains("Things deteriorated: 2")
+                        && l.Text.ToString().Contains("Colony animals lost: 3") && l.Text.ToString().Contains("Food units spoiled: 4")),
+                    "away: one return letter aggregates raid and catch-up losses across chunks");
 
                 string first = State(outpost);
                 var replay = Fixture(rect, true);

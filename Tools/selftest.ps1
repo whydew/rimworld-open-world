@@ -9,10 +9,11 @@
 #        expedition (visible 100% planet, 20 miners and three traveling pairs, see docs/expedition-benchmark.md;
 #                    -Hidden runs it without a window, for GC and memory checks only),
 #        autosave (replay an Open World save with -FixtureSave <path.rws> in isolated data),
-#        soak (hidden 1.0 gate: one quadrum with the storyteller on, in six cycles of walk, split/merge, raid, play and save/load;
-#              about 1 h, timeout 4 h),
+#        commitment (two single-slot autosaves, anchored ship casket and stored Royalty shuttle),
 #        legacysave (generate and reload an Open World save without a format marker),
 #        vanillasave (load a colony saved without Open World, -FixtureSave <path.rws>: "needs a new game" message, file unchanged),
+#        soak (hidden 1.0 gate: one quadrum with the storyteller on, in six cycles of walk, split/merge, raid, play and save/load;
+#              about 1 h, timeout 4 h),
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
 #        handoverdefeat (split, merge and relocate the last colonist, then verify game over after death),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
@@ -28,6 +29,7 @@
 #        away (stored outpost raids, reports, controls and deterministic outcomes),
 #        droppods (real non-quick start: colonists fall in pods; the start window must stay open),
 #        gravship (Odyssey "The Gravship" start stays at the orbital relay; landings from orbit and from a window enter the open world),
+#        endgame (construct a ship, fire scheduled reactor startup raids and launch to victory credits),
 #        flood (Odyssey torrential-rain flood: void centre slot, no spread into void, stays on its map across unloads),
 #        recycle (12 forced recycles, timing through clean meshes and replaying mesh work on fresh strips),
 #        stream (walk east at ultrafast, checking six strips against the original two-chunk trigger),

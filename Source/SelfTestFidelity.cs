@@ -93,7 +93,11 @@ namespace OpenWorld
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused; w = Windows.All.Single(); w.AutoMove = false; group = w.Group.Where(p => p.IsColonistPlayerControlled).ToList();
             SelfTest.Check(ChunkStore.Current.BuiltLandmarks.Contains(landmarkTile), "fidelity: built landmark survives save/load");
             SelfTest.Check(Find.Maps.Where(m => m.GetComponent<Window>().Initialized).All(m => parentTiles.TryGetValue(m.uniqueID, out int tile) && tile == m.Tile.tileId), "fidelity: parent tiles survive save/load");
-            SelfTest.Check(loadedHashes.SequenceEqual(LoadedHashes(w.map)) && storedHashes.SequenceEqual(StoreHashes()), "fidelity: loaded and stored contents survive save/load");
+            var reloadedHashes = LoadedHashes(w.map);
+            var differingChunks = Windows.Addresses(w).Zip(loadedHashes.Zip(reloadedHashes), (chunk, hashes) => (chunk, hashes))
+                .Where(pair => pair.hashes.First != pair.hashes.Second).Select(pair => pair.chunk).ToList();
+            SelfTest.Check(loadedHashes.SequenceEqual(reloadedHashes), $"fidelity: loaded contents survive save/load (changed chunks: {string.Join(", ", differingChunks.Take(10))})");
+            SelfTest.Check(storedHashes.SequenceEqual(StoreHashes()), "fidelity: stored contents survive save/load");
             foreach (var a in Windows.All) FidelityClimate(a, "loaded"); TravelInvariant("loaded", "fidelity");
             Windows.Relocate(w, landmarkChunk + new IntVec3(30, 0, 0)); yield return () => !Loading.Busy;
             w = group[0].Map.GetComponent<Window>(); w.AutoMove = false;

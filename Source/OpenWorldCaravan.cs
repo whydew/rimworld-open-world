@@ -18,7 +18,8 @@ namespace OpenWorld
         VisitSettlement,
         Trade,
         OfferGifts,
-        AttackSettlement
+        AttackSettlement,
+        ReturnHome
     }
 
     [StaticConstructorOnStartup]
@@ -30,14 +31,37 @@ namespace OpenWorld
         public IntVec3 TargetCell = IntVec3.Invalid;
         public CaravanArrivalKind ArrivalKind = CaravanArrivalKind.None;
         public Settlement TargetSettlement;
-        public bool Paused;
-        public bool EventPaused;
+        bool paused;
+        string pauseReason;
+        public bool Paused
+        {
+            get => paused;
+            set
+            {
+                paused = value;
+                pauseReason = null;
+            }
+        }
+        bool eventPaused;
+        public bool EventPaused
+        {
+            get => eventPaused;
+            set
+            {
+                eventPaused = value;
+                if (value) StopMemberMarchJobs();
+            }
+        }
         public bool IgnoreNightRest;
         public List<PlanetTile> RouteTiles = new List<PlanetTile>();
         public int RouteIndex;
         public StoryState storyState;
 
-        public string WaitReason { get; private set; }
+        string travelWait;
+        public string WaitReason => !HasOrder ? null
+            : EventPaused ? "Encounter in progress"
+            : Paused ? pauseReason ?? "Paused"
+            : travelWait;
 
         int lastAdvanceDist = int.MaxValue;
         int stallTicks;
@@ -240,11 +264,29 @@ namespace OpenWorld
             ArrivalKind = kind;
             TargetSettlement = settlement;
             Paused = false;
-            WaitReason = null;
+            travelWait = null;
             lastAdvanceDist = int.MaxValue;
             stallTicks = 0;
             orderTicks = 0; orderStartCells = -1;
             RebuildRoute();
+        }
+
+        void OrderHome()
+        {
+            var ui = WorldMapUi.Current;
+            ui.Refresh(true);
+            var home = ui.Base?.Target() ?? Destinations.Current.Entries.FirstOrDefault(d => d.Landing);
+            if (home == null)
+            {
+                Messages.Message("No player base or landing site to return to.", MessageTypeDefOf.RejectInput, false);
+                return;
+            }
+
+            var chunk = home.Arrival;
+            var grid = GlobalGrid.Current;
+            var tile = new PlanetTile(grid.TileAtChunk(chunk.x, chunk.z), Find.WorldGrid.Surface);
+            StopMemberMarchJobs();
+            OrderToCell(tile, chunk * GlobalGrid.ChunkSize + new IntVec3(25, 0, 25), CaravanArrivalKind.ReturnHome, null);
         }
 
         internal static IntVec3 ClampToWalkablePolar(IntVec3 globalCell, int circCells, int southPoleRow, int northPoleRow)
@@ -268,7 +310,7 @@ namespace OpenWorld
             TargetSettlement = null;
             RouteTiles.Clear();
             RouteIndex = 0;
-            WaitReason = null;
+            travelWait = null;
             lastAdvanceDist = int.MaxValue;
             stallTicks = 0;
             orderTicks = 0; orderStartCells = -1;
@@ -319,6 +361,40 @@ namespace OpenWorld
             var route = Enumerable.Range(0, path.NodesLeftCount).Select(i => path.Peek(i)).ToList();
             float stop = ArriveStopCells(Find.WorldObjects.SettlementAt(tile) != null);
             return "about " + EstimateTicks(Mathf.Max(1f, RouteCells(Here, route, CellOfTile(tile)) - stop)).ToStringTicksToPeriod();
+        }
+
+        // Count food the people can eat, including supplies carried by pack animals.
+        // Split shared stacks in proportion to consumption so they are only counted once.
+        internal float? CarriedFoodDays()
+        {
+            var eaters = Members.Where(p => p != null && !p.Dead && !p.Destroyed && p.RaceProps.Humanlike && p.needs?.food != null)
+                .Select(p => (Pawn: p, PerDay: p.needs.food.FoodFallPerTickAssumingCategory(HungerCategory.Fed) * GenDate.TicksPerDay))
+                .Where(e => e.PerDay > 0f).ToList();
+            if (eaters.Count == 0) return null;
+
+            var days = new float[eaters.Count];
+            var nutrition = new float[eaters.Count];
+            foreach (var member in Members)
+            {
+                if (member == null || member.Dead || member.Destroyed || member.inventory == null) continue;
+                foreach (var food in member.inventory.innerContainer)
+                {
+                    if (!food.def.IsNutritionGivingIngestible) continue;
+                    float demand = 0f;
+                    for (int i = 0; i < eaters.Count; i++)
+                    {
+                        var pawn = eaters[i].Pawn;
+                        nutrition[i] = FoodUtility.WillEat(pawn, food)
+                            ? Mathf.Min(FoodUtility.NutritionForEater(pawn, food), pawn.needs.food.NutritionBetweenHungryAndFed)
+                            : 0f;
+                        if (nutrition[i] > 0f) demand += eaters[i].PerDay / nutrition[i];
+                    }
+                    if (demand == 0f) continue;
+                    for (int i = 0; i < eaters.Count; i++)
+                        if (nutrition[i] > 0f) days[i] += food.stackCount / demand;
+                }
+            }
+            return days.Min();
         }
 
         void RebuildRoute()
@@ -397,11 +473,19 @@ namespace OpenWorld
             if (!Destroyed) Destroy();
         }
 
-        void StopMemberMarchJobs()
+        void StopMemberMarchJobs(Pawn except = null)
         {
             foreach (var p in Members)
-                if (p != null && p.Spawned && !p.Dead && p.CurJobDef == JobDefOf.Goto && !p.Drafted)
+                if (p != except && p != null && p.Spawned && !p.Dead && p.CurJobDef == JobDefOf.Goto && !p.Drafted)
                     p.jobs?.EndCurrentJob(JobCondition.InterruptForced);
+        }
+
+        internal void PauseMarch(string reason, Pawn manualOrderPawn = null)
+        {
+            paused = true;
+            pauseReason = reason;
+            travelWait = null;
+            StopMemberMarchJobs(manualOrderPawn);
         }
 
         protected override void TickInterval(int delta)
@@ -415,7 +499,11 @@ namespace OpenWorld
             }
 
             var w = LiveWindow;
-            if (w == null || w.Building || w.Transferring || Loading.ForWindow(w)) return;
+            if (w == null || w.Building || w.Transferring || Loading.ForWindow(w))
+            {
+                travelWait = w == null ? "Waiting for caravan members to return to the map" : "Waiting for terrain to load";
+                return;
+            }
 
             if (TryGetGlobalCenter(out float gx, out float gz))
             {
@@ -436,46 +524,40 @@ namespace OpenWorld
                  ArrivalKind == CaravanArrivalKind.VisitSettlement || ArrivalKind == CaravanArrivalKind.AttackSettlement))
             {
                 Messages.Message("MessageCaravanArrivalActionNoLongerValid".Translate(Label).CapitalizeFirst(), this, MessageTypeDefOf.NegativeEvent);
+                StopMemberMarchJobs();
                 ClearOrder();
                 return;
             }
 
-            if (Paused || EventPaused)
-            {
-                WaitReason = EventPaused ? "Encounter" : "Paused";
-                return;
-            }
-            if (orderStartCells < 0) orderStartCells = RemainingCells;
-            orderTicks += delta;
+            if (Paused || EventPaused) return;
 
             if (Members.Any(p => p.Spawned && p.Drafted))
             {
-                Paused = true;
-                WaitReason = "Drafted";
+                PauseMarch("Member drafted");
                 return;
             }
 
             if (HasActiveThreat())
             {
-                Paused = true;
-                WaitReason = "Hostiles nearby";
-                StopMemberMarchJobs();
+                PauseMarch("Hostiles nearby");
                 Messages.Message($"{LabelCap} paused: hostiles nearby.", this, MessageTypeDefOf.ThreatSmall, false);
                 return;
             }
 
             if (Members.Any(p => p.Spawned && p.Downed))
             {
-                WaitReason = "Member downed";
+                WaitFor("Member downed");
                 return;
             }
 
             if (Members.Any(p => p.Spawned && p.InMentalState))
             {
-                WaitReason = "Mental break";
+                WaitFor("Member having a mental break");
                 return;
             }
 
+            if (orderStartCells < 0) orderStartCells = RemainingCells;
+            orderTicks += delta;
             var leadGlobal = LeadGlobalCell(w);
             int distToGoal = GlobalDistance(leadGlobal, TargetCell);
 
@@ -488,18 +570,25 @@ namespace OpenWorld
 
             if (!IgnoreNightRest && distToGoal > 50 && Members.Any(p => p.needs?.rest != null) && CaravanNightRestUtility.RestingNowAt(Tile))
             {
-                WaitReason = "Resting for the night";
+                WaitFor("Resting for the night");
                 return;
             }
 
-            if (WaitForNeeds(w))
+            var needs = WaitForNeeds(w);
+            if (needs != null)
             {
-                WaitReason = "Eating / resting";
+                WaitFor(needs);
                 return;
             }
 
-            WaitReason = null;
+            travelWait = null;
             StepMarch(w, leadGlobal, distToGoal);
+        }
+
+        void WaitFor(string reason)
+        {
+            travelWait = reason;
+            StopMemberMarchJobs();
         }
 
         static int GlobalDistance(IntVec3 a, IntVec3 b)
@@ -528,6 +617,7 @@ namespace OpenWorld
         {
             var settlement = TargetSettlement;
             var kind = ArrivalKind;
+            var destination = DestinationLabel;
             StopMemberMarchJobs();
             ClearOrder();
 
@@ -542,6 +632,7 @@ namespace OpenWorld
                         var negotiator = FindNegotiator(settlement);
                         if (negotiator != null && settlement.CanTradeNow)
                         {
+                            Messages.Message($"{LabelCap} arrived at {destination}.", negotiator, MessageTypeDefOf.TaskCompletion);
                             ExpeditionMetrics.Active?.Mark("tradeArrival");
                             // Selecting the world object opens the planet renderer behind the trade dialog.
                             CameraJumper.TryJumpAndSelect(negotiator);
@@ -571,18 +662,20 @@ namespace OpenWorld
                 }
             }
 
-            if (w.Group.Any(p => !Members.Contains(p)))
+            var leader = Members.FirstOrDefault(p => p.Spawned && p.IsColonist) ?? Members.FirstOrDefault(p => p.Spawned);
+            if (kind == CaravanArrivalKind.ReturnHome)
             {
-                Messages.Message($"{LabelCap} returned home.", Members.FirstOrDefault(p => p.Spawned), MessageTypeDefOf.TaskCompletion);
+                Messages.Message($"{LabelCap} returned home.", leader, MessageTypeDefOf.TaskCompletion);
                 Disband(silent: true);
             }
             else
             {
-                Messages.Message($"{LabelCap} arrived at destination.", this, MessageTypeDefOf.TaskCompletion);
+                Messages.Message($"{LabelCap} arrived at {destination}.", leader, MessageTypeDefOf.TaskCompletion);
+                if (w.Group.Any(p => !Members.Contains(p))) Disband(silent: true);
             }
         }
 
-        bool WaitForNeeds(Window w)
+        string WaitForNeeds(Window w)
         {
             // Share pack-animal food with hungry colonists who lack food in personal inventory.
             foreach (var p in Members)
@@ -597,12 +690,14 @@ namespace OpenWorld
             foreach (var p in Members)
             {
                 if (!p.Spawned || p.Map != w.map) continue;
-                if (p.CurJobDef == JobDefOf.Ingest || p.CurJobDef == JobDefOf.TendPatient) return true;
-                if (p.CurJobDef == JobDefOf.LayDown && p.needs?.rest != null && p.needs.rest.CurLevelPercentage < 0.85f) return true;
-                if (p.needs?.rest != null && p.needs.rest.CurLevelPercentage < 0.22f) return true;
-                if (p.needs?.food != null && p.needs.food.CurLevelPercentage < 0.26f && HasAnyCaravanFoodFor(p)) return true;
+                if (p.CurJobDef == JobDefOf.Ingest) return "Eating";
+                if (p.CurJobDef == JobDefOf.TendPatient) return "Tending injuries";
+                if (p.CurJobDef == JobDefOf.LayDown && p.needs?.rest != null && p.needs.rest.CurLevelPercentage < 0.85f) return "Resting";
+                if (p.needs?.rest != null && p.needs.rest.CurLevelPercentage < 0.22f) return "Member exhausted";
+                if (p.RaceProps.Humanlike && p.needs?.food != null && p.needs.food.CurLevelPercentage < 0.26f && HasAnyCaravanFoodFor(p))
+                    return "Waiting for a member to eat";
             }
-            return false;
+            return null;
         }
 
         bool HasAnyCaravanFoodFor(Pawn eater) => Members.Any(m => m != null && m.Spawned && HasEdibleInInventory(m, eater));
@@ -679,11 +774,12 @@ namespace OpenWorld
             if (!stepLocal.IsValid)
             {
                 if (Loading.ForWindow(w) || w.Transferring) return;
-                if (distToGoal >= lastAdvanceDist) stallTicks++;
+                stallTicks = distToGoal < lastAdvanceDist ? 0 : stallTicks + 1;
+                lastAdvanceDist = distToGoal;
+                travelWait = "Looking for a walkable path";
                 if (stallTicks > 8)
                 {
-                    Paused = true;
-                    WaitReason = "Blocked";
+                    PauseMarch("Path blocked");
                     Messages.Message($"{LabelCap} paused: path blocked.", this, MessageTypeDefOf.RejectInput, false);
                 }
                 return;
@@ -740,6 +836,9 @@ namespace OpenWorld
                 GenDraw.DrawWorldLineBetween(prev, goal);
         }
 
+        string DestinationLabel => ArrivalKind == CaravanArrivalKind.ReturnHome ? "home"
+            : TargetSettlement?.Label ?? (DestinationTile.Valid ? Find.WorldGrid[DestinationTile].PrimaryBiome.LabelCap.ToString() : "the destination");
+
         public override string GetInspectString()
         {
             var sb = new StringBuilder();
@@ -748,10 +847,14 @@ namespace OpenWorld
 
             if (HasOrder)
             {
-                string destLabel = TargetSettlement != null ? TargetSettlement.Label : DestinationTile.Valid ? Find.WorldGrid[DestinationTile].PrimaryBiome.LabelCap.ToString() : "destination";
-                string status = WaitReason != null ? $" ({WaitReason})" : "";
-                sb.AppendLine($"Travelling to {destLabel}{status}");
-                sb.AppendLine("Arrives in about " + EstimateTicks(RemainingCells).ToStringTicksToPeriod());
+                sb.AppendLine(WaitReason is string reason ? $"Stopped en route to {DestinationLabel} ({reason})" : $"Travelling to {DestinationLabel}");
+                int etaTicks = EstimateTicks(RemainingCells);
+                sb.AppendLine((Paused || EventPaused ? "Travel after resuming: about " : "Arrives in about ") + etaTicks.ToStringTicksToPeriod());
+                if (CarriedFoodDays() is float foodDays)
+                {
+                    string shortage = foodDays * GenDate.TicksPerDay < etaTicks ? " (short of journey)" : "";
+                    sb.AppendLine($"Carried food for people: {foodDays:0.0} days{shortage}");
+                }
             }
             else
             {
@@ -799,8 +902,13 @@ namespace OpenWorld
                     isActive = () => Paused,
                     toggleAction = () =>
                     {
-                        Paused = !Paused;
-                        if (Paused) StopMemberMarchJobs();
+                        if (Paused)
+                        {
+                            Paused = false;
+                            lastAdvanceDist = int.MaxValue;
+                            stallTicks = 0;
+                        }
+                        else PauseMarch("Paused by player");
                     }
                 };
             }
@@ -844,6 +952,14 @@ namespace OpenWorld
                         canSelectTarget: target => target.Tile.Valid && (!Find.World.Impassable(target.Tile) || target.WorldObject is Settlement),
                         showCancelButton: true);
                 }
+            };
+
+            yield return new Command_Action
+            {
+                defaultLabel = "Return home",
+                defaultDesc = "Walk back to the player base, or to the landing site if no base has been built.",
+                icon = TexButton.AutoHomeArea,
+                action = OrderHome
             };
 
             var nearby = NearbySettlement();
@@ -903,8 +1019,9 @@ namespace OpenWorld
             Scribe_Values.Look(ref TargetCell, "targetCell", IntVec3.Invalid);
             Scribe_Values.Look(ref ArrivalKind, "arrivalKind", CaravanArrivalKind.None);
             Scribe_References.Look(ref TargetSettlement, "targetSettlement");
-            Scribe_Values.Look(ref Paused, "paused");
-            Scribe_Values.Look(ref EventPaused, "eventPaused");
+            Scribe_Values.Look(ref paused, "paused");
+            Scribe_Values.Look(ref pauseReason, "pauseReason");
+            Scribe_Values.Look(ref eventPaused, "eventPaused");
             Scribe_Values.Look(ref IgnoreNightRest, "ignoreNightRest");
             Scribe_Collections.Look(ref RouteTiles, "routeTiles", LookMode.Value);
             Scribe_Values.Look(ref RouteIndex, "routeIndex");

@@ -157,6 +157,7 @@ namespace OpenWorld
             snapshotLookup[(cx, z)] = Snapshots.Count;
             Snapshots.Add(snapshot);
             SnapshotVersion++;
+            WorldMapUi.Current?.RecordStored(snapshot);
         }
         public override void ExposeData()
         {
@@ -241,6 +242,7 @@ namespace OpenWorld
         internal List<IntVec3> customCells;
         public CellCollection Cells => new CellCollection(this);
         public List<Thing> Things = new List<Thing>();
+        internal List<int> PoweredCoolers;
         public PackedPlant[] PackedPlants;
         public PackedRock[] PackedRocks;
         public List<Designation> Designations = new List<Designation>();
@@ -343,6 +345,7 @@ namespace OpenWorld
         public void ExposeData()
         {
             Scribe_Values.Look(ref X, "x"); Scribe_Values.Look(ref Z, "z"); Scribe_Values.Look(ref UnloadTick, "unloadTick");
+            Scribe_Collections.Look(ref PoweredCoolers, "poweredCoolers", LookMode.Value);
             if (Scribe.mode == LoadSaveMode.Saving)
             {
                 if (customCells == null && CellCount == GlobalGrid.ChunkSize * GlobalGrid.ChunkSize)
@@ -712,7 +715,14 @@ namespace OpenWorld
                 }
             }
             s.Things = new List<Thing>(things.Count);
-            foreach (var t in things) s.Things.Add(t);
+            foreach (var t in things)
+            {
+                s.Things.Add(t);
+                if (t is not Building_Cooler cooler) continue;
+                // Removing a transmitter can switch off its consumers before those consumers despawn.
+                s.PoweredCoolers ??= new List<int>();
+                if (cooler.GetComp<CompPowerTrader>().PowerOn) s.PoweredCoolers.Add(cooler.thingIDNumber);
+            }
             if (packedPlantsScratch.Count > 0) s.PackedPlants = packedPlantsScratch.ToArray();
             if (packedRocksScratch.Count > 0) s.PackedRocks = packedRocksScratch.ToArray();
             if (metadata && !intersecting)
