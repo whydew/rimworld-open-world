@@ -856,6 +856,8 @@ namespace OpenWorld
             }
             listing.CheckboxLabeled("Compact travel windows", ref Window.CompactSplits,
                 "New small groups that split off simulate only the central 5 or 6 chunks across. Existing windows keep their loaded area.");
+            listing.CheckboxLabeled("Build up to map borders", ref NoBuildBorder.Enabled,
+                "Opt-in: in Open World maps, remove vanilla's no-build and no-zone strips along the map edge, which lie inside the walkable world. Buildings still can't span the far edge of the loaded area.");
             listing.Gap();
             listing.CheckboxLabeled("Enable fast travel", ref FastTravel.Enabled, "Opt-in: allow instant fast travel between discovered destinations on the world map.");
             listing.Gap();
@@ -881,6 +883,7 @@ namespace OpenWorld
             Scribe_Values.Look(ref Window.CompactSplits, "compactSplits");
             Window.SettingSlots = Math.Clamp(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots);
             Scribe_Values.Look(ref FastTravel.Enabled, "fastTravel", false);
+            Scribe_Values.Look(ref NoBuildBorder.Enabled, "removeNoBuildBorder", false);
             Scribe_Values.Look(ref AwayEvents.Enabled, "awayRaids", true);
             Scribe_Values.Look(ref AwayEvents.ChancePerDay, "raidChancePerDay", .04f);
             Scribe_Values.Look(ref AwayEvents.BuildingHitChance, "buildingHitChance", .5f);
