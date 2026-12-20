@@ -142,6 +142,7 @@ namespace OpenWorld
                 && ui.Base.Colonists > 0 && ui.Base.Wealth >= expectedWealth - .01f,
                 $"ui: loaded base has fixture buildings, colonists and plausible wealth ({ui.Base?.Wealth:F2} >= {expectedWealth:F2})")) yield break;
             float wealth = ui.Base.Wealth; var baseChunk = ui.Base.Arrival;
+            SelfTest.Check(Diagnostics.Report().Contains("matt.openworld"), "ui: diagnostics include active mod list");
 
             Minimap.Enabled = true;
             var minimap = MinimapImage.Build(w);
