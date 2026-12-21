@@ -138,6 +138,7 @@ namespace OpenWorld
                     "player" => SelfTestPlayer.Run(),
                     "psvehicle" => SelfTestPlayer.Run(),
                     "handoverdefeat" => SelfTestScripts.HandoverDefeat(),
+                    "mechonly" => SelfTestScripts.MechOnly(),
                     "windows" => SelfTestScripts.ManyWindows(),
                     "travel" => SelfTestScripts.Travel(),
                     "trade" => SelfTestScripts.Trade(),

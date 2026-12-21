@@ -264,9 +264,32 @@ namespace OpenWorld
         // Colonists still inside an incoming drop pod (non-quick starts) aren't spawned yet;
         // the pod holding them anchors the window so it isn't closed as empty.
         // An entrance to an occupied pocket map holds the window too: the group below must have a surface to return to.
-        public static List<Thing> Anchors(Window w) => w.Group.Cast<Thing>().Concat(Loaders(w))
+        public static List<Thing> Anchors(Window w) => w.Group.Cast<Thing>().Concat(ColonyMechs(w)).Concat(Loaders(w))
             .Concat(w.map.mapPawns.AllPawnsUnspawned.Where(Window.PlayerPawn).Select(p => p.SpawnedParentOrMe).Where(t => t != null))
             .Concat(PocketMaps.Entrances(w)).Distinct().ToList();
+        // A colony of mechanoids alone (a mech-only scenario, or every human gone) has no humanlike pawn to hold a
+        // window, so its mechs do. With any human colonist alive, mechs stay out of anchoring as before.
+        static IEnumerable<Thing> ColonyMechs(Window w)
+        {
+            if (!ModsConfig.BiotechActive || !MechOnly(w.Faction)) return Enumerable.Empty<Thing>();
+            return w.map.mapPawns.SpawnedPawnsInFaction(w.Faction).Where(p => p.RaceProps.IsMechanoid && !p.Dead);
+        }
+        static readonly Dictionary<Faction, bool> mechOnly = new Dictionary<Faction, bool>();
+        static int mechOnlyTick = -1;
+        internal static bool MechOnly(Faction faction)
+        {
+            int tick = Find.TickManager.TicksGame;
+            if (tick != mechOnlyTick) { mechOnly.Clear(); mechOnlyTick = tick; }
+            if (mechOnly.TryGetValue(faction, out bool cached)) return cached;
+            bool Human(Pawn p) => p.RaceProps.Humanlike && !p.Dead && p.Faction == faction;
+            bool humans = inTransit.Any(Human)
+                || Find.Maps.Any(m => m.mapPawns.PawnsInFaction(faction).Any(Human))
+                || Find.WorldObjects.Caravans.Any(c => c.Faction == faction && c.PawnsListForReading.Any(Human))
+                || Find.WorldObjects.TravellingTransporters.Any(t => t.Faction == faction && t.Pawns.Any(Human));
+            bool result = !humans && Find.Maps.Any(m => m.mapPawns.SpawnedPawnsInFaction(faction).Any(p => p.RaceProps.IsMechanoid && !p.Dead));
+            mechOnly[faction] = result;
+            return result;
+        }
         // Nothing holds the window: no anchor, and no occupied pocket map without a surface entrance returns to it.
         internal static bool Empty(Window w) => Anchors(w).Count == 0 && !PocketMaps.Holds(w);
         // A window held only by a pocket map keeps its chunks around its centre, where the pawns below will return.
