@@ -18,6 +18,7 @@
 #              about 1 h, timeout 4 h),
 #        loader (loader anchors, groupless windows, ticking, perf, save/load, travel and closing),
 #        handoverdefeat (split, merge and relocate the last colonist, then verify game over after death),
+#        mechonly (mech-only colony: colony mechs hold and move the window once no human is left),
 #        fidelity (climate follows travel/walking, landmark mutators, snapshots and save/load),
 #        travel (destinations, settlement discovery, whole-group relocation, snapshots, save/load, merge and world overlay),
 #        defeat (hostile base defenders kited then killed, chunk stored and reloaded: vanilla defeat letter, settlement and destination removed),
