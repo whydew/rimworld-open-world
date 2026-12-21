@@ -26,9 +26,13 @@ namespace OpenWorld
 
             foreach (var type in typeof(SelfTest).Assembly.GetTypes().Where(t => t.IsDefined(typeof(HarmonyPatch), false)))
             {
+                // A patch that only applies with another mod loaded opts out through Prepare, as Harmony does.
+                if (AccessTools.DeclaredMethod(type, "Prepare") is { } prepare && prepare.GetParameters().Length == 0 && !(bool)prepare.Invoke(null, null)) continue;
                 var defaults = HarmonyMethod.Merge(HarmonyMethodExtensions.GetFromType(type));
                 var provider = AccessTools.DeclaredMethod(type, "TargetMethods");
                 var targets = ((IEnumerable<MethodBase>)provider?.Invoke(null, null))?.ToArray();
+                if (targets == null && AccessTools.DeclaredMethod(type, "TargetMethod") is { } single)
+                    targets = new[] { (MethodBase)single.Invoke(null, null) };
                 foreach (var method in AccessTools.GetDeclaredMethods(type))
                 {
                     if (method.Name is not ("Prefix" or "Postfix" or "Transpiler" or "Finalizer") &&

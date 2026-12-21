@@ -82,6 +82,7 @@ namespace OpenWorld
             public Action<int, double> Finished;
             public readonly Stopwatch Wall = Stopwatch.StartNew();
             public int Count, Frames, LastFrame = -1, Gen2;
+            public bool Started;
             public double Worst, WorstNet, Total, GcPauseMs, Gen2PauseMs;
         }
         readonly Queue<Job> jobs = new Queue<Job>();
@@ -102,6 +103,8 @@ namespace OpenWorld
         bool Step()
         {
             var job = jobs.Peek();
+            if (!job.Started) { job.Started = true; LoadBudget.Units = 0; }
+            if (Mp.Active && !inMpTick && !warnedOutsideTick) { warnedOutsideTick = true; Log.Warning("[OpenWorld] loading step outside the multiplayer map tick:\n" + Environment.StackTrace); }
             if (job.LastFrame != Time.frameCount) { job.LastFrame = Time.frameCount; job.Frames++; }
             PerfProbe.Hitch(job.Op);
             var sample = TimingSample.Start();
@@ -173,10 +176,43 @@ namespace OpenWorld
                 }
             }
         }
+        // Units of loading work per tick in multiplayer, where every peer must change the map on the same tick.
+        // A recycle (~600 ms alone at 550 cells) then takes about two seconds at normal speed.
+        const int MpUnitsPerTick = 400, MpStepsPerTick = 400;
+        /// <summary>Multiplayer only: steps loading jobs from <see cref="Mp.MapsTicked"/>.</summary>
+        static bool inMpTick, warnedOutsideTick;
+        /// <summary>A multiplayer loading step is running (for the self-test determinism trace).</summary>
+        internal static bool InMpStep => inMpTick;
+        internal static void MpTick()
+        {
+            var jobs = Instance?.jobs;
+            if (jobs == null || jobs.Count == 0) return;
+            var job = jobs.Peek();
+            if (!job.Started) { job.Started = true; LoadBudget.Units = 0; }
+            long start = LoadBudget.Units; int steps = 0;
+            inMpTick = true;
+            // A window's job runs as its window ticks: on its clock, with its faction's colony (Faction.OfPlayer, zones,
+            // areas and designations).
+            var map = job.Owner?.map is { } m && Find.Maps.Contains(m) ? m : Find.Maps[0];
+            try
+            {
+                using (new Mp.MapContext(map))
+                    while (jobs.Count > 0 && jobs.Peek() == job && steps++ < MpStepsPerTick && LoadBudget.Units - start < MpUnitsPerTick)
+                        if (!Instance.Step()) break;
+            }
+            finally { inMpTick = false; }
+            WindowCreation.InvalidateSuspended();
+        }
         public override void GameComponentUpdate()
         {
             if (Current.ProgramState != ProgramState.Playing || LongEventHandler.AnyEventNowOrWaiting) return;
             if (settleFrames > 0) { settleFrames--; return; }
+            if (Mp.Active)
+            {
+                // Jobs step in GameComponentTick; frames only release meshes.
+                if (jobs.Count == 0) { WindowMeshes.ReleasePending(); WindowMeshes.Background(); }
+                return;
+            }
             // Loading jobs, and the section mesh backlog a job leaves, allocate heavily on a ~4 GB heap, where a blocking
             // gen-2 collection paused 0.8-2.2 s. Ask for background gen-2 collections only then: the mode costs ~15% ms/tick
             // in normal play, which also keeps some sections dirty. So the backlog ends when it first clears (held 10 frames,

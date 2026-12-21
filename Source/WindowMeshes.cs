@@ -52,7 +52,7 @@ namespace OpenWorld
                     // Ghost sections may be drawn before their first normal TryUpdate.
                     grid[x, z].TryUpdate(CellRect.Empty);
                 }
-                if (timer.Elapsed.TotalMilliseconds >= 4 || x == width - 1) { Lap(); yield return true; timer.Restart(); }
+                if (LoadBudget.Over(timer, 4) || x == width - 1) { Lap(); yield return true; timer.Restart(); }
             }
             LastMilliseconds = total;
         }

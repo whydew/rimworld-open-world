@@ -66,7 +66,14 @@ namespace OpenWorld
             public List<CellRect> Slots = new List<CellRect>();
             public List<Thing> Unloaded = new List<Thing>();
         }
-        public static bool PlayerPawn(Thing thing) => thing is Pawn p && ((p.RaceProps.Humanlike && p.Faction == Faction.OfPlayer) || p.IsPrisonerOfColony);
+        /// <summary>
+        /// A colonist or prisoner of any player faction. Only Multiplayer's multifaction mode has more than one; rival
+        /// colonies share a window while they meet.
+        /// </summary>
+        public static bool PlayerPawn(Thing thing) =>
+            thing is Pawn p && ((p.RaceProps.Humanlike && p.Faction is { IsPlayer: true }) || p.IsPrisoner && p.HostFaction is { IsPlayer: true });
+        /// <summary>The player faction this window belongs to: its map's owner, whose zones and areas chunks load into.</summary>
+        public Faction Faction => map.ParentFaction is { IsPlayer: true } f ? f : Faction.OfPlayer;
         List<Pawn> cachedGroup;
         int cachedGroupTick = -1, cachedGroupFrame = -1, cachedGroupSpawned = -1;
         public List<Pawn> Group
@@ -385,7 +392,7 @@ namespace OpenWorld
                     foreach (var old in leaving.Where(c => Pending.Contains(SlotIndex(c.x, c.z))).ToList())
                     {
                         var snapshot = ChunkStore.Current.Take(old.x, old.z);
-                        if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick); SetOwned(old.x, old.z, true); SetSlotRestoredClean(old.x, old.z, !CatchUp.LastChangedVisuals); }
+                        if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, snapshot.Elapsed); SetOwned(old.x, old.z, true); SetSlotRestoredClean(old.x, old.z, !CatchUp.LastChangedVisuals); }
                         Pending.Remove(SlotIndex(old.x, old.z));
                         map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                         yield return true;
@@ -468,7 +475,7 @@ namespace OpenWorld
                 foreach (var old in leaving)
                 {
                     var snapshot = ChunkStore.Current.Take(old.x, old.z);
-                    if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick); SetOwned(old.x, old.z, true); SetSlotRestoredClean(old.x, old.z, !CatchUp.LastChangedVisuals); }
+                    if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, snapshot.Elapsed); SetOwned(old.x, old.z, true); SetSlotRestoredClean(old.x, old.z, !CatchUp.LastChangedVisuals); }
                     Pending.Remove(SlotIndex(old.x, old.z));
                     map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return true;
                 }
@@ -857,6 +864,16 @@ namespace OpenWorld
             Widgets.BeginScrollView(inRect, ref settingsScroll, content);
             var listing = new Listing_Standard { maxOneColumn = true };
             listing.Begin(content);
+            if (Mp.Active)
+            {
+                // Every peer must simulate with the host's settings, which Multiplayer copies to joiners.
+                listing.Label("Shared settings are locked during a multiplayer session. Everyone uses the host's settings.");
+                listing.CheckboxLabeled("Show live chunk diagnostics", ref PerformanceUi.ShowDiagnostics);
+                LocalButtons(listing);
+                listing.End();
+                Widgets.EndScrollView();
+                return;
+            }
             int width = Window.SettingSlots * GlobalGrid.ChunkSize;
             listing.Label($"Render distance: {width} x {width} cells ({Window.SettingSlots} chunks across)");
             Window.SettingSlots = UnityEngine.Mathf.RoundToInt(listing.Slider(Window.SettingSlots, Window.MinRingSlots, Window.MaxRingSlots));
@@ -900,11 +917,15 @@ namespace OpenWorld
             AwayEvents.ItemStealChance = listing.Slider(AwayEvents.ItemStealChance, 0, 1);
             listing.Gap();
             listing.CheckboxLabeled("Warn before leaving a settlement", ref Departure.Warn);
-            if (listing.ButtonText("Compatibility and diagnostics...")) Find.WindowStack.Add(new Diagnostics.Panel());
-            if (listing.ButtonText("Minimap settings...")) Find.WindowStack.Add(new Dialog_MinimapSettings());
+            LocalButtons(listing);
             SettingsHeight = listing.CurHeight + 8;
             listing.End();
             Widgets.EndScrollView();
+        }
+        static void LocalButtons(Listing_Standard listing)
+        {
+            if (listing.ButtonText("Compatibility and diagnostics...")) Find.WindowStack.Add(new Diagnostics.Panel());
+            if (listing.ButtonText("Minimap settings...")) Find.WindowStack.Add(new Dialog_MinimapSettings());
         }
     }
     public sealed class OpenWorldSettings : ModSettings

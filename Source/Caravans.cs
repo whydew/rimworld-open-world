@@ -298,7 +298,7 @@ namespace OpenWorld
         {
             static void Postfix(Pawn ___pawn, bool __result)
             {
-                if (!__result || OpenWorldCaravan.IssuingCaravanJob || Window.IssuingWalkJob || ___pawn == null) return;
+                if (!__result || OpenWorldCaravan.IssuingCaravanJob || Window.IssuingWalkJob || ___pawn == null || Mp.Sending) return;
                 if (___pawn.IsFormingCaravan()) return;
                 var owc = OpenWorldCaravan.ForPawn(___pawn);
                 if (owc != null && owc.HasOrder && !owc.Paused && !owc.EventPaused)
@@ -346,7 +346,7 @@ namespace OpenWorld
                     Messages.Message("MessageCantAddWaypointBecauseImpassable".Translate(), MessageTypeDefOf.RejectInput, false);
                     return;
                 }
-                owc.OrderByTile(tile);
+                MpSync.Caravan(owc, MpSync.CaravanOp.ByTile, tile);
                 SoundDefOf.ColonistOrdered.PlayOneShotOnCamera();
             }
 
@@ -359,25 +359,25 @@ namespace OpenWorld
                 {
                     if (obj is not Settlement s || s.Faction == Faction.OfPlayer) continue;
                     if (s.Visitable)
-                        options.Add(new FloatMenuOption("VisitSettlement".Translate(s.Label), () => owc.OrderToSettlement(s, CaravanArrivalKind.VisitSettlement)));
+                        options.Add(new FloatMenuOption("VisitSettlement".Translate(s.Label), () => MpSync.Caravan(owc, MpSync.CaravanOp.ToSettlement, kind: CaravanArrivalKind.VisitSettlement, settlement: s)));
                     if (s.Faction != null && !s.Faction.def.permanentEnemy && s.CanTradeNow)
                     {
                         var neg = owc.FindNegotiator(s);
                         if (!s.Faction.HostileTo(Faction.OfPlayer))
                         {
                             if (neg != null)
-                                options.Add(new FloatMenuOption("TradeWith".Translate(s.Label), () => owc.OrderToSettlement(s, CaravanArrivalKind.Trade)));
+                                options.Add(new FloatMenuOption("TradeWith".Translate(s.Label), () => MpSync.Caravan(owc, MpSync.CaravanOp.ToSettlement, kind: CaravanArrivalKind.Trade, settlement: s)));
                             else
                                 options.Add(new FloatMenuOption("TradeWith".Translate(s.Label) + " (" + "CommandTradeFailNoNegotiator".Translate() + ")", null));
                         }
                         else if (neg != null)
                         {
-                            options.Add(new FloatMenuOption("OfferGifts".Translate(), () => owc.OrderToSettlement(s, CaravanArrivalKind.OfferGifts)));
+                            options.Add(new FloatMenuOption("OfferGifts".Translate(), () => MpSync.Caravan(owc, MpSync.CaravanOp.ToSettlement, kind: CaravanArrivalKind.OfferGifts, settlement: s)));
                         }
                     }
                     if (s.Attackable)
                     {
-                        void AttackOrder() => owc.OrderToSettlement(s, CaravanArrivalKind.AttackSettlement);
+                        void AttackOrder() => MpSync.Caravan(owc, MpSync.CaravanOp.ToSettlement, kind: CaravanArrivalKind.AttackSettlement, settlement: s);
                         if (s.Faction != null && s.Faction.AllyOrNeutralTo(Faction.OfPlayer))
                             options.Add(new FloatMenuOption("AttackSettlement".Translate(s.Label), () =>
                                 Find.WindowStack.Add(Dialog_MessageBox.CreateConfirmation("ConfirmAttackFriendlyFaction".Translate(s.LabelCap, s.Faction.Name), AttackOrder))));

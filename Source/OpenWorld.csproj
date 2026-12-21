@@ -15,11 +15,15 @@
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <OutputPath>..\Assemblies\</OutputPath>
     <DebugType>none</DebugType>
+    <!-- Copies the one runtime package assembly, 0MultiplayerAPI.dll (Krafs is reference-only). -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <DeployDir Condition="'$(DeployDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\RimWorld\Mods\OpenWorld</DeployDir>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Krafs.Rimworld.Ref" Version="1.7.5005-unstable" ExcludeAssets="runtime" />
+    <!-- Shipped in Assemblies: Multiplayer is an optional dependency, and MP.enabled is false without it. -->
+    <PackageReference Include="Rimworld.MultiplayerAPI" Version="0.6.0" />
     <Reference Include="0Harmony">
       <HintPath>C:\Program Files (x86)\Steam\steamapps\workshop\content\294100\2009463077\1.7\Assemblies\0Harmony.dll</HintPath>
       <Private>false</Private>

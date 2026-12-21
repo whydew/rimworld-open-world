@@ -62,6 +62,8 @@ namespace OpenWorld
             }
             return suspendedNow.Count > 0 && map != null && suspendedNow.Contains(map);
         }
+        /// <summary>Loading changed which maps are suspended in the middle of a tick (multiplayer steps jobs in ticks).</summary>
+        public static void InvalidateSuspended() => suspendedTick = -1;
         static bool AnySuspended(Thing thing) { SuspendedCached(null); return suspendedNow.Count > 0 && suspendedNow.Contains(thing.MapHeld); }
 
         public static IEnumerable<bool> Steps(MapParent parent, IntVec3 center, int slots, bool fixedWindow, Action<Window> created, bool landmarkScratch = false)
@@ -87,17 +89,19 @@ namespace OpenWorld
             // Keep the map outside Find.Maps until every grid and component exists.
             Run("components", map.ConstructComponents); yield return true; frameTimer.Restart();
             Current.Game.AddMap(map);
+            Mp.SetupMap(map);
             foreach (var mutator in map.TileInfo.Mutators.Where(_ => !landmarkScratch))
-            { Run("mutator:" + mutator.defName, () => mutator.Worker?.Init(map)); if (frameTimer.Elapsed.TotalMilliseconds >= 4) { yield return true; frameTimer.Restart(); } }
+            { Run("mutator:" + mutator.defName, () => mutator.Worker?.Init(map)); if (LoadBudget.Over(frameTimer, 4)) { yield return true; frameTimer.Restart(); } }
             Run("layout", () =>
             {
-                map.areaManager.AddStartingAreas(); map.weatherDecider.StartInitialWeather();
+                if (map.areaManager.Home == null) map.areaManager.AddStartingAreas(); // Mp.SetupMap may have added them
+                map.weatherDecider.StartInitialWeather();
                 var w = map.GetComponent<Window>(); w.Slots = slots; w.Fixed = fixedWindow;
                 Windows.Generate(w, center, !landmarkScratch);
-            }); if (frameTimer.Elapsed.TotalMilliseconds >= 4) { yield return true; frameTimer.Restart(); }
-            if (!landmarkScratch) { Run("scenario", () => Find.Scenario.PostMapGenerate(map)); if (frameTimer.Elapsed.TotalMilliseconds >= 4) { yield return true; frameTimer.Restart(); } }
-            Run("pathCosts", () => InitVoidPathCosts(map)); if (frameTimer.Elapsed.TotalMilliseconds >= 4) { yield return true; frameTimer.Restart(); }
-            Run("cylinder", () => { if (!fixedWindow) Cylinder.Enable(map); }); if (frameTimer.Elapsed.TotalMilliseconds >= 4) { yield return true; frameTimer.Restart(); }
+            }); if (LoadBudget.Over(frameTimer, 4)) { yield return true; frameTimer.Restart(); }
+            if (!landmarkScratch) { Run("scenario", () => Find.Scenario.PostMapGenerate(map)); if (LoadBudget.Over(frameTimer, 4)) { yield return true; frameTimer.Restart(); } }
+            Run("pathCosts", () => InitVoidPathCosts(map)); if (LoadBudget.Over(frameTimer, 4)) { yield return true; frameTimer.Restart(); }
+            Run("cylinder", () => { if (!fixedWindow) Cylinder.Enable(map); }); if (LoadBudget.Over(frameTimer, 4)) { yield return true; frameTimer.Restart(); }
             Run("emptyRegions", () =>
             {
                 // Our void rule suppresses vanilla's ImpassableFreeAirExchange regions. There have
@@ -113,14 +117,14 @@ namespace OpenWorld
             Run("pens", map.animalPenManager.RebuildAllPens);
             Run("plantGrowth", () => map.plantGrowthRateCalculator.BuildFor(map));
             Run("gas", map.gasGrid.RecalculateEverHadGas);
-            if (frameTimer.Elapsed.TotalMilliseconds >= 4) { yield return true; frameTimer.Restart(); }
+            if (LoadBudget.Over(frameTimer, 4)) { yield return true; frameTimer.Restart(); }
             foreach (var thing in map.listerThings.AllThings.ToList())
             {
                 Run("thing:" + thing.ThingID, () =>
                 {
                     try { thing.PostMapInit(); } catch (Exception e) { Log.Error("Error in PostMapInit() for " + thing.ToStringSafe() + ": " + e); }
                 });
-                if (frameTimer.Elapsed.TotalMilliseconds >= 4) { yield return true; frameTimer.Restart(); }
+                if (LoadBudget.Over(frameTimer, 4)) { yield return true; frameTimer.Restart(); }
             }
             Run("filth", map.listerFilthInHomeArea.RebuildAll);
             if (ModsConfig.OdysseyActive) map.GetComponent<VacuumComponent>().SetDrawerDirty();
@@ -137,7 +141,7 @@ namespace OpenWorld
                 {
                     try { component.FinalizeInit(); } catch (Exception e) { Log.Error(e.ToString()); }
                 });
-                if (frameTimer.Elapsed.TotalMilliseconds >= 4) { yield return true; frameTimer.Restart(); }
+                if (LoadBudget.Over(frameTimer, 4)) { yield return true; frameTimer.Restart(); }
             }
             foreach (var component in map.components)
             {
@@ -145,7 +149,7 @@ namespace OpenWorld
                 {
                     try { component.MapGenerated(); } catch (Exception e) { Log.Error(e.ToString()); }
                 });
-                if (frameTimer.Elapsed.TotalMilliseconds >= 4) { yield return true; frameTimer.Restart(); }
+                if (LoadBudget.Over(frameTimer, 4)) { yield return true; frameTimer.Restart(); }
             }
             Run("parent", parent.PostMapGenerate);
             // OpenWorld_Chunks inherits the no-op GenStep.PostMapInitialized; no other steps run here.

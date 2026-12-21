@@ -48,6 +48,9 @@ namespace OpenWorld
         static int boundsVersion = -1, boundsCenterX;
         static double snapMinX, snapMaxX, snapMinZ, snapMaxZ;
 
+        /// <summary>A closed window must not stay referenced by the camera caches.</summary>
+        public static void ForgetMap(Map map) { if (camMap == map || cachedPassMap == map) ResetCameraState(); }
+
         public static void ResetCameraState()
         {
             camMap = null;

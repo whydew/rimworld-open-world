@@ -144,7 +144,7 @@ namespace OpenWorld
                 events.Notify_ThingDespawned(r);
                 events.Notify_BuildingDespawned(r);
 
-                if (timer.Elapsed.TotalMilliseconds >= 6 && i + 1 < rocks.Count)
+                if (LoadBudget.Over(timer, 6) && i + 1 < rocks.Count)
                 {
                     FlushDespawnTail(map, ref clearReachability, ref exitMapDirty);
                     BatchRemoval.AddDespawnMs(timer.Elapsed.TotalMilliseconds);
@@ -333,7 +333,7 @@ namespace OpenWorld
                     events.Notify_ThingSpawned(rock);
                     events.Notify_BuildingSpawned(rock);
                 }
-                while (rockNext < packed.Length && timer.Elapsed.TotalMilliseconds < 6);
+                while (rockNext < packed.Length && !LoadBudget.Over(timer, 6));
 
                 for (int gi = 0; gi < dirtyGroups.Length; gi++)
                 {

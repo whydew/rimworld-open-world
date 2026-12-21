@@ -27,6 +27,8 @@ namespace OpenWorld.Perf
         static double pendingDelta, pendingGcMs, lastGcMs; static int pendingGen2, lastGen2, lastGen0;
         public static void Hitch(string op)
         {
+            // The start map generates on a worker thread; frames are counted on the main thread only.
+            if (!UnityData.IsInMainThread) return;
             ExpeditionMetrics.Active?.Mark(op);
             if (!hitches.ContainsKey(op)) hitches.Add(op, new HitchStats());
             if (!hitchFrames.TryGetValue(Time.frameCount, out var ops)) hitchFrames.Add(Time.frameCount, ops = new HashSet<string>());
