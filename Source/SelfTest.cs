@@ -141,6 +141,7 @@ namespace OpenWorld
                     "travel" => SelfTestScripts.Travel(),
                     "trade" => SelfTestScripts.Trade(),
                     "defeat" => SelfTestScripts.Defeat(),
+                    "pocket" => SelfTestScripts.Pocket(),
                     "ui" => SelfTestScripts.Ui(),
                     "fidelity" => SelfTestScripts.Fidelity(),
                     "site" => SelfTestScripts.SiteQuest(),

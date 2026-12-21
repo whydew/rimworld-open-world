@@ -257,9 +257,19 @@ namespace OpenWorld
         static bool Owns(Window w, Thing t) { var c = Chunk(w, t); return w.Owns(c.x, c.z); }
         // Colonists still inside an incoming drop pod (non-quick starts) aren't spawned yet;
         // the pod holding them anchors the window so it isn't closed as empty.
+        // An entrance to an occupied pocket map holds the window too: the group below must have a surface to return to.
         public static List<Thing> Anchors(Window w) => w.Group.Cast<Thing>().Concat(Loaders(w))
-            .Concat(w.map.mapPawns.AllPawnsUnspawned.Where(Window.PlayerPawn).Select(p => p.SpawnedParentOrMe).Where(t => t != null).Distinct()).ToList();
-        public static int Near(Window w, IntVec3 c) => Anchors(w).Select(p => Distance(c, Chunk(w, p))).DefaultIfEmpty(int.MaxValue / 2).Min();
+            .Concat(w.map.mapPawns.AllPawnsUnspawned.Where(Window.PlayerPawn).Select(p => p.SpawnedParentOrMe).Where(t => t != null))
+            .Concat(PocketMaps.Entrances(w)).Distinct().ToList();
+        // Nothing holds the window: no anchor, and no occupied pocket map without a surface entrance returns to it.
+        internal static bool Empty(Window w) => Anchors(w).Count == 0 && !PocketMaps.Holds(w);
+        // A window held only by a pocket map keeps its chunks around its centre, where the pawns below will return.
+        public static int Near(Window w, IntVec3 c)
+        {
+            var anchors = Anchors(w);
+            if (anchors.Count == 0) return PocketMaps.Holds(w) ? Distance(c, w.Center) : int.MaxValue / 2;
+            return anchors.Select(p => Distance(c, Chunk(w, p))).Min();
+        }
         public override void GameComponentTick()
         {
             if (Find.TickManager.TicksGame % 30 != 0) return;
@@ -283,7 +293,7 @@ namespace OpenWorld
                 Split(w, Clusters(w).First(), true); return;
             }
             var windows = All.Where(w => !w.Building).ToList();
-            foreach (var w in windows) if (Anchors(w).Count == 0) { Close(w); return; }
+            foreach (var w in windows) if (Empty(w)) { Close(w); return; }
             if (AutoMerge)
                 foreach (var from in All.AsEnumerable().Reverse())
                 {
