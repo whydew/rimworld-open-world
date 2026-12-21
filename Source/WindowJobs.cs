@@ -17,11 +17,12 @@ namespace OpenWorld
         static bool Start(Window w) => w.map.generatorDef?.defName == "OpenWorld_Start";
         static void Queue(string op, Window owner, IEnumerable<bool> steps)
             => Loading.Enqueue(op, owner, steps);
-        static IEnumerable<bool> Create(IntVec3 center, Action<Window> created, int slots = 0, bool fixedWindow = false)
+        static IEnumerable<bool> Create(IntVec3 center, Action<Window> created, int slots = 0, bool fixedWindow = false, Faction faction = null)
         {
+            // A job runs as its window's faction, so by default a split or relocation's new window joins that colony.
             if (slots == 0) slots = Window.RingSlots;
             var parent = (MapParent)WorldObjectMaker.MakeWorldObject(DefDatabase<WorldObjectDef>.GetNamed("OpenWorld_Window"));
-            parent.Tile = FreeTile(GlobalGrid.Current.TileAtChunk(center.x, center.z)); parent.SetFaction(Faction.OfPlayer); Find.WorldObjects.Add(parent);
+            parent.Tile = FreeTile(GlobalGrid.Current.TileAtChunk(center.x, center.z)); parent.SetFaction(faction ?? Faction.OfPlayer); Find.WorldObjects.Add(parent);
             foreach (var step in WindowCreation.Steps(parent, center, slots, fixedWindow, w => { LastBuilt = w; created(w); })) yield return step;
         }
         // Recycle and window construction share the same restore/generate/settlement/finalize sequence.
@@ -87,7 +88,7 @@ namespace OpenWorld
                     timer.Restart(); w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                     if (info != null) info.RegionsMs += timer.Elapsed.TotalMilliseconds;
                     yield return "restoreRegions";
-                    timer.Restart(); CatchUp.Apply(w.map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick);
+                    timer.Restart(); CatchUp.Apply(w.map, snapshot, snapshot.Elapsed);
                     if (info != null) info.CatchUpMs += timer.Elapsed.TotalMilliseconds;
                     yield return "catchup";
                     // Exact round-trip checks run while the slot is fully restored.
@@ -177,7 +178,7 @@ namespace OpenWorld
                     if (All.Any(other => other != w && other.Owns(other.ResolveChunk(c).x, c.z))) { w.Pending.Remove(slot); continue; }
                     var rect = w.SlotRect(c.x, c.z);
                     foreach (var _ in Landmarks.EnsureSteps(c))
-                        if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                        if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                     var snapshot = ChunkStore.Current.Take(c.x, c.z);
                     bool settlement = snapshot == null && !GlobalGrid.Current.IsPolar(c.z) && Settlements.Clearing(c.x, c.z, rect).HasValue;
                     w.Pending.Add(slot);
@@ -186,23 +187,23 @@ namespace OpenWorld
                         snapshot.Rebase(rect);
                         using (var restore = snapshot.RestoreSteps(w.map).GetEnumerator())
                             while (restore.MoveNext())
-                                if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                                if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                         Settlements.Defend(w.map, c);
-                        CatchUp.Apply(w.map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick);
+                        CatchUp.Apply(w.map, snapshot, snapshot.Elapsed);
                         Restored?.Invoke(w, c);
                     }
                     else
                     {
                         w.map.fogGrid.Refog(rect);
                         foreach (int _ in w.Generator.GenerateSteps(w.map, c.x, c.z, rect))
-                            if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                            if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                     }
                     w.SetOwned(c.x, c.z, true);
                     if (snapshot != null) w.SetSlotRestoredClean(c.x, c.z, !CatchUp.LastChangedVisuals);
                     else w.SetSlotVersionDirty(c.x, c.z);
                     if (settlement) settlements.Add((c, slot, rect));
                     else { w.Pending.Remove(slot); revealed.Add(c); }
-                    if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                    if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                 }
                 if (!Live(w)) yield break;
                 w.map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
@@ -212,7 +213,7 @@ namespace OpenWorld
                 {
                     using (var gen = Settlements.Steps(w.map, c.x, c.z, rect).GetEnumerator())
                         while (Live(w) && gen.MoveNext())
-                            if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                            if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                     if (!Live(w)) yield break;
                     w.Pending.Remove(slot);
                     revealed.Add(c);
@@ -237,7 +238,7 @@ namespace OpenWorld
         // Despawning deselects them, so capture before the swap.
         static List<Pawn> CameraSubjects(Window from, ICollection<Pawn> moving)
         {
-            if (Find.CurrentMap != from.map || !(Find.Selector.SelectedObjects.OfType<Pawn>().FirstOrDefault() is Pawn lead) ||
+            if (Mp.ViewedMap != from.map || !(Find.Selector.SelectedObjects.OfType<Pawn>().FirstOrDefault() is Pawn lead) ||
                 !moving.Contains(lead) || !(FollowCam.Enabled || lead.Drafted)) return null;
             return Find.Selector.SelectedObjects.OfType<Pawn>().Where(moving.Contains).ToList();
         }
@@ -277,7 +278,11 @@ namespace OpenWorld
                 anchors = anchors.Where(a => { var c = Chunk(from, a); return c.x >= center.x - slots / 2 && c.x < center.x - slots / 2 + slots && c.z >= center.z - slots / 2 && c.z < center.z - slots / 2 + slots; }).ToList();
             }
             var splitWall = Stopwatch.StartNew();
-            foreach (var step in Create(center, w => to = w, slots, fixedWindow)) yield return step;
+            // Rival colonies (Multiplayer's multifaction) can share a window while they meet; a group that walks off
+            // gets a window of its own colony.
+            var faction = anchors.Select(a => a is Pawn p ? p.Faction ?? p.HostFaction : a.Faction).Where(f => f is { IsPlayer: true })
+                .GroupBy(f => f).OrderByDescending(g => g.Count()).ThenBy(g => g.Key.loadID).FirstOrDefault()?.Key;
+            foreach (var step in Create(center, w => to = w, slots, fixedWindow, faction)) yield return step;
             if (!SplitValid(from, to, anchors, shrink))
             { foreach (var step in CloseSteps(to)) yield return step; yield break; }
 
@@ -318,6 +323,8 @@ namespace OpenWorld
                 Log.Message($"[OpenWorld] compact split map={to.map.uniqueID} liveSlots={to.LiveSlots} slots={slots}");
             }
             var pawns = transferPawns.Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
+            // A window doesn't tick while it's built; its group arrives on the clock it left.
+            Mp.JoinTimeline(to.map, from.map);
             var ropes = transferPawns.Where(p => p.roping?.RopedByPawn is Pawn r && transferPawns.Contains(r))
                 .Select(p => (roper: p.roping.RopedByPawn, ropee: p)).ToList();
             var moveChunks = new List<IntVec3>(anchorChunks);
@@ -418,7 +425,7 @@ namespace OpenWorld
                     var rect = w.SlotRect(c.x, c.z);
                     if (ChunkSnapshot.HasUnfoggedCell(w.map, rect)) FrozenChunks.Capture(w, c.x, c.z, rect);
                     leavingOwned.Add((c, ChunkSnapshot.Capture(w.map, rect)));
-                    if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                    if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                 }
                 if (leavingOwned.Count > 0)
                 {
@@ -449,6 +456,55 @@ namespace OpenWorld
             finally { w.Transferring = oldTransfer; }
         }
         public static void Merge(Window from, Window to) => Merge(from, to, false);
+        /// <summary>Self-test probe: the last merge's clock move, from <see cref="Mp.JoinTimeline"/>.</summary>
+        internal static (int ticks, long abs) LastTimelineJoin;
+        /// <summary>
+        /// In multiplayer, the players with a group in one window see the other group arrive, so a merge reads as a meeting.
+        /// With async time it says how far the arriving group's clock moved to join the other's.
+        /// </summary>
+        static void ArrivalNotice(Window from, Window to, int gap)
+        {
+            if (!Mp.Active || from.Group.Count == 0 || to.Group.Count == 0) return;
+            string Names(Window w) => string.Join(", ", w.Group.Where(p => p.RaceProps.Humanlike).Take(3).Select(p => p.LabelShortCap)) +
+                (from.Faction != to.Faction ? $" ({w.Faction.Name})" : "");
+            string time = Math.Abs(gap) < GenDate.TicksPerHour ? "" : gap > 0
+                ? $" They catch up {gap.ToStringTicksToPeriod()} to meet."
+                : $" They step back {(-gap).ToStringTicksToPeriod()} to meet.";
+            Messages.Message($"{Names(from)} meet up with {Names(to)}.{time}", new LookTargets(to.Group.First()), MessageTypeDefOf.PositiveEvent, false);
+        }
+        /// <summary>
+        /// The arriving group joined the other window's timeline, <paramref name="gap"/> ticks away. Pawns would carry
+        /// timers stamped on their old clock, so the group adapts. After a skip forward they live through the gap:
+        /// biological age, and food from what they carry, then rest. After a step back their chronological age is kept;
+        /// other stamps wait up to the gap longer.
+        /// </summary>
+        static void CatchUpTravellers(List<Pawn> travellers, int gap, long absGap)
+        {
+            foreach (var p in travellers)
+            {
+                if (p.Dead || p.ageTracker == null) continue;
+                if (absGap < 0) { p.ageTracker.BirthAbsTicks += absGap; continue; }
+                if (gap <= 0) continue;
+                p.ageTracker.AgeTickMothballed(gap);
+                if (p.needs?.food is Need_Food food)
+                {
+                    float wanted = food.FoodFallPerTick * gap, available = food.CurLevel;
+                    foreach (var t in p.inventory?.innerContainer.ToList() ?? new List<Thing>())
+                    {
+                        if (available >= wanted + food.MaxLevel * .5f) break;
+                        if (!t.IngestibleNow || !p.RaceProps.CanEverEat(t) || !p.WillEat(t) || FoodUtility.NutritionForEater(p, t) <= 0) continue;
+                        while (!t.Destroyed && available < wanted + food.MaxLevel * .5f)
+                        {
+                            float eaten = t.Ingested(p, wanted + food.MaxLevel * .5f - available);
+                            if (eaten <= 0) break;
+                            available += eaten;
+                        }
+                    }
+                    food.CurLevel = UnityEngine.Mathf.Clamp(available - wanted, 0, food.MaxLevel);
+                }
+                if (p.needs?.rest is Need_Rest rest) rest.CurLevel = UnityEngine.Mathf.Max(0, rest.CurLevel - rest.RestFallPerTick * p.GetStatValue(StatDefOf.RestFallRateFactor) * gap);
+            }
+        }
         static void Merge(Window from, Window to, bool automatic)
         {
             if (Loading.Busy || !Live(from) || !Live(to) || from == to || to.Fixed || from.Building || to.Building) return;
@@ -474,8 +530,11 @@ namespace OpenWorld
                     string.Join(";", Anchors(from).Select(a => { var rc = to.ResolveChunk(Chunk(from, a)); return $"{a.ThingID} chunk={Chunk(from, a)} cell={a.Position} inRange={to.InRange(rc.x, rc.z)}"; })));
                 yield break;
             }
-            bool viewed = Find.CurrentMap == from.map;
+            bool viewed = Mp.ViewedMap == from.map;
             var travellers = Travellers(from);
+            var (gap, absGap) = Mp.JoinTimeline(from.map, to.map);
+            if (gap != 0) { CatchUpTravellers(travellers, gap, absGap); Perf.TestLog.Trace($"[OWTEST] mp clock join from={from.map.uniqueID} to={to.map.uniqueID} gap={gap} absGap={absGap}"); LastTimelineJoin = (gap, absGap); }
+            ArrivalNotice(from, to, gap);
             var pawns = travellers.Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
             var ropes = travellers.Where(p => p.roping?.RopedByPawn is Pawn r && travellers.Contains(r))
                 .Select(p => (roper: p.roping.RopedByPawn, ropee: p)).ToList();
@@ -555,7 +614,7 @@ namespace OpenWorld
                     var rect = w.SlotRect(c.x, c.z);
                     if (ChunkSnapshot.HasUnfoggedCell(w.map, rect)) FrozenChunks.Capture(w, c.x, c.z, rect);
                     snaps.Add((c, ChunkSnapshot.Capture(w.map, rect)));
-                    if (timer.Elapsed.TotalMilliseconds >= 6) { yield return true; timer.Restart(); }
+                    if (LoadBudget.Over(timer, 6)) { yield return true; timer.Restart(); }
                 }
                 foreach (var _ in ChunkSnapshot.UnloadManySteps(w.map, snaps.Select(p => p.snap).ToList(), metadata: false, clearToVoid: false, closingMap: true))
                     yield return true;
@@ -572,7 +631,7 @@ namespace OpenWorld
             double rewriteMs = 0, releaseMs = 0, deinitMs = 0;
             if (next != null)
             { Perf.PerfProbe.Hitch("close"); ChunkSnapshot.RewriteStore(w.map, next.map); rewriteMs = sw.Elapsed.TotalMilliseconds; yield return true; sw.Restart(); }
-            Perf.PerfProbe.Hitch("close"); var viewed = Find.CurrentMap == w.map;
+            Perf.PerfProbe.Hitch("close"); var viewed = Mp.ViewedMap == w.map;
             if (viewed && next != null) Current.Game.CurrentMap = next.map;
             w.Building = true; // no rendering, ticking or background mesh work while releasing meshes
             using (var rel = WindowMeshes.Release(w.map).GetEnumerator())
@@ -608,7 +667,7 @@ namespace OpenWorld
                 Messages.Message(refusal ?? "A traveller is carrying a pawn.", MessageTypeDefOf.RejectInput, false);
                 foreach (var step in CloseSteps(to)) yield return step; yield break;
             }
-            bool viewed = Find.CurrentMap == from.map;
+            bool viewed = Mp.ViewedMap == from.map;
             var owner = All.FirstOrDefault(w => w != to && w.Owns(w.ResolveChunk(arrivalChunk).x, arrivalChunk.z));
             if (owner != null)
             {
@@ -645,6 +704,8 @@ namespace OpenWorld
                 foreach (var step in CloseSteps(to)) yield return step; yield break;
             }
             var pawns = Travellers(from).Select(p => (pawn: p, cell: p.Position, drafted: p.Drafted, area: p.playerSettings?.AreaRestrictionInPawnCurrentMap)).ToList();
+            // A window doesn't tick while it's built; its group arrives on the clock it left.
+            Mp.JoinTimeline(to.map, from.map);
             cells = cells.Where(c => c.Standable(to.map) && c.GetEdifice(to.map) == null).ToList();
             if (cells.Count == 0) cells.Add(ClearArrival(to, arrivalChunk));
             LastArrivalBuilt = to.Pending.Count == 0;

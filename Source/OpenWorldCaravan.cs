@@ -285,8 +285,20 @@ namespace OpenWorld
             var chunk = home.Arrival;
             var grid = GlobalGrid.Current;
             var tile = new PlanetTile(grid.TileAtChunk(chunk.x, chunk.z), Find.WorldGrid.Surface);
+            MpSync.Caravan(this, MpSync.CaravanOp.Home, tile, chunk * GlobalGrid.ChunkSize + new IntVec3(25, 0, 25));
+        }
+
+        internal void OrderHomeTo(PlanetTile tile, IntVec3 globalCell)
+        {
             StopMemberMarchJobs();
-            OrderToCell(tile, chunk * GlobalGrid.ChunkSize + new IntVec3(25, 0, 25), CaravanArrivalKind.ReturnHome, null);
+            OrderToCell(tile, globalCell, CaravanArrivalKind.ReturnHome, null);
+        }
+
+        internal void Resume()
+        {
+            Paused = false;
+            lastAdvanceDist = int.MaxValue;
+            stallTicks = 0;
         }
 
         internal static IntVec3 ClampToWalkablePolar(IntVec3 globalCell, int circCells, int southPoleRow, int northPoleRow)
@@ -923,16 +935,7 @@ namespace OpenWorld
                     icon = TexCommand.PauseCaravan,
                     hotKey = KeyBindingDefOf.Misc1,
                     isActive = () => Paused,
-                    toggleAction = () =>
-                    {
-                        if (Paused)
-                        {
-                            Paused = false;
-                            lastAdvanceDist = int.MaxValue;
-                            stallTicks = 0;
-                        }
-                        else PauseMarch("Paused by player");
-                    }
+                    toggleAction = () => MpSync.Caravan(this, Paused ? MpSync.CaravanOp.Resume : MpSync.CaravanOp.Pause)
                 };
             }
 
@@ -955,12 +958,12 @@ namespace OpenWorld
                         {
                             if (target.WorldObject is Settlement s && s.Faction != Faction.OfPlayer)
                             {
-                                OrderByTile(s.Tile);
+                                MpSync.Caravan(this, MpSync.CaravanOp.ByTile, s.Tile);
                                 return true;
                             }
                             if (target.Tile.Valid && target.Tile.Layer == Find.WorldGrid.Surface && !Find.World.Impassable(target.Tile))
                             {
-                                OrderByTile(target.Tile);
+                                MpSync.Caravan(this, MpSync.CaravanOp.ByTile, target.Tile);
                                 return true;
                             }
                             return false;
@@ -998,11 +1001,7 @@ namespace OpenWorld
                         icon = TradeTex,
                         action = () =>
                         {
-                            if (neg != null)
-                            {
-                                Find.WindowStack.Add(new Dialog_Trade(neg, nearby));
-                                PawnRelationUtility.Notify_PawnsSeenByPlayer_Letter_Send(nearby.Goods.OfType<Pawn>(), "LetterRelatedPawnsTradingWithSettlement".Translate(Faction.OfPlayer.def.pawnsPlural), LetterDefOf.NeutralEvent);
-                            }
+                            if (neg != null) MpSync.Trade(neg, nearby, false);
                         }
                     };
                     if (neg == null) cmd.Disable("CommandTradeFailNoNegotiator".Translate());
@@ -1018,7 +1017,7 @@ namespace OpenWorld
                             defaultLabel = "OfferGifts".Translate(),
                             defaultDesc = "Offer gifts to improve relations.",
                             icon = TradeTex,
-                            action = () => Find.WindowStack.Add(new Dialog_Trade(neg, nearby, giftsOnly: true))
+                            action = () => MpSync.Trade(neg, nearby, true)
                         };
                     }
                 }
@@ -1029,7 +1028,7 @@ namespace OpenWorld
                 defaultLabel = "Disband caravan",
                 defaultDesc = "Disband this caravan, leaving its members on the map under manual control.",
                 icon = DisbandTex,
-                action = () => Disband()
+                action = () => MpSync.Caravan(this, MpSync.CaravanOp.Disband)
             };
         }
 

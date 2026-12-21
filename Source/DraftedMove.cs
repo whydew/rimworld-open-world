@@ -40,7 +40,7 @@ namespace OpenWorld
                         .ToList();
                     if (drafted.Count > 0)
                     {
-                        w.WalkToGlobal(drafted, globalCell);
+                        MpSync.Walk(w.map, drafted, globalCell);
                         Event.current.Use();
                         return false;
                     }
@@ -106,14 +106,15 @@ namespace OpenWorld
         {
             static void Postfix(Pawn ___pawn)
             {
-                if (!Window.IssuingWalkJob) ___pawn?.Map?.GetComponent<Window>()?.CancelWalk(___pawn);
+                if (!Window.IssuingWalkJob && !Mp.Sending) ___pawn?.Map?.GetComponent<Window>()?.CancelWalk(___pawn);
             }
         }
 
         [HarmonyPatch(typeof(FloatMenuOptionProvider_DraftedMove), nameof(FloatMenuOptionProvider_DraftedMove.PawnGotoAction))]
         static class Patch_CancelWalkOnGoto
         {
-            static void Postfix(Pawn pawn) => pawn?.Map?.GetComponent<Window>()?.CancelWalk(pawn);
+            // In multiplayer the goto's synced TryTakeOrderedJob cancels the walk (Patch_CancelWalkOnJob).
+            static void Postfix(Pawn pawn) { if (!Mp.Sending) pawn?.Map?.GetComponent<Window>()?.CancelWalk(pawn); }
         }
 
         [HarmonyPatch(typeof(Pawn_DraftController), nameof(Pawn_DraftController.Drafted), MethodType.Setter)]
@@ -121,7 +122,7 @@ namespace OpenWorld
         {
             static void Postfix(Pawn ___pawn, bool value)
             {
-                if (!value) ___pawn?.Map?.GetComponent<Window>()?.CancelWalk(___pawn);
+                if (!value && !Mp.Sending) ___pawn?.Map?.GetComponent<Window>()?.CancelWalk(___pawn);
             }
         }
 

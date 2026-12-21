@@ -100,17 +100,13 @@ namespace OpenWorld
             var options = new List<FloatMenuOption>();
             if (fast != null) options.Add(new FloatMenuOption("Fast travel to " + fast.Name, () => FastTravel.GroupMenu(fast)));
             void Rename(Place p) => Find.WindowStack.Add(new NamePlace(p.Name, name =>
-            {
-                p.Name = name;
-                if (!places.Contains(p)) places.Add(p);
-                Refresh(true);
-            }));
+                MpSync.NamePlace(places.IndexOf(p), name, p.TileId, p.Chunk, p.Site)));
             options.Add(new FloatMenuOption("Add map marker...", () => Rename(new Place { Name = "Marker", TileId = tile.tileId, Chunk = Destinations.Address(tile) })));
             foreach (var p in places.Where(p => !p.Site && (Tile(p) == tile ||
                 OnScreen(p.Chunk, out var point) && Centered(point + new Vector2(0, 21), 190, 25).Contains(mouse))))
             {
                 options.Add(new FloatMenuOption("Rename " + p.Name + "...", () => Rename(p)));
-                options.Add(new FloatMenuOption("Remove " + p.Name, () => places.Remove(p)));
+                options.Add(new FloatMenuOption("Remove " + p.Name, () => MpSync.RemovePlace(places.IndexOf(p))));
                 AddRoutes(options, p);
             }
             if (outposts.Count > 0)
@@ -123,6 +119,31 @@ namespace OpenWorld
             e.Use();
         }
 
+        /// <summary>Names the place at <paramref name="index"/>; -1 adds a place, or names the outpost designation at <paramref name="chunk"/>.</summary>
+        internal void SetPlaceName(int index, string name, int tileId, IntVec3 chunk, bool site)
+        {
+            var p = index >= 0 && index < places.Count ? places[index] : site ? Designation(chunk) : null;
+            if (p == null) places.Add(p = new Place { TileId = tileId, Chunk = chunk, Site = site });
+            p.Name = name;
+            Refresh(true);
+        }
+        internal void RemovePlace(int index)
+        {
+            if (index < 0 || index >= places.Count) return;
+            places.RemoveAt(index);
+            Refresh(true);
+        }
+        internal void SetOutpost(IntVec3 chunk, bool retired, bool home)
+        {
+            var p = Designation(chunk);
+            if (p == null) places.Add(p = new Place { Chunk = chunk, Name = "Outpost", Site = true, TileId = -1 });
+            p.Retired = retired;
+            if (home) Primary = chunk;
+            else if (Primary == chunk) Primary = IntVec3.Invalid;
+            UpdateQuestHome();
+            Refresh(true);
+        }
+
         static void AddRoutes(List<FloatMenuOption> options, Place p)
         {
             var tile = Tile(p);
@@ -130,23 +151,15 @@ namespace OpenWorld
                 options.Add(new FloatMenuOption($"Send {caravan.Label} to {p.Name}", Find.World.Impassable(tile) || caravan.EventPaused ? null :
                     () =>
                     {
-                        if (p.Site) caravan.OrderToCell(tile, p.Chunk * 50 + new IntVec3(25, 0, 25), CaravanArrivalKind.Travel, null);
-                        else caravan.OrderToTile(tile);
+                        if (p.Site) MpSync.Caravan(caravan, MpSync.CaravanOp.ToCell, tile, p.Chunk * 50 + new IntVec3(25, 0, 25));
+                        else MpSync.Caravan(caravan, MpSync.CaravanOp.ToTile, tile);
                     }));
         }
 
         void Manage(IntVec3 chunk, Action<Place> rename)
         {
-            var p = Designation(chunk) ?? new Place { Chunk = chunk, Name = "Outpost", Site = true };
-            void Set(bool retired, bool home)
-            {
-                if (!places.Contains(p)) places.Add(p);
-                p.Retired = retired;
-                if (home) Primary = chunk;
-                else if (Primary == chunk) Primary = IntVec3.Invalid;
-                UpdateQuestHome();
-                Refresh(true);
-            }
+            var p = Designation(chunk) ?? new Place { Chunk = chunk, Name = "Outpost", Site = true, TileId = -1 };
+            void Set(bool retired, bool home) => MpSync.SetOutpost(chunk, retired, home);
             var options = new List<FloatMenuOption>
             {
                 new("Rename...", () => rename(p)),

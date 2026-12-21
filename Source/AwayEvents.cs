@@ -140,8 +140,13 @@ namespace OpenWorld
         }
         public override void GameComponentUpdate()
         {
-            if (AwayEvents.Pending.Count > 0 && Current.ProgramState == ProgramState.Playing
+            if (!Mp.Active && AwayEvents.Pending.Count > 0 && Current.ProgramState == ProgramState.Playing
                 && !LongEventHandler.AnyEventNowOrWaiting && !Loading.Busy) AwayEvents.Flush();
+        }
+        /// <summary>Multiplayer only, from <see cref="Mp.MapsTicked"/>: away reports change maps, so every peer applies them on the same map tick.</summary>
+        internal static void MpTick()
+        {
+            if (AwayEvents.Pending.Count > 0 && !Loading.Busy) AwayEvents.Flush();
         }
     }
 }

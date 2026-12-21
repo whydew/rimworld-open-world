@@ -166,6 +166,7 @@ namespace OpenWorld
             foreach (var m in MinimapMarkers.Markers) DrawMarker(w, view, local, m, now);
             foreach (var m in MinimapMarkers.Projectiles) DrawMarker(w, view, local, m, now);
             DrawPings(w, view, local, now);
+            DrawTeammates(w, view, local);
             GUI.EndGroup();
             GUI.color = color;
         }
@@ -256,6 +257,20 @@ namespace OpenWorld
                     GUI.DrawTexture(new Rect(p.x - s / 2, p.y - s / 2, s, s), ring);
                 }
                 MinimapMarkers.DrawShape(new Rect(p.x, p.y, 0, 0), MarkerShape.Diamond, tint, 6);
+            }
+        }
+
+        /// <summary>Other players' cursors on this window, in their colors, so each player sees where the others are looking.</summary>
+        static void DrawTeammates(Window w, MinimapView view, Rect image)
+        {
+            foreach (var (name, _, tint, cell) in Mp.Teammates(w.map))
+            {
+                var p = PointAt(view, image, Offset(w, new Vector2(cell.x + .5f, cell.z + .5f)));
+                MinimapMarkers.DrawShape(new Rect(p.x, p.y, 0, 0), MarkerShape.Diamond, tint, 8);
+                var anchor = Text.Anchor; Text.Anchor = TextAnchor.LowerCenter; Text.Font = GameFont.Tiny;
+                GUI.color = Color.white;
+                Widgets.Label(new Rect(p.x - 60, p.y - 22, 120, 18), name);
+                Text.Anchor = anchor; Text.Font = GameFont.Small;
             }
         }
 
@@ -578,11 +593,14 @@ namespace OpenWorld
                 {
                     var c = CellAt(w, View(w), image, e.mousePosition);
                     var local = Local(w, c.x, c.z);
-                    Find.WindowStack.Add(new FloatMenu(new List<FloatMenuOption>
+                    var options = new List<FloatMenuOption>
                     {
                         new("Ping here", () => MinimapPings.PingLocal(w, local, PingKind.Player)),
                         new("Copy location for bug report", () => CopyLocation(w, c.x, c.z)),
-                    }));
+                    };
+                    foreach (var (name, map, _, cell) in Mp.Teammates())
+                        options.Add(new FloatMenuOption("Jump to " + name, () => CameraJumper.TryJump(new GlobalTargetInfo(cell, map))));
+                    Find.WindowStack.Add(new FloatMenu(options));
                     e.Use();
                 }
                 else if (handle.Contains(e.mousePosition))

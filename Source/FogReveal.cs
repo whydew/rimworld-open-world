@@ -68,7 +68,7 @@ namespace OpenWorld
                     if (ci.Contains(next) && fg.IsFogged(next) && edGrid[ci.CellToIndex(next)]?.def.MakeFog == true)
                         fg.Unfog(next);
                 }
-                if (timer.Elapsed.TotalMilliseconds >= 4)
+                if (LoadBudget.Over(timer, 4))
                 {
                     yield return true;
                     if (torus) neighbours = new Cylinder.Neighbours(map);
