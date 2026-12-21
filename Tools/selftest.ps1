@@ -263,7 +263,7 @@ try {
             } else {
                 if ($NormalProbe -and $nextMode -eq 'expedition') { $gameArgs += '-openWorldNormalProbe' }
                 # Multiplayer joiners start at the main menu; the host learns how many players to wait for.
-                if ($nextMode -notin @('mpclient', 'mplate', 'mfclient')) { $gameArgs += '-quicktest' }
+                if ($nextMode -notin @('mpclient', 'mplate', 'mfclient', 'mpwatch')) { $gameArgs += '-quicktest' }
                 if ($nextMode -match '^m[pf]') { $gameArgs += "-openWorldMpPlayers=$(@($modeList | Where-Object { $_ -match '^m[pf]' }).Count)" }
                 $gameArgs += "-openWorldLog=$logPath"
                 if ($useNoPerf) { $gameArgs += '-openWorldNoPerf' }
@@ -344,7 +344,10 @@ foreach ($m in $modeList) {
     Write-Output "==== $m (done=$($inst.Done), ${seconds}s) ===="
     if (Test-Path $logPath) {
         Select-String -Path $logPath -Pattern '\[OWTEST\]' | ForEach-Object { $_.Line }
-        $errMatches = @(Select-String -Path $logPath -Pattern ' ERROR |Exception' -Context 0, 6)
+        # Multiplayer's server throws while refusing a client that connects before the host is ready; the client retries.
+        $errMatches = @(Select-String -Path $logPath -Pattern ' ERROR |Exception' -Context 0, 6 |
+            Where-Object { $_.Line -notmatch 'MpServerLog: Exception ticking the server: System\.NullReferenceException' -or
+                ($_.Context.PostContext -join "`n") -notmatch 'ServerDisconnectPacket\.Bind' })
         if ($errMatches.Count -gt 0) {
             Write-Output "---- errors in log ($($errMatches.Count)) ----"
             $errMatches | Select-Object -First 20 | ForEach-Object { $_.Line; $_.Context.PostContext }

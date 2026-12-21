@@ -20,9 +20,12 @@ namespace OpenWorld
         static MpSync() { if (MP.enabled) MP.RegisterAll(); }
 
         /// <summary>Walks drafted <paramref name="pawns"/> toward a global cell, past the window's edge.</summary>
+        public static void Walk(Map map, List<Pawn> pawns, IntVec3 globalTarget) => WalkTo(map, pawns, globalTarget.x, globalTarget.z);
+
+        // Multiplayer syncs an IntVec3 as three shorts; global cells are larger, so they go as ints.
         [SyncMethod, MethodImpl(MethodImplOptions.NoInlining)]
-        public static void Walk(Map map, List<Pawn> pawns, IntVec3 globalTarget) =>
-            map?.GetComponent<Window>()?.WalkToGlobal(pawns, globalTarget);
+        static void WalkTo(Map map, List<Pawn> pawns, int globalX, int globalZ) =>
+            map?.GetComponent<Window>()?.WalkToGlobal(pawns, new IntVec3(globalX, 0, globalZ));
 
         /// <summary>Fast travels a window's group to the destination at <paramref name="destination"/> in <see cref="Destinations"/>.</summary>
         [SyncMethod, MethodImpl(MethodImplOptions.NoInlining)]
@@ -43,11 +46,12 @@ namespace OpenWorld
         /// <summary>A caravan order from the UI, run on the map of the caravan's window.</summary>
         internal static void Caravan(OpenWorldCaravan c, CaravanOp op, PlanetTile tile = default, IntVec3 cell = default,
             CaravanArrivalKind kind = CaravanArrivalKind.Travel, Settlement settlement = null) =>
-            CaravanOrder(c.LiveWindow?.map, c.ID, (int)op, tile, cell, (int)kind, settlement?.ID ?? -1);
+            CaravanOrder(c.LiveWindow?.map, c.ID, (int)op, tile, cell.x, cell.y, cell.z, (int)kind, settlement?.ID ?? -1);
 
         [SyncMethod, MethodImpl(MethodImplOptions.NoInlining)]
-        static void CaravanOrder(Map map, int caravan, int op, PlanetTile tile, IntVec3 cell, int kind, int settlement)
+        static void CaravanOrder(Map map, int caravan, int op, PlanetTile tile, int cellX, int cellY, int cellZ, int kind, int settlement)
         {
+            var cell = new IntVec3(cellX, cellY, cellZ); // a global cell: too large for Multiplayer's IntVec3 sync
             var c = OpenWorldCaravan.All.FirstOrDefault(x => x.ID == caravan);
             if (c == null || c.Destroyed) return;
             var s = settlement < 0 ? null : Find.WorldObjects.Settlements.FirstOrDefault(x => x.ID == settlement);

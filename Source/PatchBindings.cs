@@ -31,6 +31,8 @@ namespace OpenWorld
                 var defaults = HarmonyMethod.Merge(HarmonyMethodExtensions.GetFromType(type));
                 var provider = AccessTools.DeclaredMethod(type, "TargetMethods");
                 var targets = ((IEnumerable<MethodBase>)provider?.Invoke(null, null))?.ToArray();
+                if (targets == null && AccessTools.DeclaredMethod(type, "TargetMethod") is { } single)
+                    targets = new[] { (MethodBase)single.Invoke(null, null) };
                 foreach (var method in AccessTools.GetDeclaredMethods(type))
                 {
                     if (method.Name is not ("Prefix" or "Postfix" or "Transpiler" or "Finalizer") &&

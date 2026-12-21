@@ -21,6 +21,7 @@ namespace OpenWorld
             if (Loading.Busy && !preparing) return "A window operation is already in progress.";
             if (w.Idle || !Find.Maps.Contains(w.map) || w.Group.Count == 0) return "This group is no longer available.";
             if (!d.Discovered) return "This destination has not been discovered.";
+            if (w.Group.Select(p => p.Faction ?? p.HostFaction).Distinct().Count() > 1) return "Another colony's people are here.";
             if (d.Settlement != null && d.Settlement.Destroyed) return "This settlement no longer exists.";
             // A colonist in a cryptosleep casket or similar would stay behind with the building.
             if (w.map.mapPawns.AllPawnsUnspawned.Any(p => (p.Faction == Faction.OfPlayer || p.IsPrisonerOfColony) && p.ParentHolder is not Pawn_CarryTracker && p.ParentHolder is not Pawn_InventoryTracker)) return "A colonist is inside a building.";

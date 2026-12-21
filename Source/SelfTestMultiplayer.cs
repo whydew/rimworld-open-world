@@ -5,6 +5,8 @@ using System.Linq;
 using System.Reflection;
 using HarmonyLib;
 using RimWorld;
+using RimWorld.Planet;
+using Multiplayer.API;
 using UnityEngine;
 using Verse;
 using Verse.AI;
@@ -56,6 +58,8 @@ namespace OpenWorld
             AppDomain.CurrentDomain.ProcessExit += (_, _) => { writer?.Flush(); writer?.Dispose(); writer = null; };
             harmony.Patch(AccessTools.Method(typeof(Mp), nameof(Mp.MapsTicked)), postfix: new HarmonyMethod(typeof(MpTrace), nameof(Tick)));
             Loading.StepDone += Step;
+            harmony.Patch(AccessTools.Method(typeof(Pawn_JobTracker), nameof(Pawn_JobTracker.TryTakeOrderedJob)), postfix: new HarmonyMethod(typeof(MpTrace), nameof(Ordered)));
+            if (postContext != null) harmony.Patch(postContext, postfix: new HarmonyMethod(typeof(MpTrace), nameof(Context)));
             // -openWorldTraceDraws: also log every random draw in loading steps (slow enough to change frame timing).
             if (!GenCommandLine.CommandLineArgPassed("openWorldTraceDraws")) return;
             var draw = new HarmonyMethod(typeof(MpTrace), nameof(Draw));
@@ -69,6 +73,27 @@ namespace OpenWorld
             var frames = new System.Diagnostics.StackTrace(2, false).GetFrames();
             writer.WriteLine($"    rand {iterations.GetValue(null)} " + string.Join(" < ", frames.Take(7).Select(f => f.GetMethod() is { } m ? m.DeclaringType?.Name + "." + m.Name : "?")));
         }
+        // Every ordered job of a colonist, with its callers.
+        static void Ordered(Pawn ___pawn, Job job, bool __result)
+        {
+            if (writer == null || ___pawn.Faction is not { IsPlayer: true } || !___pawn.RaceProps.Humanlike) return;
+            var w = ___pawn.Map?.GetComponent<Window>();
+            var frames = new System.Diagnostics.StackTrace(1, false).GetFrames();
+            writer.WriteLine($"  order {___pawn.LabelShort} map={___pawn.Map?.uniqueID} at={___pawn.Position} {job?.def?.defName}->{job?.targetA.Cell} ok={__result} " +
+                string.Join(" < ", frames.Take(9).Select(f => f.GetMethod() is { } m ? m.DeclaringType?.Name + "." + m.Name : "?")));
+        }
+        static readonly MethodInfo postContext = AccessTools.Method("Multiplayer.Client.AsyncTimeComp:PostContext");
+        static readonly FieldInfo compMap = Mp.MpField("Multiplayer.Client.AsyncTimeComp:map"), compRand = Mp.MpField("Multiplayer.Client.AsyncTimeComp:randState");
+        static readonly MethodInfo asyncTimeOf = AccessTools.Method("Multiplayer.Client.Extensions:AsyncTime");
+        static string MapRand(Map m) => asyncTimeOf?.Invoke(null, new object[] { m }) is { } c ? $"{(ulong)compRand.GetValue(c) >> 32}" : "?";
+        // Every map context that closes (map ticks, commands, Open World's window work), with the map's random state after it.
+        static void Context(object __instance)
+        {
+            if (writer == null) return;
+            var frames = new System.Diagnostics.StackTrace(2, false).GetFrames();
+            writer.WriteLine($"  ctx map={(compMap.GetValue(__instance) as Map)?.uniqueID} rand={(ulong)compRand.GetValue(__instance) >> 32} " +
+                string.Join(" < ", frames.Take(4).Select(f => f.GetMethod() is { } m ? m.DeclaringType?.Name + "." + m.Name : "?")));
+        }
         static string RandState() => $"{seed.GetValue(null)}:{iterations.GetValue(null)}";
         static int PawnHash(Map map)
         {
@@ -77,12 +102,13 @@ namespace OpenWorld
                 h = Gen.HashCombineInt(h, Gen.HashCombineInt(p.thingIDNumber, Gen.HashCombineInt(p.Position.GetHashCode(), p.CurJobDef?.shortHash ?? 0)));
             return h;
         }
+        static int ticks;
         static void Tick()
         {
             if (writer == null || !Mp.Active) return;
-            writer.WriteLine($"t={Find.TickManager.TicksGame} rand={RandState()} busy={Loading.Busy} units={LoadBudget.Units} maps=" +
-                string.Join(";", Find.Maps.Select(m => $"{m.uniqueID}:{m.listerThings.AllThings.Count}:{PawnHash(m)}:{(WindowCreation.Suspended(m) ? "S" : "-")}")));
-            if (Find.TickManager.TicksGame % 60 == 0) writer.Flush();
+            writer.WriteLine($"t={Mp.Clock(Find.Maps[0]).ticks} busy={Loading.Busy} units={LoadBudget.Units} maps=" +
+                string.Join(";", Find.Maps.Select(m => $"{m.uniqueID}:{m.listerThings.AllThings.Count}:{PawnHash(m)}:{MapRand(m)}:{(WindowCreation.Suspended(m) ? "S" : "-")}")));
+            if (++ticks % 60 == 0) writer.Flush();
         }
         static void Step()
         {
@@ -119,6 +145,31 @@ namespace OpenWorld
         static int MpPlayers => GenCommandLine.TryGetCommandLineArg("openWorldMpPlayers", out var s) && int.TryParse(s, out int n) ? n : 2;
         static bool AllPlaying() => MpQa.Condition("players_playing", ("minPlayers", MpPlayers)).met;
         static int MaxRecycles() => Windows.All.Select(w => w.Recycles).DefaultIfEmpty(0).Max();
+        static readonly object[] none = new object[0];
+        /// <summary>Multiplayer sends a player's cursor and map only while the game window has focus; test instances don't.</summary>
+        static void SendCursor()
+        {
+            var session = AccessTools.Field(AccessTools.TypeByName("Multiplayer.Client.Multiplayer"), "session")?.GetValue(null);
+            var cursors = session == null ? null : AccessTools.Field(session.GetType(), "playerCursors")?.GetValue(session);
+            if (cursors == null) return;
+            // The cursor carries a map only from a map view.
+            if (WorldRendererUtility.WorldSelected) CameraJumper.TryHideWorld();
+            if (Find.CurrentMap == null && Find.Maps.Count > 0) Current.Game.CurrentMap = Find.Maps[0];
+            AccessTools.Method(cursors.GetType(), "SendVisuals")?.Invoke(cursors, none);
+        }
+        /// <summary>What each player's cursor says, for a failed teammate check.</summary>
+        static string CursorState() => $"me map={Find.CurrentMap?.Index} world={WorldRendererUtility.WorldSelected}; " +
+            string.Join(", ", MP.GetPlayers().Select(p => $"{p.Username} map={AccessTools.Field(p.GetType(), "map")?.GetValue(p)}"));
+        /// <summary>Saves Multiplayer's desync report (random-draw traces around the difference) to its Desyncs folder.</summary>
+        static IEnumerable<Func<bool>> SaveDesync()
+        {
+            var window = Find.WindowStack.Windows.FirstOrDefault(w => w.GetType().Name == "DesyncedWindow");
+            var info = window == null ? null : AccessTools.Field(window.GetType(), "desyncInfo")?.GetValue(window);
+            if (info == null) yield break;
+            yield return RealUntil(() => (bool)AccessTools.PropertyGetter(info.GetType(), "ReadyToSave").Invoke(info, none), 60);
+            AccessTools.Method(info.GetType(), "Save").Invoke(info, new object[] { null });
+            SelfTest.Info("mp desync report saved to Multiplayer's Desyncs folder");
+        }
         static bool Disconnected() => Find.WindowStack.Windows.Any(w => w.GetType().Name == "DisconnectedWindow");
         static bool mpJoined;
 
@@ -183,7 +234,7 @@ namespace OpenWorld
             SelfTest.Check(speed.ok, $"mp: synced speed change ({speed.code}: {speed.message})");
 
             int maxRecycles = 0; bool walked = false, home = false, everyone = false;
-            float started = Time.realtimeSinceStartup, lastStatus = 0f;
+            float started = Time.realtimeSinceStartup, lastStatus = 0f, resumed = 0f;
             while (!MpQa.Desynced && Time.realtimeSinceStartup - started < 1500)
             {
                 maxRecycles = Math.Max(maxRecycles, MaxRecycles());
@@ -192,6 +243,12 @@ namespace OpenWorld
                 // A peer that desyncs or quits ends the run.
                 bool all = AllPlaying(); everyone |= all;
                 if (everyone && !all) { MpStatus("host lost a peer"); break; }
+                // Multiplayer pauses everything while a player joins, until someone unpauses.
+                if (all && Find.TickManager.Paused && Time.realtimeSinceStartup - resumed > 10f)
+                {
+                    resumed = Time.realtimeSinceStartup;
+                    SelfTest.Info($"mp host resumes after a join: {MpQa.Action("set_speed", ("speed", "Superfast")).code}");
+                }
                 if (Time.realtimeSinceStartup - lastStatus > 15f) { lastStatus = Time.realtimeSinceStartup; MpStatus("host"); }
                 yield return Frames(30);
             }
@@ -216,7 +273,7 @@ namespace OpenWorld
             // Wait for the host's speed change, so orders go to a running game.
             yield return RealUntil(() => Find.TickManager.CurTimeSpeed != TimeSpeed.Paused, 60);
 
-            int maxRecycles = 0, travels = 0; bool desynced = false, home = false;
+            int maxRecycles = 0, travels = 0, target = MpRecycles; bool desynced = false, home = false, held = false;
             float lastStatus = 0f, lastLeg = -999f, travelAt = 0f, started = Time.realtimeSinceStartup;
             while (Time.realtimeSinceStartup - started < 1500)
             {
@@ -228,10 +285,13 @@ namespace OpenWorld
                 var window = MpGroupWindow();
                 // With a late joiner in the run, hold after the first recycle until it is in, so it joins mid-expedition.
                 bool hold = maxRecycles >= 1 && !AllPlaying() && Time.realtimeSinceStartup - started < 900;
+                // Once it is in, walk two more recycles so it sees some.
+                if (hold) held = true;
+                else if (held) { held = false; target = Math.Max(target, maxRecycles + 2); }
                 if (window != null && !Loading.Busy && !hold)
                 {
                     var group = window.Group.Where(p => p.IsColonistPlayerControlled).ToList();
-                    if (maxRecycles < MpRecycles)
+                    if (maxRecycles < target)
                     {
                         foreach (var p in group.Where(p => !p.Drafted)) p.drafter.Drafted = true; // synced by Multiplayer
                         if (group.All(p => p.Drafted) && (Time.realtimeSinceStartup - lastLeg > 20f || group.All(p => !p.pather.Moving)))

@@ -191,15 +191,16 @@ namespace OpenWorld
             if (!job.Started) { job.Started = true; LoadBudget.Units = 0; }
             long start = LoadBudget.Units; int steps = 0;
             inMpTick = true;
-            // A window's job sees its own faction's colony: Faction.OfPlayer, zones, areas and designations.
-            var map = job.Owner?.map;
-            Mp.PushFaction(map, job.Owner?.Faction);
+            // A window's job runs as its window ticks: on its clock, with its faction's colony (Faction.OfPlayer, zones,
+            // areas and designations).
+            var map = job.Owner?.map is { } m && Find.Maps.Contains(m) ? m : Find.Maps[0];
             try
             {
-                while (jobs.Count > 0 && jobs.Peek() == job && steps++ < MpStepsPerTick && LoadBudget.Units - start < MpUnitsPerTick)
-                    if (!Instance.Step()) break;
+                using (new Mp.MapContext(map))
+                    while (jobs.Count > 0 && jobs.Peek() == job && steps++ < MpStepsPerTick && LoadBudget.Units - start < MpUnitsPerTick)
+                        if (!Instance.Step()) break;
             }
-            finally { inMpTick = false; Mp.PopFaction(map); }
+            finally { inMpTick = false; }
             WindowCreation.InvalidateSuspended();
         }
         public override void GameComponentUpdate()

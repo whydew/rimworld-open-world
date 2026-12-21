@@ -206,7 +206,13 @@ namespace OpenWorld
         public const int Hysteresis = 2;
         const int SplitCellHysteresis = 25;
         public static IntVec3? SplitCenter;
-        public Windows(Game game) { inTransit.Clear(); }
+        public Windows(Game game) { inTransit.Clear(); mpSteps = 0; }
+        /// <summary>
+        /// Multiplayer only: how many times <see cref="ManagerTick"/> has been called. With async time no map's clock
+        /// counts every call, so the manager keeps its own, saved so a peer that joins counts the same.
+        /// </summary>
+        static int mpSteps;
+        public override void ExposeData() { Scribe_Values.Look(ref mpSteps, "mpSteps"); }
         static List<Window> cachedAll = new List<Window>();
         static int cachedAllKey;
         static int cachedAllCount = -1;
@@ -253,7 +259,7 @@ namespace OpenWorld
             return Math.Max(Math.Min(dx, circumference - dx), Math.Abs(a.z - b.z));
         }
         public static List<Thing> Loaders(Window w) => w.map.listerThings.ThingsOfDef(DefDatabase<ThingDef>.GetNamed("OpenWorld_ChunkLoader"))
-            .Where(t => t.Spawned && t.Faction == w.Faction && Owns(w, t)).ToList();
+            .Where(t => t.Spawned && t.Faction is { IsPlayer: true } && Owns(w, t)).ToList();
         static bool Owns(Window w, Thing t) { var c = Chunk(w, t); return w.Owns(c.x, c.z); }
         // Colonists still inside an incoming drop pod (non-quick starts) aren't spawned yet;
         // the pod holding them anchors the window so it isn't closed as empty.
@@ -261,10 +267,10 @@ namespace OpenWorld
             .Concat(w.map.mapPawns.AllPawnsUnspawned.Where(Window.PlayerPawn).Select(p => p.SpawnedParentOrMe).Where(t => t != null).Distinct()).ToList();
         public static int Near(Window w, IntVec3 c) => Anchors(w).Select(p => Distance(c, Chunk(w, p))).DefaultIfEmpty(int.MaxValue / 2).Min();
         public override void GameComponentTick() { if (!Mp.Active) ManagerTick(); }
-        /// <summary>Splits, merges, recycles and closes windows. Alone it runs on the game tick; in multiplayer on <see cref="Mp.MapsTicked"/>.</summary>
+        /// <summary>Splits, merges, recycles and closes windows. Alone it runs on the game tick; in multiplayer from <see cref="Mp.MapsTicked"/>.</summary>
         internal static void ManagerTick()
         {
-            if (Find.TickManager.TicksGame % 30 != 0) return;
+            if ((Mp.Active ? ++mpSteps : Find.TickManager.TicksGame) % 30 != 0) return;
             Destinations.Current.DiscoverNearby(); WorldOverlay.Refresh();
             if (Loading.Busy || GravshipLanding.InProgress) return;
             SiteRecord.Update();
@@ -298,7 +304,8 @@ namespace OpenWorld
                 foreach (var w in All.Where(w => !w.Fixed && !w.Building))
                 {
                     var clusters = Clusters(w);
-                    if (clusters.Count > 1) { Split(w, clusters.OrderBy(c => c.Any(t => t is Pawn) ? 1 : 0).ThenBy(c => c.Count).ThenByDescending(c => Distance(Center(c.Select(p => Chunk(w, p))), w.Center)).First()); break; }
+                    // Another colony's group leaves first, so a window stays with the colony that owns it.
+                    if (clusters.Count > 1) { Split(w, clusters.OrderBy(c => c.Any(t => t is Pawn) ? 1 : 0).ThenBy(c => c.Any(t => t is Pawn p && p.Faction == w.Faction) ? 1 : 0).ThenBy(c => c.Count).ThenByDescending(c => Distance(Center(c.Select(p => Chunk(w, p))), w.Center)).First()); break; }
                 }
             Rebalance();
         }
@@ -475,8 +482,6 @@ namespace OpenWorld
         static bool CanMerge(Window from, Window to)
         {
             if (to.Fixed || from.Building || to.Building) return false;
-            // Rival colonies (Multiplayer's multifaction) keep separate windows.
-            if (from.Faction != to.Faction) return false;
             var af = Anchors(from); var at = Anchors(to);
             if (af.Count == 0 || at.Count == 0) return false;
             int range = MergeRange(from, to);
@@ -490,8 +495,7 @@ namespace OpenWorld
         }
         public static List<Pawn> Travellers(Window w)
         {
-            var faction = w.Faction;
-            return w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction == faction || p.IsPrisoner && p.HostFaction == faction).ToList();
+            return w.map.mapPawns.AllPawnsSpawned.Where(p => p.Faction is { IsPlayer: true } || p.IsPrisoner && p.HostFaction is { IsPlayer: true }).ToList();
         }
         public static string CheckOwnership()
         {

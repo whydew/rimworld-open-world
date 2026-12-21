@@ -1,6 +1,6 @@
 # Multiplayer plan
 
-Status: in progress (2026-12-20); progress in [multiplayer-log.md](multiplayer-log.md). Uses the glossary in [open-world-design.md](open-world-design.md).
+Status: phases 0–6 built and passing their two-peer self-tests (2026-12-20); results in [multiplayer-log.md](multiplayer-log.md), open assumptions in [assumptions-to-review.md](assumptions-to-review.md). Not built (phase 5, see the async row of the assumptions): the gap cap, waiting out fights, speed nudging, and shifting stamps other than birth dates. Not yet tested: trade and fights between rival colonies (phase 4), the "re-base a window by a day" stress test (phase 5), and the minimap's "Jump to" teammate option by hand (phase 6). Known issue: an intermittent "wrong random state" desync between rival colonies (3 of 10 phase-4 runs, cause not found; see the log). Uses the glossary in [open-world-design.md](open-world-design.md).
 
 ## Goal
 

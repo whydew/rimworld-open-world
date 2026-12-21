@@ -66,10 +66,13 @@ namespace OpenWorld
             public List<CellRect> Slots = new List<CellRect>();
             public List<Thing> Unloaded = new List<Thing>();
         }
-        public static bool PlayerPawn(Thing thing) => PlayerPawn(thing, Faction.OfPlayer);
-        static bool PlayerPawn(Thing thing, Faction faction) =>
-            thing is Pawn p && ((p.RaceProps.Humanlike && p.Faction == faction) || p.IsPrisoner && p.HostFaction == faction);
-        /// <summary>The player faction this window belongs to. Only Multiplayer's multifaction mode has more than one.</summary>
+        /// <summary>
+        /// A colonist or prisoner of any player faction. Only Multiplayer's multifaction mode has more than one; rival
+        /// colonies share a window while they meet.
+        /// </summary>
+        public static bool PlayerPawn(Thing thing) =>
+            thing is Pawn p && ((p.RaceProps.Humanlike && p.Faction is { IsPlayer: true }) || p.IsPrisoner && p.HostFaction is { IsPlayer: true });
+        /// <summary>The player faction this window belongs to: its map's owner, whose zones and areas chunks load into.</summary>
         public Faction Faction => map.ParentFaction is { IsPlayer: true } f ? f : Faction.OfPlayer;
         List<Pawn> cachedGroup;
         int cachedGroupTick = -1, cachedGroupFrame = -1, cachedGroupSpawned = -1;
@@ -84,11 +87,10 @@ namespace OpenWorld
                 if (cachedGroup != null && cachedGroupTick == tick && cachedGroupFrame == frame && cachedGroupSpawned == count)
                     return cachedGroup;
                 var list = new List<Pawn>(cachedGroup?.Count ?? 4);
-                var faction = Faction;
                 for (int i = 0; i < count; i++)
                 {
                     var p = spawned[i];
-                    if (PlayerPawn(p, faction)) list.Add(p);
+                    if (PlayerPawn(p)) list.Add(p);
                 }
                 cachedGroup = list;
                 cachedGroupTick = tick;
@@ -390,7 +392,7 @@ namespace OpenWorld
                     foreach (var old in leaving.Where(c => Pending.Contains(SlotIndex(c.x, c.z))).ToList())
                     {
                         var snapshot = ChunkStore.Current.Take(old.x, old.z);
-                        if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick); SetOwned(old.x, old.z, true); SetSlotRestoredClean(old.x, old.z, !CatchUp.LastChangedVisuals); }
+                        if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, snapshot.Elapsed); SetOwned(old.x, old.z, true); SetSlotRestoredClean(old.x, old.z, !CatchUp.LastChangedVisuals); }
                         Pending.Remove(SlotIndex(old.x, old.z));
                         map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                         yield return true;
@@ -473,7 +475,7 @@ namespace OpenWorld
                 foreach (var old in leaving)
                 {
                     var snapshot = ChunkStore.Current.Take(old.x, old.z);
-                    if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, Find.TickManager.TicksGame - snapshot.UnloadTick); SetOwned(old.x, old.z, true); SetSlotRestoredClean(old.x, old.z, !CatchUp.LastChangedVisuals); }
+                    if (snapshot != null) { snapshot.Restore(map); CatchUp.Apply(map, snapshot, snapshot.Elapsed); SetOwned(old.x, old.z, true); SetSlotRestoredClean(old.x, old.z, !CatchUp.LastChangedVisuals); }
                     Pending.Remove(SlotIndex(old.x, old.z));
                     map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); yield return true;
                 }

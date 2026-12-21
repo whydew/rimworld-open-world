@@ -94,7 +94,8 @@ namespace OpenWorld
             { Run("mutator:" + mutator.defName, () => mutator.Worker?.Init(map)); if (LoadBudget.Over(frameTimer, 4)) { yield return true; frameTimer.Restart(); } }
             Run("layout", () =>
             {
-                map.areaManager.AddStartingAreas(); map.weatherDecider.StartInitialWeather();
+                if (map.areaManager.Home == null) map.areaManager.AddStartingAreas(); // Mp.SetupMap may have added them
+                map.weatherDecider.StartInitialWeather();
                 var w = map.GetComponent<Window>(); w.Slots = slots; w.Fixed = fixedWindow;
                 Windows.Generate(w, center, !landmarkScratch);
             }); if (LoadBudget.Over(frameTimer, 4)) { yield return true; frameTimer.Restart(); }

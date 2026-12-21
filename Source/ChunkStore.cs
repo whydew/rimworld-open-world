@@ -238,6 +238,8 @@ namespace OpenWorld
         }
 
         public int X, Z, UnloadTick;
+        /// <summary>Ticks since the chunk was stored, on the restoring window's clock. With async time a window that is behind can restore a chunk stored by one that is ahead: that counts as none.</summary>
+        public int Elapsed => System.Math.Max(0, Find.TickManager.TicksGame - UnloadTick);
         public int OriginX, OriginZ, CellCount;
         internal List<IntVec3> customCells;
         public CellCollection Cells => new CellCollection(this);
