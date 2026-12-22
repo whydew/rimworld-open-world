@@ -55,7 +55,7 @@ namespace OpenWorld
             var vehicle = AccessTools.TypeByName("PerspectiveShift.VehicleControl");
             Patch(vehicle, "TryOrderAlong");
             Patch(vehicle, "NeedsNewOrder");
-            VehicleSteering.Install(harmony, vehicle);
+            VehicleSteering.InstallControls(harmony, vehicle);
         }
 
         // Open World returns Invalid over unloaded terrain. Neither the thing grid

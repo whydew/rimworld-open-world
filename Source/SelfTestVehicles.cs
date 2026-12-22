@@ -110,6 +110,163 @@ namespace OpenWorld
             SelfTest.Check(SelfTest.Errors == errors, $"vehicles: zero red errors across {directions.Length} recycles ({SelfTest.Errors - errors})");
         }
 
+        /// <summary>Ordinary right-click move orders: over both map edges and their corner, and never over the wrap edge.</summary>
+        public static IEnumerable<Func<bool>> VehicleOrdersAcrossEdges()
+        {
+            foreach (var wait in WaitForGame()) yield return wait;
+            var map = Find.CurrentMap; var w = map.GetComponent<Window>();
+            w.AutoMove = false;
+            Windows.AutoSplit = false;
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            foreach (var p in w.Group) p.drafter.Drafted = true;
+            // Move the wrap edges off the map edges, as walking does.
+            if (w.EastEdge == w.Size - 1)
+            {
+                if (!SelfTest.Check(w.Recycle(-1, 0) != null, "vehicleorders: wrap edge moved off the x map edge")) yield break;
+                yield return () => !Loading.Busy;
+            }
+            if (w.NorthEdge == w.Size - 1)
+            {
+                if (!SelfTest.Check(w.Recycle(0, -1) != null, "vehicleorders: wrap edge moved off the z map edge")) yield break;
+                yield return () => !Loading.Busy;
+            }
+            var pathing = map.components.FirstOrDefault(c => c.GetType().FullName == "Vehicles.VehiclePathingSystem");
+            var api = new VehicleApi
+            {
+                Spawn = AccessTools.Method(AccessTools.TypeByName("Vehicles.VehicleSpawner"), "SpawnVehicleRandomized"),
+                NearestStandable = AccessTools.Method(AccessTools.TypeByName("Vehicles.PathingHelper"), "TryFindNearestStandableCell"),
+                Pathing = pathing,
+            };
+            var order = AccessTools.Method(AccessTools.TypeByName("Vehicles.FloatMenuOptionProvider_OrderVehicle"), "PawnGotoAction");
+            var rotType = AccessTools.TypeByName("SmashTools.Rot8") ?? order?.GetParameters()[3].ParameterType;
+            var defs = new[] { "VVE_Dirtbike", "VVE_Prowler", "VVE_Bulldog" }.Select(n => DefDatabase<ThingDef>.GetNamedSilentFail(n)).ToList();
+            if (!SelfTest.Check(pathing != null && api.Spawn != null && api.NearestStandable != null && order != null && defs.All(d => d != null),
+                "vehicleorders: Vehicle Framework and Vanilla Vehicles Expanded active")) yield break;
+
+            void Flatten(IntVec3 center, int radius)
+            {
+                for (int x = -radius; x <= radius; x++)
+                    for (int z = -radius; z <= radius; z++)
+                    {
+                        var c = Cylinder.Wrap(center + new IntVec3(x, 0, z));
+                        foreach (var t in c.GetThingList(map).Where(t => !(t is Pawn) && t.def.destroyable).ToList()) t.Destroy(DestroyMode.Vanish);
+                        map.terrainGrid.SetTerrain(c, TerrainDefOf.Soil);
+                        map.roofGrid.SetRoof(c, null);
+                        map.fogGrid.Unfog(c);
+                    }
+                map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
+            }
+            VehicleOrders.ClaimsOutside = 0;
+            // The corner where both map edges meet, away from the wrap edges.
+            Flatten(IntVec3.Zero, 34);
+            var legs = new[] { ("x", new IntVec3(-25, 0, 12), new IntVec3(25, 0, 12)), ("z", new IntVec3(12, 0, 25), new IntVec3(12, 0, -25)),
+                ("corner", new IntVec3(-22, 0, -22), new IntVec3(22, 0, 22)) };
+            foreach (var def in defs)
+                foreach (var (name, a, b) in legs)
+                {
+                    int errors = SelfTest.Errors;
+                    var present = new HashSet<Pawn>(map.mapPawns.AllPawnsSpawned);
+                    var v = SpawnVehicle(api, def, Cylinder.Wrap(a), map);
+                    if (!SelfTest.Check(v != null, $"vehicleorders: {def.defName} {name} has a crew that can drive")) continue;
+                    Drain(api);
+                    Traverse.Create(v).Field("ignition").Property("Drafted").SetValue(true);
+                    var click = Cylinder.Wrap(b);
+                    var args = new object[] { v, click, null, -1f };
+                    bool found = (bool)api.NearestStandable.Invoke(null, args);
+                    var target = found ? (IntVec3)args[2] : IntVec3.Invalid;
+                    SelfTest.Check(found, $"vehicleorders: {def.defName} {name} order to {click} accepted (target {target})");
+                    int start = Find.TickManager.TicksGame;
+                    int jumps = 0; var last = v.Position;
+                    if (found)
+                    {
+                        order.Invoke(null, new[] { click, v, target, Activator.CreateInstance(rotType) });
+                        yield return Until(() =>
+                        {
+                            if (!v.Spawned) return true;
+                            if (Cylinder.CrossesWrapEdge(map, last, Cylinder.Sub(v.Position, last))) jumps++;
+                            last = v.Position;
+                            return v.Position == target || Find.TickManager.TicksGame - start > 5000;
+                        });
+                        Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                    }
+                    SelfTest.Check(found && v.Spawned && v.Position == target && jumps == 0 && SelfTest.Errors == errors,
+                        $"vehicleorders: {def.defName} {def.size.x}x{def.size.z} drives across the {name} map edge to {v.Position} " +
+                        $"(target {target}, ticks={Find.TickManager.TicksGame - start}, wrap jumps={jumps}, errors={SelfTest.Errors - errors})");
+                    if (name == "x" && def == defs[0])
+                    {
+                        // Walled in on the far side: the order is refused.
+                        var ring = CellRect.CenteredOn(new IntVec3(27, 0, map.Size.z - 20), 5);
+                        foreach (var c in ring.EdgeCells) GenSpawn.Spawn(ThingMaker.MakeThing(ThingDefOf.Wall, ThingDefOf.BlocksGranite), c, map);
+                        map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Drain(api);
+                        var timer = System.Diagnostics.Stopwatch.StartNew();
+                        bool walled = (bool)api.NearestStandable.Invoke(null, new object[] { v, ring.CenterCell, null, -1f });
+                        SelfTest.Check(!walled, $"vehicleorders: a walled-in cell across the map edge is refused ({timer.Elapsed.TotalMilliseconds:F0} ms)");
+                        foreach (var c in ring.EdgeCells) c.GetEdifice(map)?.Destroy(DestroyMode.Vanish);
+                        map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); Drain(api);
+                    }
+                    v.Destroy(DestroyMode.Vanish);
+                    foreach (var crew in map.mapPawns.AllPawnsSpawned.Where(p => !present.Contains(p)).ToList()) crew.Destroy(DestroyMode.Vanish);
+                    yield return Frames(2);
+                }
+
+            foreach (var name in new[] { "ordered twice", "after a load", "past a parked vehicle" })
+            {
+                int errors = SelfTest.Errors;
+                var present = new HashSet<Pawn>(map.mapPawns.AllPawnsSpawned);
+                var v = SpawnVehicle(api, defs[1], Cylinder.Wrap(new IntVec3(-20, 0, 12)), map);
+                if (!SelfTest.Check(v != null, $"vehicleorders: {name}: has a crew that can drive")) continue;
+                if (name == "past a parked vehicle") SpawnVehicle(api, defs[1], Cylinder.Wrap(new IntVec3(-3, 0, 12)), map);
+                Drain(api);
+                Traverse.Create(v).Field("ignition").Property("Drafted").SetValue(true);
+                var target = new IntVec3(20, 0, 12);
+                void Order() => order.Invoke(null, new[] { target, v, target, Activator.CreateInstance(rotType) });
+                Order();
+                int queued = v.jobs.jobQueue.Count, start = Find.TickManager.TicksGame;
+                yield return Until(() => Find.TickManager.TicksGame - start > 30);
+                if (name == "ordered twice")
+                {
+                    Order();
+                    SelfTest.Check(queued > 0 && v.jobs.jobQueue.Count == queued, $"vehicleorders: ordering twice doesn't pile up legs ({queued}, then {v.jobs.jobQueue.Count})");
+                }
+                if (name == "after a load") VehicleSteering.ForgetSegments();
+                yield return Until(() => v.Position == target || Find.TickManager.TicksGame - start > 5000);
+                Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+                SelfTest.Check(v.Position == target && SelfTest.Errors == errors,
+                    $"vehicleorders: {name}: arrives at {v.Position} (target {target}, ticks={Find.TickManager.TicksGame - start}, errors={SelfTest.Errors - errors})");
+                foreach (var p in map.mapPawns.AllPawnsSpawned.Where(p => !present.Contains(p)).ToList()) p.Destroy(DestroyMode.Vanish);
+                yield return Frames(2);
+            }
+
+            // Without the guard each of these is a write outside Vehicle Framework's native grid.
+            SelfTest.Check(VehicleOrders.ClaimsOutside > 0, $"vehicleorders: cells claimed outside the map were skipped ({VehicleOrders.ClaimsOutside})");
+
+            // The wrap edge: neighbouring cells here are a whole window apart in the world.
+            var edge = new IntVec3(w.EastEdge, 0, w.SlotRect(w.LiveX + w.LiveSlots / 2, w.LiveZ + w.LiveSlots / 2).CenterCell.z);
+            Flatten(edge, 24);
+            var rider = SpawnVehicle(api, defs[0], Cylinder.Wrap(edge + new IntVec3(-15, 0, 0)), map);
+            if (!SelfTest.Check(rider != null, "vehicleorders: wrap edge rider can drive")) yield break;
+            Drain(api);
+            Traverse.Create(rider).Field("ignition").Property("Drafted").SetValue(true);
+            var beyond = Cylinder.Wrap(edge + new IntVec3(15, 0, 0));
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var beyondArgs = new object[] { rider, beyond, null, -1f };
+            bool offered = (bool)api.NearestStandable.Invoke(null, beyondArgs);
+            double planMs = watch.Elapsed.TotalMilliseconds;
+            // Order it even if refused, as another mod's job might.
+            if (offered) order.Invoke(null, new[] { beyond, rider, beyondArgs[2], Activator.CreateInstance(rotType) });
+            else rider.jobs.TryTakeOrderedJob(JobMaker.MakeJob(JobDefOf.Goto, beyond), JobTag.Misc);
+            int began = Find.TickManager.TicksGame, crossed = 0; var at = rider.Position;
+            yield return Until(() =>
+            {
+                if (!rider.Spawned) return true;
+                if (Cylinder.CrossesWrapEdge(map, at, Cylinder.Sub(rider.Position, at))) crossed++;
+                at = rider.Position;
+                return Find.TickManager.TicksGame - began > 1200;
+            });
+            Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            SelfTest.Check(rider.Spawned && crossed == 0, $"vehicleorders: never jumps over the wrap edge (offered={offered}, planMs={planMs:F0}, jumps={crossed}, now {at})");
+        }
+
         static Pawn SpawnVehicle(VehicleApi api, ThingDef def, IntVec3 cell, Map map)
         {
             var present = new HashSet<Pawn>(map.mapPawns.AllPawnsSpawned);

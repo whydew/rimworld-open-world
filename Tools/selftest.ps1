@@ -39,6 +39,8 @@
 #        stream (walk east at ultrafast, checking six strips against the original two-chunk trigger),
 #        vehicles (Vehicle Framework grids and reachability around six recycles; needs -ExtraMods with
 #                  Vehicle Framework, Vanilla Vehicles Expanded and VFE Core in the game's Mods folder),
+#        vehicleorders (Vehicle Framework move orders across the x, z and corner map edges, refused when walled in, never over
+#                  the wrap edge; needs the same mods as vehicles),
 #        edgebuild (optional no-build border removal: off/on, seam room, wrap-edge footprints, pending slots, recycle, relocation,
 #                   settings file, save/load, raid and visitor arrivals, simulated border-removal mods),
 #        features (steam geysers, ruins and ancient dangers in start and explored chunks; determinism, snapshots, save/load),
