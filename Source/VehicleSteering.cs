@@ -11,8 +11,9 @@ using Verse.AI;
 namespace OpenWorld
 {
     // Vehicle Framework's region search cannot connect opposite sides of the
-    // local grid. Supply a checked straight segment only for manual steering
-    // across a wrap edge. Its follower still owns timing, fuel and collisions.
+    // local grid. Supply a checked straight segment only to cross that edge, for
+    // manual steering here and for move orders in VehicleOrders. Its follower
+    // still owns timing, fuel and collisions.
     // A footprint can't straddle the edge, so a multi-cell vehicle steps from
     // its last in-bounds cell to its first one on the far side.
     static class VehicleSteering
@@ -28,14 +29,25 @@ namespace OpenWorld
         static FieldInfo pathField, controller, lastTarget;
         static object normal, fast;
 
-        internal static void Install(Harmony harmony, Type control)
+        static bool ready;
+
+        internal static void Install(Harmony harmony)
         {
-            if (control == null || !ModsConfig.IsActive("smashphil.vehicleframework")) return;
-            if (!TryInstall(harmony, control))
-                Log.Warning("[OpenWorld] Unsupported Vehicle Framework API. Skipping cross-edge vehicle steering.");
+            if (!ModsConfig.IsActive("smashphil.vehicleframework")) return;
+            ready = TryInstall(harmony);
+            if (!ready || !VehicleOrders.TryInstall(harmony, vehicleType))
+                Log.Warning("[OpenWorld] Unsupported Vehicle Framework API. Vehicles can't cross the map edge.");
         }
 
-        static bool TryInstall(Harmony harmony, Type control)
+        /// <summary>Perspective Shift's manual driving. Call after <see cref="Install"/>.</summary>
+        internal static void InstallControls(Harmony harmony, Type control)
+        {
+            if (control == null || !ready) return;
+            var order = AccessTools.Method(control, "TryOrderAlong");
+            if (order != null) harmony.Patch(order, prefix: new HarmonyMethod(typeof(VehicleSteering), nameof(Order)));
+        }
+
+        static bool TryInstall(Harmony harmony)
         {
             vehicleType = AccessTools.TypeByName("Vehicles.VehiclePawn");
             pathType = AccessTools.TypeByName("Vehicles.VehiclePath");
@@ -59,8 +71,7 @@ namespace OpenWorld
             nextCell = AccessTools.Field(follower, "nextCell");
             moving = AccessTools.PropertyGetter(follower, "Moving");
             movedPercent = tween?.GetMethod("MovedPercent");
-            var order = AccessTools.Method(control, "TryOrderAlong");
-            if (pather == null || nextCell == null || moving == null || movedPercent == null || order == null ||
+            if (pather == null || nextCell == null || moving == null || movedPercent == null ||
                 accelerate.GetParameters().Length != 3) return false;
             var throttle = accelerate.GetParameters()[1].ParameterType;
             if (!throttle.IsEnum || !Enum.TryParse(throttle, "Normal", out normal) || !Enum.TryParse(throttle, "Fast", out fast)) return false;
@@ -71,7 +82,6 @@ namespace OpenWorld
             var calculate = AccessTools.Method(AccessTools.TypeByName("Vehicles.PathingHelper"), "CalculateAngle");
             if (root == null || draw == null || rotate == null || angle == null || calculate == null) return false;
             HarmonyMethod Patch(string name) => new HarmonyMethod(typeof(VehicleSteering), name);
-            harmony.Patch(order, prefix: Patch(nameof(Order)));
             harmony.Patch(start, prefix: Patch(nameof(Begin)), postfix: Patch(nameof(UseSegment)));
             harmony.Patch(root, postfix: Patch(nameof(TweenRoot)));
             harmony.Patch(cost, postfix: Patch(nameof(HopCost)));
@@ -122,12 +132,32 @@ namespace OpenWorld
             var origin = w.GlobalCell(start);
             var end = origin + new IntVec3(Mathf.RoundToInt(heading.x * LookAhead), 0, Mathf.RoundToInt(heading.z * LookAhead));
             if (w.LocalCell(end) - start == end - origin) return true;
+            var nodes = Straight(vehicle, w, start, heading, LookAhead);
+            __result = nodes.Count > 1 && Take(vehicle, nodes, false);
+            return false;
+        }
+
+        /// <summary>Orders the vehicle along <paramref name="nodes"/>, which start at the cell it will stand on.</summary>
+        internal static bool Take(Pawn vehicle, List<IntVec3> nodes, bool queue)
+        {
+            var job = JobMaker.MakeJob(JobDefOf.Goto, nodes[^1]);
+            segments.Remove(job);
+            segments.Add(job, new Segment(job.loadID, vehicle.Map.uniqueID, nodes));
+            bool taken = vehicle.jobs.TryTakeOrderedJob(job, JobTag.Misc, queue);
+            if (!taken) segments.Remove(job);
+            return taken;
+        }
+
+        /// <summary>The clear cells from <paramref name="start"/> along <paramref name="heading"/>, across the map edge but never the wrap edge.</summary>
+        internal static List<IntVec3> Straight(Pawn vehicle, Window w, IntVec3 start, Vector3 heading, int steps)
+        {
+            var origin = w.GlobalCell(start);
             var nodes = new List<IntVec3> { start };
             // Vehicle Framework takes the footprint's rotation from each step's sign, and some
             // of its checks use the unwrapped step, so accept any rotation the heading allows.
             var rotations = new List<Rot4>();
-            if (Mathf.Abs(heading.x) * LookAhead >= 0.5f) rotations.AddRange(new[] { Rot4.East, Rot4.West });
-            if (Mathf.Abs(heading.z) * LookAhead >= 0.5f) rotations.AddRange(new[] { Rot4.North, Rot4.South });
+            if (Mathf.Abs(heading.x) * steps >= 0.5f) rotations.AddRange(new[] { Rot4.East, Rot4.West });
+            if (Mathf.Abs(heading.z) * steps >= 0.5f) rotations.AddRange(new[] { Rot4.North, Rot4.South });
             var size = vehicle.def.Size;
             bool CellClear(IntVec3 global)
             {
@@ -154,7 +184,7 @@ namespace OpenWorld
                 return true;
             }
             var prev = origin;
-            for (int i = 1; i <= LookAhead; i++)
+            for (int i = 1; i <= steps; i++)
             {
                 var next = origin + new IntVec3(Mathf.RoundToInt(heading.x * i), 0, Mathf.RoundToInt(heading.z * i));
                 if (next == prev) continue;
@@ -164,13 +194,7 @@ namespace OpenWorld
                 if (Inside(w.LocalCell(next))) nodes.Add(w.LocalCell(next));
                 prev = next;
             }
-            if (nodes.Count == 1) return false;
-            var job = JobMaker.MakeJob(JobDefOf.Goto, nodes[^1]);
-            segments.Remove(job);
-            segments.Add(job, new Segment(job.loadID, vehicle.Map.uniqueID, nodes));
-            __result = vehicle.jobs.TryTakeOrderedJob(job, JobTag.Misc, false);
-            if (!__result) segments.Remove(job);
-            return false;
+            return nodes;
         }
 
         static void Begin(Pawn ___vehicle, LocalTargetInfo dest, ref bool ignoreReachability, out List<IntVec3> __state)
@@ -181,9 +205,49 @@ namespace OpenWorld
                 segments.Remove(job);
                 if (job.loadID != segment.JobId || ___vehicle.Map?.uniqueID != segment.MapId ||
                     segment.Nodes[0] != ___vehicle.Position || segment.Nodes[^1] != dest.Cell) return;
+                // A queued crossing was planned before the drive to the edge; its far side may have changed since.
+                if (CylinderRender.ActiveWindow(___vehicle.Map) is not { Fixed: false } w || !CrossingClear(___vehicle, w, segment.Nodes)) return;
                 __state = segment.Nodes;
                 ignoreReachability = true;
             }
+            // After loading a save, a crossing is just a job to the far side.
+            else if (CylinderRender.ActiveWindow(___vehicle.Map) is { Fixed: false } w && dest.Cell.InBounds(w.map) &&
+                Lane(___vehicle, w, dest.Cell) is { } lane)
+            {
+                __state = lane;
+                ignoreReachability = true;
+            }
+        }
+
+        /// <summary>The single step over the map edge from where the vehicle stands to <paramref name="dest"/>, or null.</summary>
+        static List<IntVec3> Lane(Pawn vehicle, Window w, IntVec3 dest)
+        {
+            var start = vehicle.Position;
+            var d = w.GlobalCell(dest) - w.GlobalCell(start);
+            int steps = Math.Abs(d.x + d.z);
+            if (d == dest - start || (d.x != 0 && d.z != 0) || steps > MaxStep(vehicle)) return null;
+            var nodes = Straight(vehicle, w, start, new Vector3(Math.Sign(d.x), 0, Math.Sign(d.z)), steps);
+            return nodes.Count == 2 && nodes[1] == dest ? nodes : null;
+        }
+
+        /// <summary>The longest step over the map edge: from the last cell that holds the vehicle to the first one that does.</summary>
+        static int MaxStep(Pawn vehicle) => Math.Max(vehicle.def.size.x, vehicle.def.size.z) + 1;
+
+        internal static void ForgetSegments() => segments.Clear();
+
+        static bool CrossingClear(Pawn vehicle, Window w, List<IntVec3> nodes)
+        {
+            for (int i = 1; i < nodes.Count; i++)
+            {
+                var c = w.GlobalCell(nodes[i]);
+                // If the wrap edge has moved here since, these cells are no longer neighbours.
+                var d = c - w.GlobalCell(nodes[i - 1]);
+                if (Math.Max(Math.Abs(d.x), Math.Abs(d.z)) > MaxStep(vehicle)) return false;
+                int x = GlobalGrid.FloorDiv(c.x, GlobalGrid.ChunkSize), z = GlobalGrid.FloorDiv(c.z, GlobalGrid.ChunkSize);
+                if (!w.Owns(x, z) || w.Pending.Contains(w.SlotIndex(x, z)) ||
+                    !(bool)standable.Invoke(null, new object[] { nodes[i], vehicle, w.map })) return false;
+            }
+            return true;
         }
 
         static void UseSegment(object __instance, List<IntVec3> __state)
