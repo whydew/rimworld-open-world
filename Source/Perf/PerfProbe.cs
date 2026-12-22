@@ -156,6 +156,8 @@ namespace OpenWorld.Perf
             double tps = (Find.TickManager.TicksGame - ticks) / timer.Elapsed.TotalSeconds;
             double msPerTick = Find.TickManager.MeanTickTime;
             Find.TickManager.CurTimeSpeed = TimeSpeed.Paused;
+            // An autosave queued by the last tick would run after LoadGame below has disposed the game, and hang or fail.
+            yield return () => !LongEventHandler.AnyEventNowOrWaiting;
             double gcMB = GC.GetTotalMemory(true) / 1048576d;
             double privateMB, workingSetMB;
             using (var process = Process.GetCurrentProcess())
