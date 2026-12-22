@@ -121,6 +121,8 @@ namespace OpenWorld.Perf
             catch (Exception e) { return e.GetType().Name; }
         }
 
+        /// <summary>Runs with the game paused, right before the summary saves. The game plays on while FPS and TPS are sampled.</summary>
+        public static Action BeforeSave;
         public static IEnumerable<Func<bool>> Summary(string mode)
         {
             yield return () => Ready;
@@ -167,6 +169,7 @@ namespace OpenWorld.Perf
             TestLog.Trace(string.Format(CultureInfo.InvariantCulture, "[OWTEST] perf memory gcMB={0:F1} privateMB={1:F1} gcCommittedMB={2:F1} gcFragmentedMB={3:F1} gcHeapMB={4:F1}",
                 gcMB, privateMB, gcInfo.TotalCommittedBytes / 1048576d, gcInfo.FragmentedBytes / 1048576d, gcInfo.HeapSizeBytes / 1048576d));
             string save = "OpenWorld_perf_" + mode;
+            BeforeSave?.Invoke();
             timer.Restart();
             GameDataSaveLoader.SaveGame(save);
             double saveS = timer.Elapsed.TotalSeconds;

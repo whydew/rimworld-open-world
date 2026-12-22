@@ -281,12 +281,15 @@ namespace OpenWorld
             int tick = Find.TickManager.TicksGame;
             if (tick != mechOnlyTick) { mechOnly.Clear(); mechOnlyTick = tick; }
             if (mechOnly.TryGetValue(faction, out bool cached)) return cached;
+            // Cheapest first: most games have no player mechs, and most mech colonies have a spawned human.
+            // Only then search unspawned pawns, which walks every container on the map.
             bool Human(Pawn p) => p.RaceProps.Humanlike && !p.Dead && p.Faction == faction;
-            bool humans = inTransit.Any(Human)
-                || Find.Maps.Any(m => m.mapPawns.PawnsInFaction(faction).Any(Human))
-                || Find.WorldObjects.Caravans.Any(c => c.Faction == faction && c.PawnsListForReading.Any(Human))
-                || Find.WorldObjects.TravellingTransporters.Any(t => t.Faction == faction && t.Pawns.Any(Human));
-            bool result = !humans && Find.Maps.Any(m => m.mapPawns.SpawnedPawnsInFaction(faction).Any(p => p.RaceProps.IsMechanoid && !p.Dead));
+            bool result = Find.Maps.Any(m => m.mapPawns.SpawnedPawnsInFaction(faction).Any(p => p.RaceProps.IsMechanoid && !p.Dead))
+                && !Find.Maps.Any(m => m.mapPawns.SpawnedPawnsInFaction(faction).Any(Human))
+                && !inTransit.Any(Human)
+                && !Find.WorldObjects.Caravans.Any(c => c.Faction == faction && c.PawnsListForReading.Any(Human))
+                && !Find.WorldObjects.TravellingTransporters.Any(t => t.Faction == faction && t.Pawns.Any(Human))
+                && !Find.Maps.Any(m => m.mapPawns.AllPawnsUnspawned.Any(Human));
             mechOnly[faction] = result;
             return result;
         }

@@ -213,8 +213,12 @@ namespace OpenWorld
                             Finish();
                             return;
                         }
-                        if (SelfTest.Mode == "recycle") savedCells = ChunkStore.Current.Snapshots.SelectMany(s => s.Cells).ToArray();
-                        if (SelfTest.Mode == "expedition") expeditionSnapshots = SelfTestScripts.StoreHashes();
+                        // A recycle while the summary samples TPS stores chunks, so record the store only when it saves.
+                        PerfProbe.BeforeSave = () =>
+                        {
+                            if (SelfTest.Mode == "recycle") savedCells = ChunkStore.Current.Snapshots.SelectMany(s => s.Cells).ToArray();
+                            if (SelfTest.Mode == "expedition") expeditionSnapshots = SelfTestScripts.StoreHashes();
+                        };
                         script = PerfProbe.Summary(SelfTest.Mode).GetEnumerator();
                         return;
                     }
