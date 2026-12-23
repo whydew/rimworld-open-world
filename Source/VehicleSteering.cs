@@ -37,6 +37,7 @@ namespace OpenWorld
             ready = TryInstall(harmony);
             if (!ready || !VehicleOrders.TryInstall(harmony, vehicleType))
                 Log.Warning("[OpenWorld] Unsupported Vehicle Framework API. Vehicles can't cross the map edge.");
+            else VehiclePhysicsCompat.Install(harmony);
         }
 
         /// <summary>Perspective Shift's manual driving. Call after <see cref="Install"/>.</summary>

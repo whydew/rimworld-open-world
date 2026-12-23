@@ -848,6 +848,8 @@ namespace OpenWorld
             harmony.PatchAll(typeof(OpenWorldMod).Assembly);
             VehicleSteering.Install(harmony);
             PerspectiveShiftCompat.Install(harmony);
+            AsAboveSoBelowCompat.Install(harmony);
+            MapPreviewCompat.Install(harmony);
             SelfTest.PatchesReady = true;
             Log.Message($"[OpenWorld] GC server={System.Runtime.GCSettings.IsServerGC} concurrent={AppContext.GetData("System.GC.Concurrent") ?? "default"} latency={System.Runtime.GCSettings.LatencyMode}");
         }

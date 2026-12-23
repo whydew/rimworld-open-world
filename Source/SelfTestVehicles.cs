@@ -248,6 +248,17 @@ namespace OpenWorld
             Drain(api);
             Traverse.Create(rider).Field("ignition").Property("Drafted").SetValue(true);
             var beyond = Cylinder.Wrap(edge + new IntVec3(15, 0, 0));
+            if (ModsConfig.IsActive("ch4acko3.vehiclephysics"))
+            {
+                // Its own targeter would refuse a pose past the map edge.
+                var controller = AccessTools.TypeByName("Vehicles.VehicleOrientationController");
+                var list = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(AccessTools.TypeByName("Vehicles.VehiclePawn")));
+                list.Add(rider);
+                AccessTools.Method(controller, "StartOrienting").Invoke(null, new object[] { list, beyond, beyond });
+                bool free = (bool)AccessTools.Field(AccessTools.TypeByName("CH4AcKO3.VehicleTurretStabilizer.VehicleOrderUI"), "freePoseActive").GetValue(null);
+                AccessTools.Method(controller, "StopTargeting").Invoke(AccessTools.Property(controller, "Instance").GetValue(null), null);
+                SelfTest.Check(!free, "vehicleorders: Vehicle Physics leaves orders in a window to Vehicle Framework's targeter");
+            }
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var beyondArgs = new object[] { rider, beyond, null, -1f };
             bool offered = (bool)api.NearestStandable.Invoke(null, beyondArgs);
