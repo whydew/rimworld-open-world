@@ -38,6 +38,6 @@ Build each revision in Release and run `Tools/selftest.ps1 -Mode expedition` vis
 
 ## Rules
 
-- Put scratch files and log dumps under `maintenance/<date>/<task>/` (git-ignored).
+- Put scratch files and log dumps under `maintenance/<date>/<task>/` (git-ignored). When a T3 thread settles, `C:\Users\15bla\.t3\tools\open-world-cleanup.ps1` deletes self-test `data` folders older than 2 days and removes clean worktrees idle for 7 days (logs are zipped to `maintenance/archive/` in the main checkout). Copy any save worth keeping to `maintenance/evidence/<date>-<name>/` in the main checkout; replay fixtures are already there.
 - The mod is published on the Steam Workshop (item `3855041091`, `About/PublishedFileId.txt`). After a change to the mod lands on `main` (merged PR or direct edit), push it to Steam from `main` with `Tools/WorkshopUpload` and a one-line change note; steps are in [docs/steam-workshop.md](docs/steam-workshop.md). If `docs/steam-workshop.bbcode` changed, the upload updates the page text too.
 - Milestone 0 (the wrap-edge test) is throwaway. Don't build features on it until it passes.
