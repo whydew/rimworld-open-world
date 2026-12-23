@@ -44,7 +44,8 @@ namespace OpenWorld
             if (canReach == null || reach == null || order == null || find == null || claim == null || blocking == null) return false;
             HarmonyMethod Patch(string name) => new HarmonyMethod(typeof(VehicleOrders), name);
             harmony.Patch(reach, postfix: Patch(nameof(ReachAcross)));
-            harmony.Patch(order, prefix: Patch(nameof(OrderAcross)));
+            // Before Vehicle Physics' Multiplayer order, which would skip this one.
+            harmony.Patch(order, prefix: new HarmonyMethod(typeof(VehicleOrders), nameof(OrderAcross)) { priority = Priority.High });
             harmony.Patch(find, prefix: Patch(nameof(BeginSearch)), finalizer: Patch(nameof(EndSearch)), transpiler: Patch(nameof(StopAtWrapEdge)));
             harmony.Patch(claim, transpiler: Patch(nameof(ClaimInside)));
             return true;

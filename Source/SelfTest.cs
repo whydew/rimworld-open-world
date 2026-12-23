@@ -166,6 +166,7 @@ namespace OpenWorld
                     "vanillasave" => SelfTestScripts.VanillaSave(),
                     "vehicles" => SelfTestScripts.Vehicles(),
                     "vehicleorders" => SelfTestScripts.VehicleOrdersAcrossEdges(),
+                    "mappreview" => SelfTestScripts.MapPreview(),
                     "gravship" => SelfTestScripts.Gravship(),
                     "endgame" => SelfTestScripts.Endgame(),
                     "flood" => SelfTestScripts.Flood(),

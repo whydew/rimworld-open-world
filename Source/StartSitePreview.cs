@@ -51,7 +51,11 @@ namespace OpenWorld
             using var text = new TextBlock(GameFont.Small);
             float panelWidth = Mathf.Min(386, UI.screenWidth - 24);
             float height = Text.CalcHeight(body, panelWidth - 24);
-            var panel = new Rect(UI.screenWidth - panelWidth - 12, 44, panelWidth, 46 + height);
+            // Below Map Preview's toolbar, which stays open in the same corner.
+            float top = 44;
+            foreach (var window in Find.WindowStack.Windows)
+                if (window.GetType().FullName == MapPreviewCompat.Toolbar) top = Mathf.Max(top, window.windowRect.yMax + 8);
+            var panel = new Rect(UI.screenWidth - panelWidth - 12, top, panelWidth, 46 + height);
             Widgets.DrawWindowBackground(panel);
             Widgets.Label(new Rect(panel.x + 12, panel.y + 9, panel.width - 24, 24), "Open World start preview");
             Widgets.Label(new Rect(panel.x + 12, panel.y + 34, panel.width - 24, height), body);

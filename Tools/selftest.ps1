@@ -41,6 +41,7 @@
 #                  Vehicle Framework, Vanilla Vehicles Expanded and VFE Core in the game's Mods folder),
 #        vehicleorders (Vehicle Framework move orders across the x, z and corner map edges, refused when walled in, never over
 #                  the wrap edge; needs the same mods as vehicles),
+#        mappreview (Map Preview opens no vanilla preview of a surface tile; needs -ExtraMods unlimitedhugs.hugslib,m00nl1ght.mappreview),
 #        edgebuild (optional no-build border removal: off/on, seam room, wrap-edge footprints, pending slots, recycle, relocation,
 #                   settings file, save/load, raid and visitor arrivals, simulated border-removal mods),
 #        features (steam geysers, ruins and ancient dangers in start and explored chunks; determinism, snapshots, save/load),
@@ -49,7 +50,7 @@
 # -Parallel defaults to min(modes, floor(freeRAM_GB / 8)), at least 1.
 # -Size defaults to 550 for -NoPerf runs (the default window) and 750 for perf runs (comparable with the baseline file).
 # -CoreOnly runs without any DLC (players without Odyssey have no World.landmarks, for example).
-# -ExtraMods <packageId,...> loads more mods (already in the Mods folder) between the DLC and Open World, for compatibility repros.
+# -ExtraMods <packageid,...> (lowercase) loads more mods (already in the Mods folder) between the DLC and Open World, for compatibility repros.
 # -Biome <BiomeDef> (default TemperateForest) and -Seed (default openworld) make perf runs comparable.
 # Build first: dotnet build -c Release in Source\ (or Baseline\ for baseline); each deploys its mod.
 param(

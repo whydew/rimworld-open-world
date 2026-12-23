@@ -15,7 +15,7 @@ namespace OpenWorld
     public static class Settlements
     {
         public static bool Generating;
-        public static CellRect Chunk;
+        public static CellRect Chunk, Base;
         static int seed, sequence;
         public static int NextSeed() => unchecked(seed + ++sequence * 176681);
         static int Seed(int x, int z) => unchecked(GlobalGrid.Current.Seed ^ GlobalGrid.Mod(x, GlobalGrid.Current.CircumferenceChunks) * 73856093 ^ z * 19349663);
@@ -41,10 +41,11 @@ namespace OpenWorld
             settings.ClearResult();
             var stack = new SymbolStack(); var used = new List<CellRect>();
             int localSeed = Seed(x, z), localSequence = 0, main = 0, count = 0; double total = 0, worst = 0;
+            var baseRect = CellRect.Empty;
             using (Rand.Block(localSeed))
             {
                 int width = Rand.RangeInclusive(34, 38), height = Rand.RangeInclusive(34, 38);
-                var rect = new CellRect(chunk.CenterCell.x - width / 2, chunk.CenterCell.z - height / 2, width, height);
+                var rect = baseRect = new CellRect(chunk.CenterCell.x - width / 2, chunk.CenterCell.z - height / 2, width, height);
                 foreach (var c in rect.ExpandedBy(4)) if (c.GetRoof(map)?.isNatural == true) map.roofGrid.SetRoof(c, null);
                 stack.Push("settlement", new ResolveParams { rect = rect, faction = faction, edgeThingMustReachMapEdge = false,
                     singlePawnSpawnCellExtraPredicate = c => chunk.Contains(c) && c.Standable(map), settlementPawnGroupSeed = localSeed });
@@ -55,13 +56,13 @@ namespace OpenWorld
                 var oldSettings = BaseGen.globalSettings; var oldStack = BaseGen.symbolStack;
                 var oldUsed = MapGenerator.GetVar<List<CellRect>>("UsedRects");
                 bool oldWorking = working(), oldGenerating = Generating; string oldPath = symbolPath();
-                int oldSeed = seed, oldSequence = sequence; var oldChunk = Chunk;
+                int oldSeed = seed, oldSequence = sequence; var (oldChunk, oldBase) = (Chunk, Base);
                 var element = stack.Pop();
                 try
                 {
                     using var scope = new SnapshotScope();
                     BaseGen.globalSettings = settings; BaseGen.symbolStack = stack; MapGenerator.SetVar("UsedRects", used);
-                    working() = true; symbolPath() = element.symbolPath; Generating = true; Chunk = chunk; seed = localSeed; sequence = localSequence;
+                    working() = true; symbolPath() = element.symbolPath; Generating = true; Chunk = chunk; Base = baseRect; seed = localSeed; sequence = localSequence;
                     if (stack.Count == main) { settings.mainRect = element.resolveParams.rect; main--; }
                     using (Rand.Block(map.NextGenSeed))
                     {
@@ -73,7 +74,7 @@ namespace OpenWorld
                 finally
                 {
                     MapGenerator.SetVar("UsedRects", oldUsed ?? new List<CellRect>()); BaseGen.globalSettings = oldSettings; BaseGen.symbolStack = oldStack;
-                    working() = oldWorking; symbolPath() = oldPath; Generating = oldGenerating; Chunk = oldChunk; seed = oldSeed; sequence = oldSequence;
+                    working() = oldWorking; symbolPath() = oldPath; Generating = oldGenerating; (Chunk, Base) = (oldChunk, oldBase); seed = oldSeed; sequence = oldSequence;
                 }
                 map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms();
                 double ms = timer.Elapsed.TotalMilliseconds; total += ms; worst = Math.Max(worst, ms); count++;
@@ -85,6 +86,12 @@ namespace OpenWorld
             settings.landingPadsGenerated = settings.basePart_landingPadsResolved; settings.Clear();
             map.regionAndRoomUpdater.TryRebuildDirtyRegionsAndRooms(); map.powerNetManager.UpdatePowerNetsAndConnections_First();
             Defend(map, new IntVec3(x, 0, z));
+            if (SelfTest.Enabled)
+            {
+                var rooms = baseRect.Cells.Select(c => c.GetRoom(map)).Where(r => r != null && !r.PsychologicallyOutdoors).Distinct().ToList();
+                int closed = rooms.Count(r => !Patch_SettlementMapEdge.ReachesClearing(map, baseRect, r.Cells.First(), TraverseParms.For(TraverseMode.PassDoors)));
+                SelfTest.Check(rooms.Count > 0 && closed == 0, $"settlement: {rooms.Count - closed}/{rooms.Count} rooms at ({x},{z}) have a door out");
+            }
             var defenders = map.mapPawns.SpawnedPawnsInFaction(faction).Where(p => p.RaceProps.Humanlike && chunk.Contains(p.Position)).ToList();
             if (SelfTest.Enabled && map.GetComponent<Window>() is Window w && w.Pending.Contains(w.SlotIndex(x, z)))
                 SelfTest.Check(WindowCreation.Suspended(map),
@@ -197,8 +204,29 @@ namespace OpenWorld
             things.Clear(); return false;
         }
     }
-    [HarmonyPatch(typeof(SymbolResolver_EnsureCanReachMapEdge), nameof(SymbolResolver_EnsureCanReachMapEdge.Resolve))]
-    static class Patch_SettlementMapEdge { static bool Prefix() => !Settlements.Generating; }
+    // Vanilla gives a base's rooms their doors by breaking a way out to a cell that can reach the map edge. A window's map
+    // edge is a world away, past chunks that may not exist yet, so a settlement's way out leads to its clearing instead.
+    [HarmonyPatch(typeof(Reachability), nameof(Reachability.CanReachMapEdge))]
+    static class Patch_SettlementMapEdge
+    {
+        static bool Prefix(Map ___map, IntVec3 c, TraverseParms traverseParms, ref bool __result)
+        {
+            if (!Settlements.Generating) return true;
+            __result = ReachesClearing(___map, Settlements.Base, c, traverseParms);
+            return false;
+        }
+
+        internal static bool ReachesClearing(Map map, CellRect settlement, IntVec3 c, TraverseParms traverseParms)
+        {
+            if (!settlement.Contains(c)) return true;
+            var region = c.GetRegion(map);
+            if (region == null) return false;
+            bool found = false;
+            RegionTraverser.BreadthFirstTraverse(region, (from, r) => r.Allows(traverseParms, isDestination: false),
+                r => found = !r.extentsClose.FullyContainedWithin(settlement), 9999);
+            return found;
+        }
+    }
     // Even minLandingPads=0 permits one Empire pad. Its departing shuttle is map-wide state, outside chunk snapshots.
     [HarmonyPatch(typeof(SymbolResolver_BasePart_Outdoors_Leaf_LandingPad), nameof(SymbolResolver_BasePart_Outdoors_Leaf_LandingPad.CanResolve))]
     static class Patch_SettlementLandingPad
